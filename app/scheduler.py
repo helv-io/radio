@@ -227,7 +227,7 @@ class Cluster:
                 r.raise_for_status()
                 content = r.json()["choices"][0]["message"]["content"]
                 specs, mood = maestro.parse(content, s)
-                specs = self.dedupe_titles(st.user, specs)
+                specs = await self.dedupe_titles(st.user, specs, comp)
                 if mood:
                     cur = db.user_settings(st.user)   # re-read: the listener may have changed something meanwhile
                     cur.update(mood)
@@ -248,13 +248,34 @@ class Cluster:
         st.prompts.extend(specs[1:])
         return specs[0]
 
-    def dedupe_titles(self, user: str, specs: list[dict]) -> list[dict]:
-        """Qwen sometimes reuses a title despite being told not to; retitle from the chorus hook."""
+    async def fresh_title(self, comp: Node, sp: dict, taken: set[str]) -> str | None:
+        try:
+            r = await self.client.post(comp.url + "/compose", json={"messages": [
+                {"role": "system", "content": "You are Maestro, a radio station's music director. You name songs."},
+                {"role": "user", "content": "Give this song a new short, evocative Title Case title (1-4 words) that is NOT any of: "
+                 + "; ".join(sorted(taken))[:3000] + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
+                 + '\n\nReply as JSON: {"title": "..."}'}],
+                "temperature": 1.0, "max_tokens": 60, "response_format": {"type": "json_object"}}, timeout=120)
+            r.raise_for_status()
+            t = maestro.clean_title(str(json.loads(r.json()["choices"][0]["message"]["content"]).get("title") or ""))
+            return t if t and t != "Untitled" and t.lower() not in taken else None
+        except Exception as e:
+            log.warning("retitle failed: %s", e)
+            return None
+
+    async def dedupe_titles(self, user: str, specs: list[dict], comp: Node | None = None) -> list[dict]:
+        """Qwen sometimes reuses a title despite being told not to: ask Maestro again, else use the chorus hook."""
         taken = {r["title"].lower() for r in db.q("SELECT title FROM tracks WHERE user=?", user)}
         taken |= {p["title"].lower() for p in self.station(user).prompts}
         for sp in specs:
             if sp["title"].lower() not in taken:
                 taken.add(sp["title"].lower())
+                continue
+            new = await self.fresh_title(comp, sp, taken) if comp else None
+            if new:
+                log.info("retitled duplicate '%s' -> '%s' (Maestro)", sp["title"], new)
+                sp["title"] = new
+                taken.add(new.lower())
                 continue
             lines = (sp.get("lyrics") or "").splitlines()
             cands = []
@@ -264,8 +285,11 @@ class Cluster:
             cands += [x for x in lines if x.strip() and not x.strip().startswith("[")]
             for c in cands:
                 words = re.sub(r"[^\w' ]", " ", c).split()[:4]
-                while words and words[-1].lower() in ("just", "the", "a", "an", "and", "of", "to", "in", "my", "your"):
+                fill = ("just", "the", "a", "an", "and", "of", "to", "in", "on", "my", "your", "so", "oh", "let", "but", "we", "i")
+                while words and words[-1].lower() in fill:
                     words.pop()
+                while words and words[0].lower() in fill:
+                    words.pop(0)
                 if not words:
                     continue
                 t = maestro.clean_title(" ".join(words))
