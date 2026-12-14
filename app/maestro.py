@@ -360,12 +360,31 @@ def hue_for(genre: str, title: str, hue=None, mood: str = "") -> int:
     return int(hashlib.md5(title.encode()).hexdigest()[:4], 16) % 360
 
 
+def lyrics_text(v) -> str:
+    """The lyrics as one string. The model sometimes sends them as a JSON list of lines or of sections (or a
+    {section: lines} object) instead of a string; str() of that starts with '[' and the song was dropped as having
+    no sung line. Rebuild the bracketed-section format: one phrase per line, one blank line before each [Tag]."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        v = [f"[{str(k).strip('[] ')}]\n{lyrics_text(x)}" for k, x in v.items()]
+    if not isinstance(v, (list, tuple)):
+        return str(v or "")
+    lines = [ln.strip() for part in v for ln in lyrics_text(part).splitlines() if ln.strip()]
+    out = []
+    for ln in lines:
+        if ln.startswith("[") and out:
+            out.append("")
+        out.append(ln)
+    return "\n".join(out)
+
+
 def normalize(raw: dict, s: dict) -> dict | None:
     caption = re.sub(r"\s+", " ", str(raw.get("caption") or "")).strip().lstrip("-").strip()
     if len(caption) < 20:
         return None
     instrumental = not s.get("vocals", True)
-    lyrics = str(raw.get("lyrics") or "").strip()
+    lyrics = lyrics_text(raw.get("lyrics") or "").strip()
     if instrumental:
         lyrics = "\n\n".join(l.strip() for l in lyrics.splitlines() if l.strip().startswith("["))
         if "instrumental" not in caption.lower():
