@@ -5,13 +5,14 @@ services:
     image: ghcr.io/helv-io/radio:latest
     restart: always
     network_mode: web
-    extra_hosts:
-      - host.docker.internal:host-gateway   # optional: a GPU worker on the cpu host (not in the pool by default)
     environment:
       - TZ=America/New_York
-      - RADIO_NODES=gpu=http://gpu-worker.local:8765
-      - RADIO_COMPOSER_NODE=gpu
+      # Capability workers, in order of preference. What each one does comes from its /health, not from here:
+      # gpu advertises compose,render_audio; the cpu container (Komodo stack radio-worker) align_lyrics,render_art,embed.
+      - RADIO_WORKERS=gpu=http://gpu-worker.local:8765,cpu=http://radio-worker:8765
       - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
+      # - RADIO_WORKER_TOKEN_cpu=${RADIO_WORKER_TOKEN_cpu}   # only if the cpu worker has its own token
+      # - RADIO_AFFINITY=compose=gpu,render_art=cpu     # optional routing hints
     volumes:
       - /docker/radio:/data
     labels:

@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS plays (
   source TEXT NOT NULL DEFAULT 'fresh'
 );
 CREATE INDEX IF NOT EXISTS plays_user ON plays(user, ts);
+CREATE TABLE IF NOT EXISTS embeddings (
+  text TEXT NOT NULL,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vec BLOB NOT NULL,
+  created REAL NOT NULL,
+  PRIMARY KEY (text, model)
+);
 """
 
 MAX_GENRES = 4

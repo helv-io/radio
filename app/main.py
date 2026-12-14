@@ -80,7 +80,8 @@ def cover_url(t: dict) -> str:
 def healthz():
     c = scheduler.cluster
     return {"ok": True, "version": __version__,
-            "nodes": {n.name: n.healthy for n in c.nodes} if c else {}}
+            "nodes": {n.name: n.healthy for n in c.nodes} if c else {},
+            "capabilities": c.registry.summary() if c else {}}
 
 
 @app.get("/api/state")
@@ -97,9 +98,7 @@ def state(request: Request):
         "elapsed": round(time.time() - st.track_started, 3) if st.current and st.track_started else None,
         "mp3_bitrate": settings.mp3_bitrate,
         "making": [job_public(j) for j in st.inflight if j["epoch"] == st.epoch],
-        "nodes": [{"name": n.name, "online": n.healthy, "phase": n.phase if n.busy else "idle",
-                   "gpu": (n.health.get("gpu") or {}).get("name"), "jobs": n.jobs,
-                   "lent": bool((n.health.get("llm") or {}).get("external_client") or n.health.get("contended"))} for n in cl().nodes],
+        "nodes": [n.public() for n in cl().nodes],
         "version": __version__,
     }
 
@@ -687,7 +686,7 @@ def listener_state(target: str, b: "Bench") -> dict:
 def composer_public(comp) -> dict | None:
     if not comp:
         return None
-    return {"name": comp.name, "healthy": bool(comp.healthy), "available": bool(comp.available()),
+    return {"name": comp.name, "healthy": bool(comp.healthy), "available": bool(comp.available("compose")),
             "phase": comp.phase if comp.healthy else "offline"}
 
 
@@ -784,8 +783,10 @@ def dev_bench(request: Request, user: str = OWNER):
         "batch": settings.compose_batch, "batch_max": batch_cap(),
         "limits": {"genres": db.MAX_GENRES, "instruments": INSTRUMENT_CAP},
         "composer": composer_public(c.composer_node()),
-        "nodes": [{"name": n.name, "online": n.healthy, "available": n.available(),
+        "nodes": [{"name": n.name, "online": n.healthy, "available": n.available("render_audio"),
+                   "capabilities": sorted(n.caps) if n.healthy else [],
                    "phase": n.phase if n.healthy else "offline"} for n in c.nodes],
+        "capabilities": c.registry.summary(),
     }
 
 
@@ -799,12 +800,13 @@ async def dev_compose(b: Bench, request: Request):
     steer = " ".join((b.steer or "").split())[:300]
     s = listener_state(target, b)
     now = datetime.now(ZoneInfo(settings.tz))
-    msgs = maestro.messages(target, s, n, steer=steer or None, now=now)
-    landing, avoid = maestro.taste_weights(target)
     c = cl()
     comp = c.composer_node()
+    sem = await c.semantic(target, s)
+    msgs = maestro.messages(target, s, n, steer=steer or None, now=now, semantic=sem)
+    landing, avoid = maestro.taste_weights(target)
     raw, specs, mood, error = "", [], {}, ""
-    if comp and comp.healthy:
+    if comp:
         try:
             raw = await c.ask_maestro(msgs, n)
             specs, mood = maestro.parse(raw, s)
@@ -836,6 +838,7 @@ async def dev_compose(b: Bench, request: Request):
         },
         "weights": {"landing": weight_rows(landing), "avoid": weight_rows(avoid)},
         "served": maestro.served_rotation(target),
+        "semantic": sem,
         "messages": msgs,
         "request": {"temperature": body["temperature"], "max_tokens": body["max_tokens"],
                     "response_format": body["response_format"]},

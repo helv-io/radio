@@ -1,6 +1,7 @@
 """Album art: Maestro's visual idea for a song -> a text-to-image prompt for the GPU worker.
 
-The worker renders it locally on gpu (SDXL-Turbo through stable-diffusion.cpp, see README).
+A render_art worker paints it (SDXL-Turbo; on cpu through diffusers, see helv-io/radio-worker), in parallel
+with the audio render.
 This module only writes prompts and normalises the result; it never blocks a song: any failure falls
 back to the procedural cover in audio.cover_png().
 """

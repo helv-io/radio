@@ -213,7 +213,23 @@ def served_rotation(user: str) -> list[str]:
     return bits
 
 
-def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime | None = None) -> str:
+def semantic_lines(semantic: dict | None) -> list[str]:
+    """Optional lines from taste.semantic() (embeddings). They refine the weights and never replace them."""
+    if not semantic:
+        return []
+    out = []
+    near = list(semantic.get("genres") or []) + [f"mood {m}" for m in semantic.get("moods") or []]
+    if near:
+        out.append("Close cousins of what is landing that they have not tried yet (semantic neighbours: worth an "
+                   "occasional fresh pick; the weights above still rule): " + ", ".join(near) + ".")
+    if semantic.get("avoid_genres"):
+        out.append("Close cousins of what is NOT landing (go easy on these too): "
+                   + ", ".join(semantic["avoid_genres"]) + ".")
+    return out
+
+
+def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime | None = None,
+                semantic: dict | None = None) -> str:
     likes = db.q("""SELECT title, genre, caption FROM tracks
                     WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 2""", user)
     steers = db.q("SELECT value, ts FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 6", user)
@@ -252,6 +268,7 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
     if avoid:
         lines.append("Styles NOT landing (pull back / avoid — bigger = stronger push-away): "
                      + _weight_line(avoid) + ".")
+    lines += semantic_lines(semantic)
     if likes:
         lines.append("A couple of songs they liked, for flavor only — do not clone them:")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in likes]
@@ -280,7 +297,8 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
     return "\n".join(lines)
 
 
-def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datetime | None = None) -> list[dict]:
+def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datetime | None = None,
+             semantic: dict | None = None) -> list[dict]:
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     mood = (s.get("mood") or "").strip()
     if gs and mood:
@@ -297,7 +315,7 @@ def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datet
                f"Do not cluster on one style unless the newest steer asks for it.")
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now) + ask},
+        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask},
     ]
 
 
