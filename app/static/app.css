@@ -64,7 +64,7 @@ body.playing .art{transform:scale(1.04)}
 .icon-btn:hover{background:var(--soft)}
 .icon-btn:active,.play:active{transform:scale(.94)}
 .icon-btn svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
-#skip svg{fill:currentColor;stroke:none}
+#skip svg,#prev svg{fill:currentColor;stroke:none}
 #like[aria-pressed=true]{color:var(--coral)} #like[aria-pressed=true] svg{fill:currentColor}
 #dislike[aria-pressed=true]{color:var(--ink);background:var(--soft)} #dislike[aria-pressed=true] svg{fill:currentColor}
 .play{width:76px;height:76px;border-radius:50%;border:0;display:grid;place-items:center;color:#fff;
@@ -106,7 +106,8 @@ body.playing .art{transform:scale(1.04)}
 body:not(.has-track) #dl{opacity:.45;pointer-events:none}
 
 .lyrics-sync{position:relative;max-height:min(52vh,440px);overflow:auto;scroll-behavior:smooth;display:flex;flex-direction:column;gap:12px;padding:4px 2px 28px}
-.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease}
+.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease;cursor:pointer}
+.lyrics-sync p:focus-visible{outline:2px solid var(--coral);outline-offset:3px;border-radius:4px}
 .lyrics-sync p.on{color:var(--ink);font-weight:600}
 .lyrics-text p{margin:0 0 18px;display:flex;flex-direction:column;font-size:17px;line-height:1.6}
 .lyrics-text small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
@@ -132,7 +133,7 @@ pre{background:var(--soft);border-radius:14px;padding:14px;font-size:12px;overfl
 .h-main span .h-rate{display:inline-flex;align-items:center;color:var(--coral);vertical-align:-2px;margin-right:1px}
 .h-main span .h-rate svg{width:13px;height:13px;fill:currentColor;stroke:none}
 .h-main span .h-rate.broke{color:var(--ink)}
-.h-dl{display:flex;flex-wrap:wrap;gap:6px}
+.h-dl{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);text-decoration:none;background:var(--field)}
 .pill:hover{color:var(--ink);border-color:var(--hover-line)}
 
@@ -176,7 +177,11 @@ body:not(.has-track) .track-actions{display:none}
 @keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 body.waiting .eq{display:flex}
 body:not(.has-track) .player .bar,body:not(.has-track) .player .times{opacity:.5}
-body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #skip{opacity:.35;pointer-events:none}
+body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #skip,body:not(.has-track) #prev{opacity:.35;pointer-events:none}
+@media (max-width:420px){
+  .transport{gap:8px}
+  .icon-btn{width:44px;height:44px}
+}
 @media (prefers-reduced-motion:reduce){.eq i,.node::before,.status::before{animation:none}.art,.lyrics-sync p{transition:none}.lyrics-sync{scroll-behavior:auto}}
 
 .chips-label{font-size:13px;color:var(--muted);align-self:center;margin-right:2px}
@@ -213,7 +218,7 @@ h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--mu
 button.status{display:block;width:100%;border:0;background:transparent;font:inherit;color:var(--muted);padding:6px 10px;cursor:default}
 button.status.is-openable{cursor:pointer;background:var(--soft);border-radius:999px}
 button.status.is-openable:hover{color:var(--ink)}
-button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.pill.remove:focus-visible,.sheet-go:focus-visible,.sheet-cancel:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.h-dl .remove:focus-visible,.sheet-go:focus-visible,.sheet-cancel:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 
 /* Again / Ideas: the words still ask for that song, the × only dismisses it. */
 .suggest{display:inline-flex;align-items:center;max-width:100%;border:1.5px dashed var(--line);border-radius:999px;background:transparent}
@@ -225,8 +230,10 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .library-search .field input{font-size:16px}
 .history-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 #history-sentinel{height:1px}
-button.pill{cursor:pointer;font-family:inherit}
-.pill.remove:hover{color:var(--coral-ink);border-color:var(--coral)}
+.h-dl .remove{width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;flex:none;transition:background .2s,color .2s,transform .1s}
+.h-dl .remove svg{width:18px;height:18px;fill:currentColor;stroke:none}
+.h-dl .remove:hover{background:var(--soft);color:var(--ink)}
+.h-dl .remove:active{transform:scale(.94)}
 
 .sheet{border:0;padding:max(16px, var(--safe-t)) 12px max(16px, var(--safe-b));background:transparent;margin:0;width:100%;height:100%;max-width:none;max-height:none}
 .sheet[open]{display:flex;align-items:center;justify-content:center}
