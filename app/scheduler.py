@@ -77,6 +77,7 @@ class Cluster:
                                         timeout=httpx.Timeout(10, read=2400))
         self.node_free = asyncio.Event()
         self.tasks: set[asyncio.Task] = set()
+        self.watching: set[str] = set()   # worker job ids a produce() task is waiting on
 
     # ---------- stations ----------
     def station(self, user: str) -> Station:
@@ -112,8 +113,61 @@ class Cluster:
                     n.health, n.healthy = r.json(), r.status_code == 200
                 except Exception as e:
                     n.healthy, n.health = False, {"error": str(e)[:200]}
+                if n.healthy:
+                    await self.adopt(n)
             self.kick()
             await asyncio.sleep(10)
+
+    async def adopt(self, node: Node):
+        """Pick up songs a node finished for us while nobody was waiting (e.g. across a redeploy)."""
+        try:
+            r = await self.client.get(node.url + "/jobs", timeout=10)
+            if r.status_code != 200:
+                return
+            for rec in r.json().get("jobs", []):
+                meta = rec.get("meta") or {}
+                if rec.get("job") in self.watching or not meta.get("user") or not meta.get("spec"):
+                    continue
+                if rec.get("status") == "done":
+                    self.watching.add(rec["job"])
+                    try:
+                        st = self.station(meta["user"])
+                        spec = meta["spec"]
+                        spec["epoch"] = st.epoch
+                        res = rec["result"]
+                        raw = (await self.client.get(node.url + res["file"])).content
+                        await self.finish(st, spec, res, raw, node)
+                        await self.client.request("DELETE", node.url + res["file"])
+                        log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
+                    finally:
+                        self.watching.discard(rec["job"])
+                elif rec.get("status") == "error":
+                    await self.client.request("DELETE", node.url + f"/files/{rec['job']}.flac")
+        except Exception as e:
+            log.warning("adopt on %s: %s", node.name, e)
+
+    async def wait_job(self, node: Node, job: str) -> dict:
+        self.watching.add(job)
+        try:
+            misses = 0
+            while True:
+                await asyncio.sleep(3)
+                try:
+                    r = await self.client.get(node.url + f"/jobs/{job}", timeout=10)
+                except httpx.HTTPError:
+                    misses += 1
+                    if misses > 40:
+                        raise RuntimeError(f"{node.name} unreachable while rendering")
+                    continue
+                if r.status_code == 404:
+                    raise RuntimeError(f"{node.name} lost the job (worker restarted?)")
+                rec = r.json()
+                if rec["status"] == "done":
+                    return rec["result"]
+                if rec["status"] == "error":
+                    raise RuntimeError(rec.get("error") or "render failed")
+        finally:
+            self.watching.discard(job)
 
     def pick_node(self) -> Node | None:
         for n in self.nodes:  # settings order = preference (gpu first)
@@ -202,17 +256,18 @@ class Cluster:
             node.phase = "generating"
             r = await self.client.post(node.url + "/generate", json={
                 "caption": spec["caption"], "lyrics": spec["lyrics"],
-                "seed": random.randint(0, 2**31 - 1)})
+                "seed": random.randint(0, 2**31 - 1), "async": True,
+                "meta": {"user": st.user, "spec": spec}}, timeout=30)
             if r.status_code == 409:
                 node.cooldown_until = time.time() + 90
                 st.prompts.appendleft(spec)
                 log.info("%s busy (%s); will use another node", node.name, r.text[:120])
                 return
             r.raise_for_status()
-            res = r.json()
+            res = await self.wait_job(node, r.json()["job"])
             raw = (await self.client.get(node.url + res["file"])).content
-            await self.client.request("DELETE", node.url + res["file"])
             await self.finish(st, spec, res, raw, node)
+            await self.client.request("DELETE", node.url + res["file"])
             node.jobs += 1
             node.fails = 0
             st.error = ""
