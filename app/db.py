@@ -1,4 +1,4 @@
-"""SQLite persistence: users, tracks, taste events, listening history."""
+"""SQLite persistence: users, tracks, taste events, listening history, share links."""
 from __future__ import annotations
 
 import json
@@ -65,6 +65,18 @@ CREATE TABLE IF NOT EXISTS embeddings (
   created REAL NOT NULL,
   PRIMARY KEY (text, model)
 );
+-- Link tokens: 'song' is a public read-only share of one track; 'genpass' is reserved for a
+-- one-song generation pass (uses_left). Created on first start, so existing databases migrate in place.
+CREATE TABLE IF NOT EXISTS share_links (
+  token TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('song', 'genpass')),
+  track_id TEXT,
+  created_by TEXT NOT NULL,
+  created REAL NOT NULL,
+  expires REAL,
+  uses_left INTEGER
+);
+CREATE INDEX IF NOT EXISTS share_links_track ON share_links(track_id, kind);
 """
 
 MAX_GENRES = 4
