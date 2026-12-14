@@ -169,3 +169,5 @@ body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #s
   .seg{display:flex}
   .seg button{flex:1}
 }
+
+h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--muted,#9a8f86);margin-left:6px;letter-spacing:0}

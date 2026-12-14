@@ -2,7 +2,7 @@
 
 An on-demand AI radio station for the household. Every listener gets their own endless station of
 **original songs**, written for them by **Maestro** and recorded by **ACE Music** on the homelab GPUs.
-Like, dislike, skip, pick a mood or genre, or just say what you feel like; the station learns.
+Like, dislike, skip, pick a mood or blend a few genres, or just say what you feel like; the station learns.
 
 ![Player](docs/screenshot-desktop.png)
 

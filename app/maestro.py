@@ -91,7 +91,16 @@ def taste_brief(user: str, s: dict) -> str:
     recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 30", user)
     now = datetime.now(ZoneInfo(settings.tz))
     lines = [f"Listener: {user}. Local time: {now:%A %-I:%M %p}."]
-    lines.append(f"Genre picked: {s['genre']}." if s.get("genre") else "Genre picked: none (surprise them, guided by their taste).")
+    gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+    if not gs:
+        lines.append("Genre picked: none (surprise them, guided by their taste).")
+    elif len(gs) == 1:
+        lines.append(f"Genre picked: {gs[0]}.")
+    else:
+        lines.append(f"Genres picked: {', '.join(gs)}. BLEND them into ONE coherent style in every song: a real fusion "
+                     f"where each genre's signature sounds, rhythm and instrumentation are audible together "
+                     f"(e.g. lo-fi + jazz = mellow dusty lo-fi beats carrying warm jazz chords and a soft sax), "
+                     f"not a list of genres and not alternating styles. Name the genre of each track as the blend.")
     lines.append("Vocals: songs WITH sung lyrics." if s.get("vocals", True) else "Vocals: INSTRUMENTAL only, no sung lyrics.")
     if s.get("mood"):
         lines.append(f"Mood the listener set: {s['mood']}. Serve this mood.")
@@ -158,7 +167,10 @@ def normalize(raw: dict, s: dict) -> dict | None:
     elif not re.search(r"^[^\[\n].+", lyrics, re.M):
         return None  # vocal song without any sung line
     title = clean_title(str(raw.get("title") or ""))
-    genre = str(raw.get("genre") or s.get("genre") or "").strip()[:40]
+    picked = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+    genre = str(raw.get("genre") or db.genre_label(picked)).strip()[:40]
+    if len(picked) > 1 and not any(p.lower() in genre.lower() for p in picked):
+        genre = db.genre_label(picked)[:40]   # keep the blend visible even if Maestro named something else
     return {"title": title, "genre": genre, "mood": str(raw.get("mood") or "").strip()[:30],
             "hue": hue_for(genre, title, raw.get("hue"), str(raw.get("mood") or "")), "caption": caption[:900], "lyrics": lyrics[:3000],
             "instrumental": instrumental}
@@ -199,11 +211,12 @@ def fallback(s: dict, n: int) -> list[dict]:
     out = []
     for _ in range(n):
         g, cap = random.choice(FALLBACK_STYLES)
-        if s.get("genre"):
-            cap = f"{s['genre']} flavoured. " + cap
+        picked = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+        if picked:
+            cap = (" and ".join(picked) + (" blended" if len(picked) > 1 else " flavoured") + ". ") + cap
         title = random.choice(["Window Light", "Slow Sunday", "Paper Lanterns", "Soft Focus", "Evening Tide",
                                "Kitchen Radio", "Warm Static", "Golden Hour Drive", "Quiet Harbour"])
-        out.append({"title": title, "genre": s.get("genre") or g, "mood": "relaxed", "hue": hue_for(g, title),
+        out.append({"title": title, "genre": db.genre_label(picked) or g, "mood": "relaxed", "hue": hue_for(g, title),
                     "caption": cap + ", instrumental, no vocals.",
                     "lyrics": "[Intro]\n\n[Theme A]\n\n[Theme B]\n\n[Theme A]\n\n[Outro - Fade]",
                     "instrumental": True, "fallback": True})

@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS plays (
 CREATE INDEX IF NOT EXISTS plays_user ON plays(user, ts);
 """
 
-DEFAULT_SETTINGS = {"vocals": True, "genre": "", "format": "mp3", "mood": "", "mood_read": "", "mood_reason": ""}
+MAX_GENRES = 4
+DEFAULT_SETTINGS = {"vocals": True, "genre": "", "genres": [], "format": "mp3", "mood": "", "mood_read": "", "mood_reason": ""}
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
@@ -105,9 +106,34 @@ def ensure_user(name: str, display: str | None = None) -> dict:
 def user_settings(name: str) -> dict:
     u = one("SELECT settings FROM users WHERE name=?", name)
     s = dict(DEFAULT_SETTINGS)
-    if u:
-        s.update(json.loads(u["settings"] or "{}"))
+    s["genres"] = []   # own list: never share the default's
+    stored = json.loads(u["settings"] or "{}") if u else {}
+    s.update(stored)
+    # Genres are a list (multi-select). Older rows stored one string in "genre": coerce it.
+    if isinstance(stored.get("genres"), list):
+        s["genres"] = norm_genres(s["genres"])
+    else:
+        s["genres"] = norm_genres(s.get("genre"))
+    s["genre"] = genre_label(s["genres"])
     return s
+
+
+def norm_genres(v) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        v = [v]
+    out: list[str] = []
+    for g in v if isinstance(v, (list, tuple)) else []:
+        g = " ".join(str(g).split())[:40]
+        if g and g.lower() not in {x.lower() for x in out}:
+            out.append(g)
+    return out[-MAX_GENRES:]
+
+
+def genre_label(gs: list[str]) -> str:
+    """'lo-fi' + 'Jazz' -> 'lo-fi + Jazz' (what goes into the track's genre tag for a blend)."""
+    return " + ".join(gs)[:80]
 
 
 def save_settings(name: str, s: dict) -> None:
