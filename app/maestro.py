@@ -16,8 +16,12 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import logging
+
 from . import db
 from .config import settings
+
+log = logging.getLogger("radio.maestro")
 
 GENRES = [
     "Pop", "Indie", "Lo-fi", "Jazz", "Soul & R&B", "Hip-hop", "Electronic", "House", "Synthwave",
@@ -172,6 +176,8 @@ def parse(content: str, s: dict) -> tuple[list[dict], dict]:
             n = normalize(it, s)
             if n:
                 out.append(n)
+            else:
+                log.info("Maestro: dropped an unusable song plan: %s", json.dumps(it)[:300])
     read = {}
     if isinstance(data, dict) and data.get("mood_read"):
         read = {"mood_read": str(data["mood_read"]).strip().lower()[:30],

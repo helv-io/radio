@@ -93,7 +93,7 @@ def ex(sql: str, *args) -> None:
 def ensure_user(name: str, display: str | None = None) -> dict:
     u = one("SELECT * FROM users WHERE name=?", name)
     if not u:
-        ex("INSERT INTO users(name, display, created, settings) VALUES(?,?,?,?)",
+        ex("INSERT OR IGNORE INTO users(name, display, created, settings) VALUES(?,?,?,?)",
            name, display or name, time.time(), json.dumps(DEFAULT_SETTINGS))
         u = one("SELECT * FROM users WHERE name=?", name)
     elif display and display != u.get("display"):

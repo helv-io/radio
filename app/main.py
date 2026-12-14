@@ -123,6 +123,34 @@ def next_track(request: Request):
     return track_json(db.track(t["id"]), source)
 
 
+class Replay(BaseModel):
+    track_id: str
+
+
+@app.post("/api/replay")
+def replay(b: Replay, request: Request):
+    """Play a song again from history."""
+    user = user_of(request)
+    t = owned(user, b.track_id)
+    st = cl().station(user)
+    st.current, st.playing, st.last_seen = t["id"], True, time.time()
+    db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), "replay")
+    return track_json(t, "replay")
+
+
+@app.get("/api/peek")
+def peek(request: Request):
+    """The next fresh track, without taking it off the queue (so the player can preload it)."""
+    user = user_of(request)
+    st = cl().station(user)
+    for tid in st.upcoming:
+        t = db.track(tid)
+        if t and t["rating"] >= 0:
+            return track_json(t)
+    return None
+
+
 class Skip(BaseModel):
     track_id: str
     position: float = 0
