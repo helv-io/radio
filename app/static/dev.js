@@ -1,0 +1,696 @@
+// Maestro's bench. Talks only to /api/dev, which runs the station's own compose path.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+const VIBE = {
+  energy: ["Soft and easy", "A gentle lift", "Bright and moving", "Let's dance"],
+  scene: ["Sunday kitchen", "Late at night", "Out on a drive", "Rain on the windows", "Getting ready"],
+  era: ["Right now", "The 60s", "The 70s", "The 80s", "The 90s", "Timeless"],
+};
+const INSTRUMENTS = ["Piano", "Acoustic guitar", "Warm bass", "Soft drums", "Strings", "Synths", "Horns"];
+
+const B = {
+  genres: [], moods: [], limits: { genres: 4, instruments: 4 },
+  picked: { genres: [], mood: "", vocals: true, energy: "", scene: "", era: "", instruments: [] },
+  plan: null, poll: null, confirmed: false, pending: null,
+};
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove("show"), 2800);
+}
+
+async function api(path, body, method) {
+  const opt = { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin" };
+  if (body !== undefined) {
+    opt.headers = { "Content-Type": "application/json" };
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  if (r.status === 401) { location.reload(); throw new Error("signed out"); }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  if (!r.ok) {
+    const msg = data && (data.detail || data.error);
+    const err = new Error(typeof msg === "string" ? msg : "Something went wrong");
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+
+function svg(child) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  el.setAttribute("viewBox", "0 0 24 24");
+  el.setAttribute("aria-hidden", "true");
+  el.append(child);
+  return el;
+}
+function path(d) {
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", d);
+  return svg(p);
+}
+const ICON_COPY = "M9 3.2h8.2A2.6 2.6 0 0 1 19.8 5.8v9.2a2.6 2.6 0 0 1-2.6 2.6H9a2.6 2.6 0 0 1-2.6-2.6V5.8A2.6 2.6 0 0 1 9 3.2zM5.4 7.2A2.4 2.4 0 0 0 3 9.6v8.8A2.6 2.6 0 0 0 5.6 21H15a2.4 2.4 0 0 0 2.4-2.4v-.2H9A3.6 3.6 0 0 1 5.4 14.8z";
+
+function copyButton(text, label) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn";
+  b.append(path(ICON_COPY), document.createTextNode(label || "Copy"));
+  b.onclick = () => copyText(text);
+  return b;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast("Copied");
+}
+
+function cap(list, n, noun) {
+  if (!n || list.length <= n) return list;
+  toast("The station keeps " + n + " " + noun + ". The oldest choice stepped aside.");
+  return list.slice(list.length - n);
+}
+
+function same(a, b) { return (a || "").toLowerCase() === (b || "").toLowerCase(); }
+
+function chip(label, on, onclick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip";
+  b.textContent = label;
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.onclick = onclick;
+  return b;
+}
+
+function renderGenres() {
+  const box = $("#genres");
+  box.replaceChildren();
+  const cur = B.picked.genres;
+  const presets = B.genres;
+  const custom = cur.filter(c => !presets.some(p => same(p, c)));
+  box.append(chip("Surprise me", !cur.length, () => { B.picked.genres = []; renderGenres(); }));
+  for (const g of [...custom, ...presets]) {
+    box.append(chip(g, cur.some(x => same(x, g)), () => {
+      const has = cur.some(x => same(x, g));
+      const next = has ? cur.filter(x => !same(x, g)) : [...cur, g];
+      B.picked.genres = cap(next, B.limits.genres, "genres");
+      renderGenres();
+    }));
+  }
+}
+
+function renderMoods() {
+  const box = $("#moods");
+  box.replaceChildren();
+  const cur = B.picked.mood || "";
+  const all = B.moods.slice();
+  if (cur && !all.some(m => same(m, cur))) all.unshift(cur);
+  box.append(chip("Read my mood", !cur, () => { B.picked.mood = ""; renderMoods(); }));
+  for (const m of all) {
+    box.append(chip(m, same(m, cur), () => { B.picked.mood = same(m, cur) ? "" : m; renderMoods(); }));
+  }
+}
+
+function renderChoice(boxId, key, options) {
+  const box = $(boxId);
+  box.replaceChildren();
+  const cur = B.picked[key] || "";
+  const all = options.slice();
+  if (cur && !all.some(x => same(x, cur))) all.unshift(cur);
+  for (const label of all) {
+    box.append(chip(label, same(label, cur), () => {
+      B.picked[key] = same(label, cur) ? "" : label;
+      renderChoice(boxId, key, options);
+    }));
+  }
+}
+
+function renderInstruments() {
+  const box = $("#vibe-instruments");
+  box.replaceChildren();
+  const cur = B.picked.instruments;
+  const custom = cur.filter(c => !INSTRUMENTS.some(p => same(p, c)));
+  for (const label of [...custom, ...INSTRUMENTS]) {
+    const on = cur.some(x => same(x, label));
+    box.append(chip(label, on, () => {
+      const next = on ? cur.filter(x => !same(x, label)) : [...cur, label];
+      B.picked.instruments = cap(next, B.limits.instruments, "instruments");
+      renderInstruments();
+    }));
+  }
+}
+
+function renderVoice() {
+  $$("[data-vocals]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.vocals === "1") === !!B.picked.vocals)));
+}
+
+function renderChoices() {
+  renderGenres();
+  renderMoods();
+  renderChoice("#vibe-energy", "energy", VIBE.energy);
+  renderChoice("#vibe-scene", "scene", VIBE.scene);
+  renderChoice("#vibe-era", "era", VIBE.era);
+  renderInstruments();
+  renderVoice();
+}
+
+function addGenres(text) {
+  const typed = text.split(/[,+&]|\s+and\s+/i).map(x => x.trim()).filter(Boolean);
+  let list = B.picked.genres.slice();
+  for (const t of typed) if (!list.some(c => same(c, t))) list.push(t.slice(0, 40));
+  B.picked.genres = cap(list, B.limits.genres, "genres");
+  renderGenres();
+}
+
+function commitOne(input) {
+  const kind = input.dataset.add;
+  const v = input.value.trim();
+  if (!v) return;
+  if (kind === "genre") addGenres(v);
+  else if (kind === "mood") { B.picked.mood = v.slice(0, 40); renderMoods(); }
+  else if (kind === "instrument") {
+    if (!B.picked.instruments.some(x => same(x, v))) {
+      B.picked.instruments = cap([...B.picked.instruments, v.slice(0, 40)], B.limits.instruments, "instruments");
+    }
+    renderInstruments();
+  } else if (VIBE[kind]) {
+    B.picked[kind] = v.slice(0, 120);
+    renderChoice("#vibe-" + kind, kind, VIBE[kind]);
+  }
+  input.value = "";
+}
+
+function commitCustoms() {
+  $$("[data-add]").forEach(input => { if (input.value.trim()) commitOne(input); });
+}
+
+function setBatch(value, max) {
+  const el = $("#batch");
+  if (max) {
+    el.max = String(max);
+    el.setAttribute("aria-valuemax", String(max));
+    const ticks = $("#batch-ticks");
+    ticks.replaceChildren();
+    for (let i = 1; i <= max; i++) {
+      const s = document.createElement("span");
+      s.textContent = String(i);
+      ticks.append(s);
+    }
+    const hint = $("#batch-hint");
+    if (hint && B.batchDefault) hint.textContent = "the station plans " + B.batchDefault + " at a time";
+  }
+  const n = Math.max(Number(el.min) || 1, Math.min(Number(el.max) || 6, Number(value) || 1));
+  el.value = String(n);
+  const pct = ((n - 1) / ((Number(el.max) || 6) - 1)) * 100;
+  el.style.setProperty("--fill", pct + "%");
+  el.setAttribute("aria-valuenow", String(n));
+  $("#batch-n").textContent = n + (n === 1 ? " song" : " songs");
+}
+
+function paintStudio(comp) {
+  const el = $("#studio");
+  el.replaceChildren();
+  const say = (name, rest) => {
+    const strong = document.createElement("strong");
+    strong.textContent = name;
+    el.append(strong, document.createTextNode(rest));
+  };
+  if (!comp) {
+    el.textContent = "The studio is offline. You can still read the brief. Nothing will be sent.";
+    return;
+  }
+  if (!comp.healthy) say(comp.name, " is offline. You can still read the brief. Nothing will be sent.");
+  else if (!comp.available) say(comp.name, " is up, so a plan can run. Recording waits until a studio is free.");
+  else say(comp.name, " is free. A plan only thinks. Recording is a separate ask.");
+}
+
+function applySettings(s) {
+  B.picked.genres = (s.genres || []).slice();
+  B.picked.mood = s.mood || "";
+  B.picked.vocals = s.vocals !== false;
+  B.picked.energy = s.energy || "";
+  B.picked.scene = s.scene || "";
+  B.picked.era = s.era || "";
+  B.picked.instruments = (s.instruments || []).slice();
+  renderChoices();
+}
+
+function takeCatalog(data) {
+  B.genres = data.genres || [];
+  B.moods = data.moods || [];
+  B.limits = data.limits || B.limits;
+  B.batchDefault = data.batch;
+}
+
+async function boot() {
+  const data = await api("/api/dev/bench");
+  takeCatalog(data);
+  $("#user").value = data.user || "helvio";
+  setBatch(data.batch, data.batch_max);
+  applySettings(data.settings || {});
+  paintStudio(data.composer);
+}
+
+async function loadSaved() {
+  const user = $("#user").value.trim() || "helvio";
+  try {
+    const data = await api("/api/dev/bench?user=" + encodeURIComponent(user));
+    takeCatalog(data);
+    $("#user").value = data.user;
+    applySettings(data.settings || {});
+    paintStudio(data.composer);
+    toast("Loaded " + data.user + "'s saved station.");
+  } catch (e) { toast(e.message); }
+}
+
+function block(title, text) {
+  const wrap = document.createElement("div");
+  wrap.className = "block";
+  const head = document.createElement("div");
+  head.className = "block-head";
+  const h = document.createElement("h3");
+  h.textContent = title;
+  head.append(h, copyButton(text, "Copy"));
+  const pre = document.createElement("pre");
+  pre.textContent = text;
+  wrap.append(head, pre);
+  return wrap;
+}
+
+function weightCol(title, rows, empty) {
+  const box = document.createElement("div");
+  const h = document.createElement("h3");
+  h.textContent = title;
+  box.append(h);
+  if (!rows.length) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = empty;
+    box.append(p);
+    return box;
+  }
+  const ul = document.createElement("ol");
+  ul.className = "weight-list";
+  rows.forEach((row, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "weight-name";
+    const b = document.createElement("b");
+    b.textContent = row.name;
+    const kind = document.createElement("span");
+    kind.className = "kind";
+    kind.textContent = (i + 1) + ". " + (row.kind === "mood" ? "Mood" : "Genre");
+    name.append(b, kind);
+    const score = document.createElement("span");
+    score.className = "score " + (row.score < 0 ? "down" : "up");
+    score.textContent = (row.score > 0 ? "+" : "") + row.score;
+    li.append(name, score);
+    ul.append(li);
+  });
+  box.append(ul);
+  return box;
+}
+
+function songCard(sp, index, data) {
+  const card = document.createElement("article");
+  card.className = "song";
+  const top = document.createElement("div");
+  top.className = "song-top";
+  const sw = document.createElement("span");
+  sw.className = "swatch";
+  const hue = Number.isFinite(sp.hue) ? sp.hue : 24;
+  sw.style.background = "hsl(" + hue + " 62% 58%)";
+  sw.setAttribute("role", "img");
+  sw.setAttribute("aria-label", "Hue " + hue);
+  const titles = document.createElement("div");
+  const h = document.createElement("h3");
+  h.textContent = sp.title || "Untitled";
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const bits = [sp.genre, sp.mood, sp.instrumental ? "Instrumental" : "With vocals"];
+  if (sp.bpm) bits.push(sp.bpm + " BPM");
+  if (sp.keyscale) bits.push(sp.keyscale);
+  meta.textContent = bits.filter(Boolean).join(" · ");
+  titles.append(h, meta);
+  top.append(sw, titles);
+  card.append(top);
+  const add = (label, text, pre) => {
+    if (!text) return;
+    const p = document.createElement(pre ? "div" : "p");
+    const lab = document.createElement("span");
+    lab.className = "label";
+    lab.textContent = label;
+    p.append(lab);
+    if (pre) {
+      const box = document.createElement("pre");
+      box.textContent = text;
+      p.append(box);
+    } else p.append(document.createTextNode(text));
+    card.append(p);
+  };
+  add("Caption", sp.caption, false);
+  add("Lyrics", sp.lyrics, true);
+  add("Cover idea", sp.art, false);
+  if (data.plan && index != null && !sp.fallback) {
+    const actions = document.createElement("div");
+    actions.className = "song-actions";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("cx", "12");
+    dot.setAttribute("cy", "12");
+    dot.setAttribute("r", "6");
+    btn.append(svg(dot), document.createTextNode("Record this song"));
+    btn.onclick = () => askRecord(index, sp.title || "This song", data.user);
+    actions.append(btn);
+    card.append(actions);
+  }
+  return card;
+}
+
+function paint(data) {
+  const prev = $("#live audio");
+  if (prev) prev.pause();
+  const out = $("#out");
+  out.replaceChildren();
+  B.plan = data;
+  if (data.tracks && data.tracks[0] && Number.isFinite(data.tracks[0].hue)) {
+    document.documentElement.style.setProperty("--hue", data.tracks[0].hue);
+  }
+
+  const clock = section("The read");
+  const line = document.createElement("p");
+  line.textContent = (data.clock && data.clock.line) || "";
+  clock.append(line);
+  const mood = document.createElement("p");
+  mood.className = "bench-note";
+  mood.textContent = data.clock && data.clock.mood
+    ? "Mood they set: " + data.clock.mood + "."
+    : "No mood is set, so Maestro infers one.";
+  clock.append(mood);
+  if (data.clock && data.clock.last_read) {
+    const last = document.createElement("p");
+    last.className = "bench-note";
+    last.textContent = "Last saved read: " + data.clock.last_read + (data.clock.last_reason ? ". " + data.clock.last_reason : "");
+    clock.append(last);
+  }
+  const heard = document.createElement("p");
+  if (data.read && data.read.mood_read) {
+    heard.textContent = "This run: " + data.read.mood_read + (data.read.mood_reason ? ". " + data.read.mood_reason : "") + " Not saved.";
+  } else if (data.raw) {
+    heard.className = "bench-note";
+    heard.textContent = "Maestro didn't send a mood read this time.";
+  } else heard.remove();
+  if (heard.textContent) clock.append(heard);
+  const req = data.request || {};
+  const how = document.createElement("p");
+  how.className = "bench-note";
+  const verb = data.raw ? "Sent as" : (data.composer && data.composer.healthy ? "Tried to send as" : "Would send as");
+  how.textContent = verb + " temperature " + req.temperature + ", " + req.max_tokens + " tokens, JSON only.";
+  clock.append(how);
+  if (data.error) {
+    const err = document.createElement("p");
+    err.textContent = data.error;
+    clock.append(err);
+  }
+  out.append(clock);
+
+  const weights = section("Taste weights", "The same ranking the brief gives Maestro. A bigger number pulls harder.");
+  const grid = document.createElement("div");
+  grid.className = "weight-grid";
+  const landing = (data.weights && data.weights.landing) || [];
+  const avoid = (data.weights && data.weights.avoid) || [];
+  grid.append(
+    weightCol("Landing well", landing, "Nothing is landing yet."),
+    weightCol("Not landing", avoid, "Nothing is being pushed away."),
+  );
+  weights.append(grid);
+  const weightText = [...landing, ...avoid].map(r => r.line).join("\n");
+  if (weightText) weights.append(copyButton(weightText, "Copy the weights"));
+  out.append(weights);
+
+  const served = section("Just served, back to back", "Newest first. The brief tells Maestro not to repeat these right now.");
+  const bits = data.served || [];
+  if (!bits.length) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = "Nothing has been served yet.";
+    served.append(p);
+  } else {
+    const ol = document.createElement("ol");
+    ol.className = "served";
+    bits.forEach((bit, i) => {
+      const li = document.createElement("li");
+      const n = document.createElement("span");
+      n.className = "n";
+      n.textContent = String(i + 1);
+      const t = document.createElement("span");
+      t.textContent = bit;
+      li.append(n, t);
+      ol.append(li);
+    });
+    served.append(ol, copyButton(bits.join("; "), "Copy the list"));
+  }
+  out.append(served);
+
+  const prompts = section("The prompt", data.raw ? "The exact system and user text sent to the studio." : "The exact system and user text the station would send.");
+  const msgs = data.messages || [];
+  const sys = (msgs.find(m => m.role === "system") || {}).content || "";
+  const user = (msgs.find(m => m.role === "user") || {}).content || "";
+  prompts.append(block("System", sys), block("Listener", user), copyButton(sys + "\n\n" + user, "Copy both"));
+  out.append(prompts);
+
+  const rawCard = section("Raw reply");
+  if (data.raw) rawCard.append(block("What came back", data.raw));
+  else {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = "No reply. Nothing was added to the library.";
+    rawCard.append(p);
+  }
+  out.append(rawCard);
+
+  const songs = section("Songs", data.plan
+    ? "Plans only. Recording is separate, and it stays off until you ask. A recording uses the studio, files the song in this listener's library, and leaves the one that's playing alone."
+    : "Nothing parsed into a song.");
+  (data.tracks || []).forEach((sp, i) => songs.append(songCard(sp, i, data)));
+  if (!(data.tracks || []).length) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = "No song made it through the parser.";
+    songs.append(p);
+  }
+  out.append(songs);
+
+  if ((data.stand_in || []).length) {
+    const stand = section("If the studio is dark", "This is the stand-in the station would play. It was not saved, and it can't be recorded from here.");
+    data.stand_in.forEach(sp => stand.append(songCard(sp, null, data)));
+    out.append(stand);
+  }
+
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  out.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+}
+
+function section(title, note) {
+  const card = document.createElement("section");
+  card.className = "bench-card";
+  const h = document.createElement("h2");
+  h.textContent = title;
+  card.append(h);
+  if (note) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = note;
+    card.append(p);
+  }
+  return card;
+}
+
+function paintLive(rec) {
+  let live = $("#live");
+  if (!live) {
+    live = document.createElement("section");
+    live.id = "live";
+    live.className = "bench-card";
+    $("#out").prepend(live);
+  }
+  live.className = "bench-card";
+  live.replaceChildren();
+  const h = document.createElement("h2");
+  h.textContent = rec.status === "done" ? "Recorded" : rec.status === "error" ? "Not recorded" : "Recording";
+  live.append(h);
+  const p = document.createElement("p");
+  if (rec.status === "recording") p.textContent = "Recording " + (rec.title ? "“" + rec.title + "”" : "the song") + (rec.node ? " on " + rec.node : "") + ". This can take a few minutes.";
+  else if (rec.status === "error") p.textContent = rec.error || "The recording didn't finish. Nothing new was kept.";
+  else p.textContent = (rec.title || "The song") + " is in " + ((B.plan && B.plan.user) || "the listener") + "'s library.";
+  live.append(p);
+  if (rec.status === "done" && rec.preview) {
+    const box = document.createElement("div");
+    box.className = "preview";
+    if (rec.cover) {
+      const img = document.createElement("img");
+      img.alt = "Cover art for " + (rec.title || "the song");
+      img.src = rec.cover;
+      box.append(img);
+    }
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = rec.preview;
+    box.append(audio);
+    const hint = document.createElement("p");
+    hint.className = "bench-note";
+    hint.textContent = "Press play when you want to hear it. Space does the same, when you aren't typing.";
+    live.append(box, hint);
+  }
+}
+
+function askRecord(index, title, user) {
+  B.pending = index;
+  $("#confirm-copy").textContent = "“" + title + "” will be recorded for real and filed in " + user + "'s library. The studio is busy with it until it finishes, and the song that's playing stays on.";
+  B.confirmed = false;
+  const dialog = $("#confirm");
+  if (!dialog.open) dialog.showModal();
+  $("#confirm-go").focus();
+}
+
+async function startRender() {
+  if (B.pending == null || !B.plan || !B.plan.plan) { toast("Run a plan first."); return; }
+  try {
+    const started = await api("/api/dev/render", { plan: B.plan.plan, index: B.pending });
+    toast("Recording. This one is real.");
+    watch(started.id);
+  } catch (e) { toast(e.message); }
+}
+
+function stopPoll() {
+  if (B.poll) clearInterval(B.poll);
+  B.poll = null;
+}
+
+function watch(id) {
+  stopPoll();
+  const tick = async () => {
+    let rec;
+    try { rec = await api("/api/dev/render/" + id); }
+    catch (e) { stopPoll(); toast(e.message); return; }
+    paintLive(rec);
+    if (rec.status !== "recording") stopPoll();
+  };
+  tick();
+  B.poll = setInterval(tick, 2000);
+}
+
+async function run() {
+  if (B.busy) return;
+  commitCustoms();
+  B.busy = true;
+  const btn = $("#run");
+  btn.disabled = true;
+  $("#run-label").textContent = "Asking Maestro…";
+  stopPoll();
+  try {
+    const data = await api("/api/dev/compose", {
+      user: $("#user").value.trim() || "helvio",
+      genres: B.picked.genres,
+      mood: B.picked.mood,
+      steer: $("#steer").value,
+      vocals: !!B.picked.vocals,
+      energy: B.picked.energy,
+      scene: B.picked.scene,
+      era: B.picked.era,
+      instruments: B.picked.instruments,
+      n: Number($("#batch").value),
+    });
+    if (data.state) {
+      applySettings(data.state);
+      $("#steer").value = data.state.steer || "";
+      $("#user").value = data.user || $("#user").value;
+    }
+    if (data.n) setBatch(data.n);
+    paintStudio(data.composer);
+    paint(data);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    B.busy = false;
+    btn.disabled = false;
+    $("#run-label").textContent = "Run the plan";
+  }
+}
+
+function init() {
+  $("#bench-form").addEventListener("submit", e => { e.preventDefault(); run(); });
+  $("#bench-form").addEventListener("keydown", e => {
+    if (e.key !== "Enter" || !e.target.matches || !e.target.matches("[data-add]")) return;
+    e.preventDefault();
+    commitOne(e.target);
+  });
+  $("#load-saved").onclick = () => loadSaved();
+  $("#batch").addEventListener("input", () => setBatch($("#batch").value));
+  $$("[data-vocals]").forEach(b => b.onclick = () => { B.picked.vocals = b.dataset.vocals === "1"; renderVoice(); });
+  const dialog = $("#confirm");
+  $("#confirm-go").onclick = () => { B.confirmed = true; dialog.close(); };
+  $("#confirm-cancel").onclick = () => { B.confirmed = false; dialog.close(); };
+  dialog.addEventListener("cancel", () => { B.confirmed = false; });
+  dialog.addEventListener("click", e => { if (e.target === dialog) { B.confirmed = false; dialog.close(); } });
+  dialog.addEventListener("close", () => {
+    const yes = B.confirmed;
+    B.confirmed = false;
+    if (yes) startRender();
+  });
+  document.addEventListener("keydown", e => {
+    if (dialog.open) {
+      if (e.key === "Enter" && !(e.target && e.target.closest && e.target.closest("button"))) {
+        e.preventDefault();
+        B.confirmed = true;
+        dialog.close();
+      }
+      return;
+    }
+    if (e.key === " " && e.target === document.body) {
+      const audio = $("#live audio");
+      if (!audio) return;
+      e.preventDefault();
+      if (audio.paused) audio.play(); else audio.pause();
+    }
+  });
+  boot().catch(e => { $("#studio").textContent = e.message || "The bench didn't open."; });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+init();
+
+const THEME_COLORS = { light: "#f7efe6", dark: "#1d1613" };
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(pref) {
+  if (!["light", "dark", "system"].includes(pref)) pref = "system";
+  const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themePref = pref;
+  document.querySelector('meta[name="theme-color"]').content = dark ? THEME_COLORS.dark : THEME_COLORS.light;
+  $$("[data-theme-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themePick === pref)));
+}
+$$("[data-theme-pick]").forEach(b => b.onclick = () => {
+  try { localStorage.setItem("radio-theme", b.dataset.themePick); } catch (e) {}
+  applyTheme(b.dataset.themePick);
+});
+darkQuery.addEventListener("change", () => { if (document.documentElement.dataset.themePref === "system") applyTheme("system"); });
+applyTheme(document.documentElement.dataset.themePref || "system");
