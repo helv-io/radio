@@ -198,14 +198,32 @@ def _served_bit(genre: str, mood: str) -> str:
     return g or (f"mood {m}" if m else "")
 
 
-def taste_brief(user: str, s: dict) -> str:
+def clock_line(user: str, now: datetime) -> str:
+    """The opening line of the brief. One format, so a dry run shows the same clock the prompt used."""
+    return f"Listener: {user}. Local time: {now:%A %-I:%M %p}."
+
+
+def served_rotation(user: str) -> list[str]:
+    """Newest SERVED_N genre/mood pairs, in the order the brief tells Maestro not to repeat."""
+    bits = []
+    for t in db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, SERVED_N):
+        bit = _served_bit(t["genre"], t["mood"])
+        if bit:
+            bits.append(bit)
+    return bits
+
+
+def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime | None = None) -> str:
     likes = db.q("""SELECT title, genre, caption FROM tracks
                     WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 2""", user)
     steers = db.q("SELECT value, ts FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 6", user)
+    fresh = " ".join((steer or "").split())[:300]
+    if fresh:
+        # A bench can try a newest ask without writing an event. Same line shape as a saved steer.
+        steers = [{"value": fresh, "ts": time.time()}, *steers][:6]
     recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 30", user)
-    served = db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, SERVED_N)
-    now = datetime.now(ZoneInfo(settings.tz))
-    lines = [f"Listener: {user}. Local time: {now:%A %-I:%M %p}."]
+    now = now or datetime.now(ZoneInfo(settings.tz))
+    lines = [clock_line(user, now)]
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     if not gs:
         lines.append("Genre picked: none (surprise them, guided by their taste).")
@@ -237,11 +255,7 @@ def taste_brief(user: str, s: dict) -> str:
     if likes:
         lines.append("A couple of songs they liked, for flavor only — do not clone them:")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in likes]
-    served_bits = []
-    for t in served:
-        bit = _served_bit(t["genre"], t["mood"])
-        if bit:
-            served_bits.append(bit)
+    served_bits = served_rotation(user)
     if served_bits:
         lines.append("Just served, back-to-back (do NOT serve these same genres/moods again right now — "
                      "rotate to a different corner of their taste): " + "; ".join(served_bits) + ".")
@@ -266,7 +280,7 @@ def taste_brief(user: str, s: dict) -> str:
     return "\n".join(lines)
 
 
-def messages(user: str, s: dict, n: int) -> list[dict]:
+def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datetime | None = None) -> list[dict]:
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     mood = (s.get("mood") or "").strip()
     if gs and mood:
@@ -283,7 +297,7 @@ def messages(user: str, s: dict, n: int) -> list[dict]:
                f"Do not cluster on one style unless the newest steer asks for it.")
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": taste_brief(user, s) + ask},
+        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now) + ask},
     ]
 
 

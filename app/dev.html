@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maestro's bench · helv.io Radio</title>
+<meta name="theme-color" content="#f7efe6">
+<script>
+(function () {
+  var pref = "system";
+  try { pref = localStorage.getItem("radio-theme") || "system"; } catch (e) {}
+  if (pref !== "light" && pref !== "dark") pref = "system";
+  var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themePref = pref;
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#1d1613" : "#f7efe6";
+})();
+</script>
+<meta name="description" content="Try a listener's state and see the plan Maestro would write.">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Radio">
+<link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="glow" aria-hidden="true"></div>
+<main class="bench">
+  <header class="bench-top">
+    <div class="brand"><img src="/static/icons/radio-icon.svg" alt="" width="32" height="32"><span>helv.io Radio</span></div>
+    <div class="who">
+      <a class="btn" href="/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.8 5.2a1.2 1.2 0 0 1 0 1.7L10.7 11H20a1.2 1.2 0 1 1 0 2.4h-9.3l4.1 4.1a1.2 1.2 0 0 1-1.7 1.7l-6.2-6.2a1.2 1.2 0 0 1 0-1.7l6.2-6.2a1.2 1.2 0 0 1 1.7 0z"/></svg>
+        Station
+      </a>
+      <div class="theme" role="group" aria-label="Theme">
+        <button type="button" data-theme-pick="light" aria-label="Light theme" title="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.6"/><g fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2.2v2.4M12 19.4v2.4M2.2 12h2.4M19.4 12h2.4M5.1 5.1l1.7 1.7M17.2 17.2l1.7 1.7M5.1 18.9l1.7-1.7M17.2 6.8l1.7-1.7"/></g></svg></button>
+        <button type="button" data-theme-pick="system" aria-label="Match system theme" title="Match system"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M4.5 3.5h15A2.5 2.5 0 0 1 22 6v9a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 15V6a2.5 2.5 0 0 1 2.5-2.5zm.3 2.3a.6.6 0 0 0-.6.6v8.2c0 .33.27.6.6.6h14.4a.6.6 0 0 0 .6-.6V6.4a.6.6 0 0 0-.6-.6z"/><rect x="10.9" y="17" width="2.2" height="2.6"/><rect x="7.8" y="19.3" width="8.4" height="2" rx="1"/></svg></button>
+        <button type="button" data-theme-pick="dark" aria-label="Dark theme" title="Dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <h1>Maestro's bench</h1>
+  <p class="bench-lead">Type a listener's state and run the same plan the station runs. You get the brief, the reply, and every song Maestro handed back. Nothing is written down unless you ask to record one.</p>
+  <p id="studio" class="studio"></p>
+
+  <form id="bench-form" class="bench-card">
+    <div class="group">
+      <h2><label for="user">Listener</label></h2>
+      <p class="bench-note">Whose history Maestro should read. The choices below are the state you want to try, on top of that history.</p>
+      <div class="field"><input id="user" name="user" autocomplete="off" enterkeyhint="done" spellcheck="false" value="helvio"></div>
+    </div>
+
+    <div class="group">
+      <h2><label for="batch">How many songs</label> <span class="hint" id="batch-hint"></span></h2>
+      <p id="batch-n" class="range-read">3 songs</p>
+      <div class="range">
+        <input id="batch" type="range" min="1" max="6" step="1" value="3" aria-valuemin="1" aria-valuemax="6" aria-valuenow="3">
+      </div>
+      <div id="batch-ticks" class="ticks" aria-hidden="true"></div>
+    </div>
+
+    <div class="group">
+      <h2>Genre <span class="hint">pick one or blend a few</span></h2>
+      <div id="genres" class="chips"></div>
+      <div class="genre-custom"><input id="genre-custom" data-add="genre" autocomplete="off" enterkeyhint="done" placeholder="Or type any style"></div>
+    </div>
+
+    <div class="group">
+      <h2>Mood</h2>
+      <div id="moods" class="chips"></div>
+      <div class="genre-custom"><input id="mood-custom" data-add="mood" autocomplete="off" enterkeyhint="done" placeholder="Or describe it: rainy sunday…"></div>
+    </div>
+
+    <div class="group">
+      <h2>Voice</h2>
+      <div class="seg" role="group" aria-label="Voice">
+        <button type="button" data-vocals="1">Vocals</button>
+        <button type="button" data-vocals="0">Instrumental</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2><label for="steer">Newest ask</label></h2>
+      <p class="bench-note">Treated as the newest thing they said. It is not saved, and their older asks stay underneath it.</p>
+      <div class="field"><input id="steer" name="steer" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="More brushes, a song about the kitchen…"></div>
+    </div>
+
+    <div class="group">
+      <h2>How's their energy?</h2>
+      <div id="vibe-energy" class="chips"></div>
+      <div class="genre-custom"><input id="energy-custom" data-add="energy" maxlength="120" autocomplete="off" enterkeyhint="done" placeholder="Or say it your way"></div>
+    </div>
+
+    <div class="group">
+      <h2>Where are they putting this on?</h2>
+      <div id="vibe-scene" class="chips"></div>
+      <div class="genre-custom"><input id="scene-custom" data-add="scene" maxlength="120" autocomplete="off" enterkeyhint="done" placeholder="Or describe the moment"></div>
+    </div>
+
+    <div class="group">
+      <h2>An era they keep coming back to?</h2>
+      <div id="vibe-era" class="chips"></div>
+      <div class="genre-custom"><input id="era-custom" data-add="era" maxlength="120" autocomplete="off" enterkeyhint="done" placeholder="Or name the feeling of a time"></div>
+    </div>
+
+    <div class="group">
+      <h2>What do they love hearing?</h2>
+      <div id="vibe-instruments" class="chips"></div>
+      <div class="genre-custom"><input id="instrument-custom" data-add="instrument" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Or something else they love"></div>
+    </div>
+
+    <div class="bench-actions">
+      <button type="submit" id="run" class="sheet-go">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>
+        <span id="run-label">Run the plan</span>
+      </button>
+      <button type="button" id="load-saved" class="btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 3.2h11.6A1.8 1.8 0 0 1 19.6 5v15.4a.9.9 0 0 1-1.38.76L12 17.4l-6.22 3.76A.9.9 0 0 1 4.4 20.4V5a1.8 1.8 0 0 1 1.8-1.8z"/></svg>
+        Load their saved station
+      </button>
+    </div>
+    <p class="kbd">Enter runs the plan. Esc closes a question.</p>
+  </form>
+
+  <div id="out"></div>
+</main>
+
+<dialog id="confirm" class="sheet" aria-labelledby="confirm-title">
+  <div class="sheet-card">
+    <h2 id="confirm-title">Record this song?</h2>
+    <p id="confirm-copy"></p>
+    <div class="sheet-actions">
+      <button type="button" id="confirm-cancel" class="sheet-cancel">Not now</button>
+      <button type="button" id="confirm-go" class="sheet-go">Record it</button>
+    </div>
+  </div>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/dev.js" defer></script>
+</body>
+</html>

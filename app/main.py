@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -637,6 +640,260 @@ def media(name: str, request: Request):
         raise HTTPException(404)
     mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
     return FileResponse(p, media_type=mt, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+OWNER = "helvio"   # no admin flag on the user row; the bench is the station owner's
+INSTRUMENT_CAP = 4  # same cap save_settings uses for instruments
+_USER_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
+BENCH_PAGE = Path(__file__).parent / "dev.html"
+
+
+def owner_only(request: Request) -> str:
+    """Same Authelia header as the rest of the app, then the owner only. Anyone else gets a plain 404."""
+    user = user_of(request)
+    if user != OWNER:
+        raise HTTPException(404, "No such page")
+    return user
+
+
+def clean_user(name: str) -> str:
+    raw = " ".join((name or "").split()) or OWNER
+    if not _USER_OK.match(raw):
+        raise HTTPException(400, "That listener name doesn't look right")
+    found = db.one("SELECT name FROM users WHERE lower(name)=lower(?)", raw)
+    return found["name"] if found else raw
+
+
+def batch_cap() -> int:
+    return max(6, settings.compose_batch)
+
+
+def listener_state(target: str, b: "Bench") -> dict:
+    """Saved settings for this listener, overlaid with the bench form. Nothing is written."""
+    s = db.user_settings(target)
+    if b.genres is not None:
+        s["genres"] = db.norm_genres(b.genres)
+        s["genre"] = db.genre_label(s["genres"])
+    s["mood"] = " ".join((b.mood or "").split())[:40]
+    s["vocals"] = bool(b.vocals)
+    s["energy"] = db.clip_text(b.energy or "", 120)
+    s["scene"] = db.clip_text(b.scene or "", 120)
+    s["era"] = db.clip_text(b.era or "", 120)
+    if b.instruments is not None:
+        s["instruments"] = db.norm_list(b.instruments, INSTRUMENT_CAP, 40)
+    return s
+
+
+def composer_public(comp) -> dict | None:
+    if not comp:
+        return None
+    return {"name": comp.name, "healthy": bool(comp.healthy), "available": bool(comp.available()),
+            "phase": comp.phase if comp.healthy else "offline"}
+
+
+def weight_rows(pairs: list[tuple[str, int]]) -> list[dict]:
+    rows = []
+    for name, score in pairs:
+        mood = name.startswith("mood ")
+        rows.append({"kind": "mood" if mood else "genre", "name": name[5:] if mood else name,
+                     "score": int(score), "line": f"{name} {score:+d}"})
+    return rows
+
+
+def music_hints(content: str) -> dict[str, dict]:
+    """bpm / keyscale if the model included them. The reply schema does not ask for them."""
+    if not content:
+        return {}
+    try:
+        m = re.search(r"\{.*\}", content, re.S)
+        data = json.loads(m.group(0) if m else content)
+    except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        return {}
+    items = data.get("tracks") if isinstance(data, dict) else data
+    out = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        bpm, scale = it.get("bpm"), it.get("keyscale") or it.get("key") or ""
+        if bpm in ("", None) and not str(scale).strip():
+            continue
+        title = maestro.clean_title(str(it.get("title") or "")).lower()
+        out[title] = {"bpm": bpm if isinstance(bpm, int) else None, "keyscale": str(scale).strip()[:40]}
+    return out
+
+
+def spec_card(sp: dict, music: dict | None = None) -> dict:
+    music = music or {}
+    return {
+        "title": sp.get("title") or "", "genre": sp.get("genre") or "", "mood": sp.get("mood") or "",
+        "hue": sp.get("hue"), "caption": sp.get("caption") or "", "lyrics": sp.get("lyrics") or "",
+        "art": sp.get("art") or "", "instrumental": bool(sp.get("instrumental")),
+        "bpm": music.get("bpm"), "keyscale": music.get("keyscale") or "",
+        "fallback": bool(sp.get("fallback")),
+    }
+
+
+class Bench(BaseModel):
+    user: str = OWNER
+    genres: list[str] | None = None
+    mood: str = ""
+    steer: str = ""
+    vocals: bool = True
+    energy: str = ""
+    scene: str = ""
+    era: str = ""
+    instruments: list[str] | None = None
+    n: int = 0
+
+    @field_validator("genres", "instruments", mode="before")
+    @classmethod
+    def _lists(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            return [v]
+        return list(v)
+
+
+class RenderAsk(BaseModel):
+    plan: str
+    index: int = 0
+
+
+@app.get("/dev")
+def dev_page(request: Request):
+    owner_only(request)
+    return FileResponse(BENCH_PAGE, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/dev/bench")
+def dev_bench(request: Request, user: str = OWNER):
+    owner_only(request)
+    target = clean_user(user)
+    s = db.user_settings(target)
+    c = cl()
+    return {
+        "you": OWNER, "user": target,
+        "settings": {
+            "genres": s["genres"], "mood": s.get("mood") or "", "vocals": bool(s.get("vocals", True)),
+            "energy": s.get("energy") or "", "scene": s.get("scene") or "", "era": s.get("era") or "",
+            "instruments": list(s.get("instruments") or []),
+            "mood_read": s.get("mood_read") or "", "mood_reason": s.get("mood_reason") or "",
+        },
+        "genres": maestro.GENRES, "moods": maestro.MOODS,
+        "batch": settings.compose_batch, "batch_max": batch_cap(),
+        "limits": {"genres": db.MAX_GENRES, "instruments": INSTRUMENT_CAP},
+        "composer": composer_public(c.composer_node()),
+        "nodes": [{"name": n.name, "online": n.healthy, "available": n.available(),
+                   "phase": n.phase if n.healthy else "offline"} for n in c.nodes],
+    }
+
+
+@app.post("/api/dev/compose")
+async def dev_compose(b: Bench, request: Request):
+    """Dry run of the production plan: maestro.messages, Cluster.ask_maestro (/compose), maestro.parse.
+    No audio, no settings write, nothing queued."""
+    owner_only(request)
+    target = clean_user(b.user)
+    n = max(1, min(batch_cap(), int(b.n or settings.compose_batch)))
+    steer = " ".join((b.steer or "").split())[:300]
+    s = listener_state(target, b)
+    now = datetime.now(ZoneInfo(settings.tz))
+    msgs = maestro.messages(target, s, n, steer=steer or None, now=now)
+    landing, avoid = maestro.taste_weights(target)
+    c = cl()
+    comp = c.composer_node()
+    raw, specs, mood, error = "", [], {}, ""
+    if comp and comp.healthy:
+        try:
+            raw = await c.ask_maestro(msgs, n)
+            specs, mood = maestro.parse(raw, s)
+        except Exception as e:
+            log.warning("bench compose: %s", e)
+            error = str(e)[:300]
+    else:
+        error = "The composer is offline, so nothing was sent. This is the brief the station would send."
+    brief = msgs[1]["content"].split("\n\nPlan the next ", 1)[0]
+    who = comp.name if comp else "?"
+    for sp in specs:
+        sp["messages_user"] = brief
+        sp["composer"] = f"Maestro (OpenBot on {who})"
+    hints = music_hints(raw)
+    stand_in = [spec_card(sp) for sp in maestro.fallback(s, 1)] if not specs else []
+    body = scheduler.compose_body(msgs, n)
+    log.info("bench plan for %s (%d songs, %d parsed)", target, n, len(specs))
+    return {
+        "dry_run": True, "saved": False, "user": target, "n": n,
+        "state": {
+            "genres": s["genres"], "mood": s.get("mood") or "", "vocals": bool(s.get("vocals", True)),
+            "energy": s.get("energy") or "", "scene": s.get("scene") or "", "era": s.get("era") or "",
+            "instruments": list(s.get("instruments") or []), "steer": steer,
+        },
+        "clock": {
+            "line": maestro.clock_line(target, now), "tz": settings.tz,
+            "mood": s.get("mood") or "", "last_read": s.get("mood_read") or "",
+            "last_reason": s.get("mood_reason") or "",
+        },
+        "weights": {"landing": weight_rows(landing), "avoid": weight_rows(avoid)},
+        "served": maestro.served_rotation(target),
+        "messages": msgs,
+        "request": {"temperature": body["temperature"], "max_tokens": body["max_tokens"],
+                    "response_format": body["response_format"]},
+        "composer": composer_public(comp),
+        "raw": raw, "read": mood,
+        "tracks": [spec_card(sp, hints.get((sp.get("title") or "").lower())) for sp in specs],
+        "error": error, "stand_in": stand_in,
+        "plan": c.stash_plan(target, specs) if specs else None,
+    }
+
+
+@app.post("/api/dev/render")
+def dev_render(b: RenderAsk, request: Request):
+    """Opt-in recording of one song from a dry-run plan. Uses pick_node() / available() and render_body."""
+    owner_only(request)
+    found = cl().plan_spec((b.plan or "").strip(), b.index)
+    if not found:
+        raise HTTPException(404, "That plan expired. Run it again.")
+    user, spec = found
+    try:
+        rid = cl().begin_render(user, spec)
+    except scheduler.StudioBusy:
+        raise HTTPException(409, "No studio is free right now. Nothing was recorded.")
+    return {"id": rid, "status": "recording"}
+
+
+@app.get("/api/dev/render/{rid}")
+def dev_render_status(rid: str, request: Request):
+    owner_only(request)
+    rec = cl().renders.get(rid)
+    if not rec:
+        raise HTTPException(404, "No such recording")
+    track = track_json(db.track(rec["track_id"])) if rec.get("track_id") else None
+    done = rec["status"] == "done" and track
+    return {
+        "status": rec["status"], "title": rec.get("title") or "", "error": rec.get("error") or "",
+        "node": rec.get("node") or "", "track": track,
+        "preview": f"/api/dev/preview/{rid}.mp3" if done else None,
+        "cover": f"/api/dev/preview/{rid}.png" if done else None,
+    }
+
+
+@app.get("/api/dev/preview/{name}")
+def dev_preview(name: str, request: Request):
+    """Play a song this bench just recorded, including one filed under another listener."""
+    owner_only(request)
+    rid, _, ext = name.partition(".")
+    rec = cl().renders.get(rid)
+    if not rec or rec.get("status") != "done" or not rec.get("track_id") or ext not in ("mp3", "flac", "png"):
+        raise HTTPException(404, "No such preview")
+    t = db.track(rec["track_id"])
+    if not t or t["user"] != rec["user"]:
+        raise HTTPException(404, "No such preview")
+    p = audio.track_paths(t["user"], t["id"])["cover" if ext == "png" else ext]
+    if not p.exists():
+        raise HTTPException(404, "File missing")
+    mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
+    return FileResponse(p, media_type=mt, headers={"Cache-Control": "private, no-store"})
 
 
 @app.get("/sw.js")
