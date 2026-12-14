@@ -1,7 +1,7 @@
 """Semantic taste hints from the embed capability (bge-small on whichever worker advertises "embed").
 
 Additive and non-breaking: maestro.taste_weights() (like +5, dislike -5, replay +1 capped at +3, quick skip -1)
-stays the source of truth. Embeddings only add one or two lines to the brief: the catalogue genres and moods that
+stays the source of truth (its numbers are dials on /dev). Embeddings only add one or two lines to the brief: the catalogue genres and moods that
 sit semantically closest to what is landing (and to what is not), so "chillhop +10" can surface Lo-fi even though
 the words differ. Vectors are cached in SQLite per (text, model), so after the first brief this is a few small
 lookups, and it keeps working from the cache while the embed worker is offline. Any failure means no hint.
@@ -11,11 +11,10 @@ from __future__ import annotations
 import array
 import logging
 
-from . import db, maestro
+from . import db, maestro, tuning
 
 log = logging.getLogger("radio.taste")
 
-TOP_GENRES, TOP_MOODS, TOP_AVOID = 3, 2, 2
 MIN_SCORE = 0.01      # centred-cosine pull below which a neighbour is noise
 _model = {"name": ""}
 
@@ -134,9 +133,9 @@ async def semantic(cluster, user: str, s: dict) -> dict | None:
     except Exception as e:
         log.warning("embeddings unavailable: %s", e)
         return None
-    near_g, far_g = (neighbours(genres, maestro.GENRES, vec, "genre", TOP_GENRES, TOP_AVOID)
+    near_g, far_g = (neighbours(genres, maestro.GENRES, vec, "genre", int(tuning.get("semantic_genres")), int(tuning.get("semantic_avoid")))
                      if not pinned_genres else ([], []))
-    near_m, _ = neighbours(moods, maestro.MOODS, vec, "mood", TOP_MOODS, 0) if not pinned_mood else ([], [])
+    near_m, _ = neighbours(moods, maestro.MOODS, vec, "mood", int(tuning.get("semantic_moods")), 0) if not pinned_mood else ([], [])
     if not (near_g or far_g or near_m):
         return None
     return {"genres": near_g, "moods": near_m, "avoid_genres": far_g, "model": current_model()}

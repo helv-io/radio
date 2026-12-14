@@ -432,6 +432,31 @@ function paint(data) {
   }
   out.append(clock);
 
+  const dials = section("Dials in effect", "The plan above was built with these. Anything not listed is on its default.");
+  const changed = (data.tuning && data.tuning.changed) || [];
+  const say = (v, key) => {
+    const k = key && typeof knobOf === "function" ? knobOf(key) : null;   // tune.js words each value the way its dial does
+    if (k) return show(k, v);
+    return typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+  };
+  if (!changed.length) {
+    const p = document.createElement("p");
+    p.textContent = "Every dial is on its default.";
+    dials.append(p);
+  } else {
+    const ul = document.createElement("ul");
+    ul.className = "dials-used";
+    for (const c of changed) {
+      const li = document.createElement("li");
+      const b = document.createElement("b");
+      b.textContent = c.label;
+      li.append(b, document.createTextNode(": " + say(c.value, c.key) + " (default " + say(c.default, c.key) + ")"));
+      ul.append(li);
+    }
+    dials.append(ul);
+  }
+  out.append(dials);
+
   const weights = section("Taste weights", "The same ranking the brief gives Maestro. A bigger number pulls harder.");
   const grid = document.createElement("div");
   grid.className = "weight-grid";

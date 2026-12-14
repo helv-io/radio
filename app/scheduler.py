@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import art, audio, db, maestro, taste
+from . import art, audio, db, maestro, taste, tuning
 from .config import settings
 from .workers import Registry, Worker
 
@@ -49,8 +49,8 @@ def compose_body(messages: list, n: int) -> dict:
     """The JSON body of the production worker /compose call. One shape, shared with the bench."""
     return {
         "messages": messages,
-        "temperature": 0.95,
-        "max_tokens": 900 * n,
+        "temperature": float(tuning.get("compose_temperature")),
+        "max_tokens": int(tuning.get("tokens_per_song")) * n,
         "response_format": {"type": "json_object"},
     }
 
@@ -85,7 +85,7 @@ class Station:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def active(self) -> bool:
-        return self.playing and time.time() - self.last_seen < settings.idle_seconds
+        return self.playing and time.time() - self.last_seen < tuning.get("idle_seconds")
 
     def ahead(self) -> int:
         return len(self.upcoming) + sum(1 for j in self.inflight if j["epoch"] == self.epoch)
@@ -93,7 +93,7 @@ class Station:
 
 class Cluster:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
-        self.registry = Registry(list(settings.workers), settings.worker_token, dict(settings.affinity))
+        self.registry = Registry(list(settings.workers), settings.worker_token, tuning.affinity())
         self.stations: dict[str, Station] = {}
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10, read=2400), transport=transport)
         self.node_free = asyncio.Event()
@@ -195,7 +195,7 @@ class Cluster:
                         spec["epoch"] = st.epoch
                         res = rec["result"]
                         raw, cover, lrc = await self.collect(node, spec, res)
-                        cover = await self.paint(spec) if (settings.art and not cover) else cover
+                        cover = await self.paint(spec) if (tuning.get("art") and not cover) else cover
                         lrc = lrc or await self.align(spec, raw, st.user)
                         await self.finish(st, spec, res, raw, node, cover, lrc)
                         log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
@@ -256,7 +256,7 @@ class Cluster:
         if not online:
             return
         want = [st for st in self.stations.values()
-                if st.active() and st.ahead() < settings.buffer + 1 and time.time() > st.backoff_until]
+                if st.active() and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
         want.sort(key=lambda s: (s.ahead(), s.last_seen))
         for st in want:
             node = self.pick_node()
@@ -287,7 +287,7 @@ class Cluster:
 
     async def semantic(self, user: str, s: dict) -> dict | None:
         """Embedding hints for the brief (taste.semantic). None when embed is off, offline or failing."""
-        if not settings.embed:
+        if not tuning.get("embed"):
             return None
         try:
             return await asyncio.wait_for(taste.semantic(self, user, s), timeout=30)
@@ -319,7 +319,9 @@ class Cluster:
                 "seed": seed, "async": True, "align": False,
                 "meta": {"user": user, "spec": spec}}
         if bundle_art:
-            body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}
+            body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": tuning.pick_seed()}
+        if int(tuning.get("song_seconds")) > 0:   # the length dial; 0 lets the music model choose
+            body["duration"] = int(tuning.get("song_seconds"))
         return body
 
     async def collect(self, node: Worker, spec: dict, res: dict) -> tuple[bytes, dict | None, str | None]:
@@ -336,8 +338,8 @@ class Cluster:
         Returns the track id, or None if the render worker answered busy (409; the spec is not consumed)."""
         node = lease.worker
         t0 = time.time()
-        art_w = self.registry.route("render_art") if settings.art else None
-        bundle = bool(settings.art and node.legacy and (art_w is None or art_w is node))
+        art_w = self.registry.route("render_art") if tuning.get("art") else None
+        bundle = bool(tuning.get("art") and node.legacy and (art_w is None or art_w is node))
         art_task = asyncio.create_task(self.paint(spec, art_w)) if (art_w and not bundle) else None
         try:
             node.phase = "generating"
@@ -400,7 +402,7 @@ class Cluster:
             try:
                 t0 = time.time()
                 content = await self.ask_maestro(
-                    maestro.messages(st.user, s, settings.compose_batch, semantic=sem), settings.compose_batch)
+                    maestro.messages(st.user, s, tuning.get("compose_batch"), semantic=sem), tuning.get("compose_batch"))
                 specs, mood = maestro.parse(content, s)
                 specs = await self.dedupe_titles(st.user, specs, comp)
                 if mood:
@@ -428,7 +430,7 @@ class Cluster:
                 {"role": "user", "content": "Give this song a new short, evocative Title Case title (1-4 words) that is NOT any of: "
                  + "; ".join(sorted(taken))[:3000] + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
                  + '\n\nReply as JSON: {"title": "..."}'}],
-                "temperature": 1.0, "max_tokens": 60, "response_format": {"type": "json_object"}}, timeout=120)
+                "temperature": float(tuning.get("title_temperature")), "max_tokens": 60, "response_format": {"type": "json_object"}}, timeout=120)
             r.raise_for_status()
             t = maestro.clean_title(str(json.loads(r.json()["choices"][0]["message"]["content"]).get("title") or ""))
             return t if t and t != "Untitled" and t.lower() not in taken else None
@@ -488,7 +490,7 @@ class Cluster:
             }
             job["vocals"] = bool(s.get("vocals", True))
             spec = await self.spec_for(st)
-            seed = random.randint(0, 2**31 - 1)
+            seed = tuning.pick_seed()
             job.update(title=spec["title"], stage="generating", started=time.time(),
                        genre=spec.get("genre") or "", mood=spec.get("mood") or "",
                        prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
@@ -518,6 +520,17 @@ class Cluster:
                 st.inflight.remove(job)
             self.kick()
 
+    @staticmethod
+    def art_body(prompt: str) -> dict:
+        """The /art request. Painting size and effort are sent only when their dials moved off the worker's usual
+        768 px / 4 steps, so an unchanged station talks to a worker exactly as before."""
+        body = {"prompt": prompt, "seed": tuning.pick_seed()}
+        if int(tuning.get("art_size")) != int(tuning.default("art_size")):
+            body["size"] = int(tuning.get("art_size"))
+        if int(tuning.get("art_steps")) != int(tuning.default("art_steps")):
+            body["steps"] = int(tuning.get("art_steps"))
+        return body
+
     async def paint(self, spec: dict, w: Worker | None = None) -> dict | None:
         """One cover from a render_art worker (POST /art). Never fails the song: None means the gradient cover."""
         w = w or self.registry.route("render_art")
@@ -526,7 +539,7 @@ class Cluster:
         prompt = art.prompt(spec, spec.get("art", ""))
         lease = Lease(w, "render_art", "painting")
         try:
-            r = await self.post(w, "/art", json={"prompt": prompt, "seed": random.randint(0, 2**31 - 1)}, timeout=900)
+            r = await self.post(w, "/art", json=self.art_body(prompt), timeout=900)
             if r.status_code == 404:   # it stopped providing render_art; the next health poll re-learns its set
                 w.caps.discard("render_art")
                 return None
@@ -550,7 +563,7 @@ class Cluster:
         """Synced LRC from an align_lyrics worker (POST /align with the FLAC). Never fails the song."""
         text, who = None, None
         w = None
-        if settings.align and not spec.get("instrumental") and (spec.get("lyrics") or "").strip():
+        if tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip():
             w = self.registry.route("align_lyrics")
         if w:
             lease = Lease(w, "align_lyrics", "aligning")
@@ -703,7 +716,7 @@ class Cluster:
             if not spec.get("composer"):
                 spec["composer"] = f"Maestro (OpenBot on {node.name})"
             rec["title"] = spec.get("title") or ""
-            seed = random.randint(0, 2**31 - 1)
+            seed = tuning.pick_seed()
             tid = await self.render_song(st, lease, spec, seed)
             if tid is None:
                 rec["status"], rec["error"] = "error", "That studio is busy. Nothing was saved."
