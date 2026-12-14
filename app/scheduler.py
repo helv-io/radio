@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import time
 import uuid
 from collections import deque
@@ -226,6 +227,7 @@ class Cluster:
                 r.raise_for_status()
                 content = r.json()["choices"][0]["message"]["content"]
                 specs, mood = maestro.parse(content, s)
+                specs = self.dedupe_titles(st.user, specs)
                 if mood:
                     cur = db.user_settings(st.user)   # re-read: the listener may have changed something meanwhile
                     cur.update(mood)
@@ -245,6 +247,34 @@ class Cluster:
             sp["messages_user"] = maestro.taste_brief(st.user, s)
         st.prompts.extend(specs[1:])
         return specs[0]
+
+    def dedupe_titles(self, user: str, specs: list[dict]) -> list[dict]:
+        """Qwen sometimes reuses a title despite being told not to; retitle from the chorus hook."""
+        taken = {r["title"].lower() for r in db.q("SELECT title FROM tracks WHERE user=?", user)}
+        taken |= {p["title"].lower() for p in self.station(user).prompts}
+        for sp in specs:
+            if sp["title"].lower() not in taken:
+                taken.add(sp["title"].lower())
+                continue
+            lines = (sp.get("lyrics") or "").splitlines()
+            cands = []
+            for i, ln in enumerate(lines):
+                if ln.strip().lower().startswith("[chorus"):
+                    cands += [x for x in lines[i + 1:i + 4] if x.strip() and not x.strip().startswith("[")]
+            cands += [x for x in lines if x.strip() and not x.strip().startswith("[")]
+            for c in cands:
+                words = re.sub(r"[^\w' ]", " ", c).split()[:4]
+                while words and words[-1].lower() in ("just", "the", "a", "an", "and", "of", "to", "in", "my", "your"):
+                    words.pop()
+                if not words:
+                    continue
+                t = maestro.clean_title(" ".join(words))
+                if t.lower() not in taken:
+                    log.info("retitled duplicate '%s' -> '%s'", sp["title"], t)
+                    sp["title"] = t
+                    break
+            taken.add(sp["title"].lower())
+        return specs
 
     async def produce(self, st: Station, node: Node, job: dict):
         try:
