@@ -296,13 +296,15 @@ class Cluster:
                     words.pop()
                 while words and words[0].lower() in fill:
                     words.pop(0)
-                if not words:
+                if len(words) < 2 or len(" ".join(words)) < 6:
                     continue
                 t = maestro.clean_title(" ".join(words))
                 if t.lower() not in taken:
                     log.info("retitled duplicate '%s' -> '%s'", sp["title"], t)
                     sp["title"] = t
                     break
+            if sp["title"].lower() in taken:
+                sp["title"] = maestro.clean_title(sp["title"] + " (Reprise)")
             taken.add(sp["title"].lower())
         return specs
 
