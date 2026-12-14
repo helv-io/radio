@@ -1,0 +1,74 @@
+# radio.helv.io
+
+An on-demand AI radio station for the household. Every listener gets their own endless station of
+**original songs**, written for them by **Maestro** and recorded by **ACE Music** on the homelab GPUs.
+Like, dislike, skip, pick a mood or genre, or just say what you feel like; the station learns.
+
+![Player](docs/screenshot-desktop.png)
+
+## How it works
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| **Orchestrator** (this image) | Docker on cpu, Komodo stack `radio` | Player UI (installable PWA), API, per-listener stations, scheduling, tagging, file storage |
+| **Maestro** (`app/maestro.py`) | runs on OpenBot (Qwen on gpu) | The station's music director: turns one listener's taste + mood into a fresh ACE prompt (caption, lyrics, title) per song, and re-reads their mood from what they play |
+| **GPU workers** (`worker/radio_worker.py`) | native on gpu (RTX 5070 Ti) and cpu (RTX 2080) | Run ACE Music V1 Flash. On gpu the worker also fronts OpenBot and hands the single GPU between the LLM and ACE |
+
+- **Listeners** are whoever Authelia lets in. The orchestrator reads `Remote-User`; no header, no music (401).
+  Each listener has independent state: likes, dislikes, skips, genre, steers and **mood**. Nothing crosses between listeners.
+- **The cluster**: each node renders one song at a time. gpu is preferred whenever its GPU is free
+  (and not busy serving someone else's OpenBot request); cpu is always there. Both work as one pool.
+- **Playback** is continuous: one song plays, the next is ready, another is being made. Generation pauses
+  when nobody is listening and the workers release their GPUs after a few idle minutes.
+  If the buffer ever runs dry, the station replays from that listener's library instead of going silent.
+- **Every song** is stored as FLAC and MP3 (streaming format is a toggle; both download) with full tags:
+  title, artist (= the listener), album, genre, date, BPM, key, mood, cover art, **embedded lyrics**
+  (ID3 `USLT` / Vorbis `LYRICS` + `UNSYNCEDLYRICS`) and the **full prompt** (ID3 `TXXX:prompt` + `COMM`, Vorbis `DESCRIPTION` + `COMMENT`).
+  The player's "Show the prompt" reads it straight back out of the file.
+
+## Configuration (orchestrator)
+
+| Variable | Default | |
+| --- | --- | --- |
+| `RADIO_NODES` | `gpu=http://gpu-worker.local:8765,cpu=http://host.docker.internal:8765` | GPU pool, in order of preference |
+| `RADIO_COMPOSER_NODE` | `gpu` | The node whose worker fronts OpenBot (Maestro's brain) |
+| `RADIO_WORKER_TOKEN` | | Shared bearer token for the workers |
+| `RADIO_BUFFER` | `1` | Songs ready ahead of the one playing (plus one being made) |
+| `RADIO_IDLE_SECONDS` | `45` | A listener with no heartbeat for this long is idle; their generation pauses |
+| `RADIO_COMPOSE_BATCH` | `3` | Songs Maestro plans per call (fewer GPU hand-offs on gpu) |
+| `RADIO_DATA` | `/data` | SQLite (taste, mood, history) and the audio library |
+
+See `compose.example.yaml` for the stack (Traefik + `authelia@docker`).
+
+## GPU workers
+
+Stdlib-only Python, one per GPU host, listening on `:8765` with a bearer token.
+
+```
+GET  /health              node state, GPU memory, whether OpenBot is busy for someone else
+POST /generate            {caption, lyrics, seed} -> renders with acemusic, returns plan + file
+GET  /files/<job>.flac    fetch the render (DELETE to clean up)
+POST /compose             (shared-GPU node only) OpenAI-style chat request to OpenBot
+POST /release             unload ACE now
+```
+
+- **cpu** (`worker/radio-worker.service`, system unit running as helvio): ACE with `--precision int8`.
+  The RTX 2080 has no bf16, so the worker re-applies the fp16 language-model patch before every ACE start
+  (`acemusic update` wipes it).
+- **gpu** (`worker/radio-worker.user.service`, user unit, `RADIO_GPU_MODE=shared`): Inkling/OpenBot normally
+  holds the GPU. For a song the worker stops Inkling (only if no one else is mid-request), loads ACE, and
+  gives the GPU back to Inkling after ~2.5 idle minutes or the moment Maestro needs to think.
+
+## Releasing
+
+Push a `vX.Y.Z` tag. GitHub Actions builds `ghcr.io/helv-io/radio` (`vX.Y.Z`, `X.Y.Z`, `latest`), and the Komodo
+stack on cpu auto-updates from `latest`.
+
+## Local development
+
+```sh
+pip install -r requirements.txt
+RADIO_DATA=./radio-dev RADIO_DEV_USER=you python tools/dev_seed.py some.flac
+RADIO_DATA=./radio-dev RADIO_DEV_USER=you uvicorn app.main:app --reload
+```
+`RADIO_DEV_USER` stands in for Authelia locally; never set it in production.

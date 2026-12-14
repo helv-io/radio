@@ -1,0 +1,123 @@
+"""SQLite persistence: users, tracks, taste events, listening history."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from typing import Any
+
+from .config import settings
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS users (
+  name TEXT PRIMARY KEY,
+  display TEXT,
+  created REAL NOT NULL,
+  settings TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS tracks (
+  id TEXT PRIMARY KEY,
+  user TEXT NOT NULL,
+  title TEXT NOT NULL,
+  genre TEXT,
+  mood TEXT,
+  caption TEXT NOT NULL,
+  lyrics TEXT NOT NULL DEFAULT '',
+  instrumental INTEGER NOT NULL DEFAULT 0,
+  prompt TEXT NOT NULL,
+  node TEXT,
+  composer TEXT,
+  seconds REAL,
+  gen_seconds REAL,
+  bpm INTEGER,
+  keyscale TEXT,
+  seed INTEGER,
+  hue INTEGER,
+  created REAL NOT NULL,
+  plays INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tracks_user ON tracks(user, created);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  value TEXT,
+  track_id TEXT,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_user ON events(user, kind, ts);
+CREATE TABLE IF NOT EXISTS plays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  ts REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'fresh'
+);
+CREATE INDEX IF NOT EXISTS plays_user ON plays(user, ts);
+"""
+
+DEFAULT_SETTINGS = {"vocals": True, "genre": "", "format": "mp3", "mood": "", "mood_read": "", "mood_reason": ""}
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def conn() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        settings.data.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(settings.data / "radio.db", check_same_thread=False, isolation_level=None)
+        _conn.row_factory = sqlite3.Row
+        _conn.executescript(SCHEMA)
+    return _conn
+
+
+def q(sql: str, *args) -> list[dict[str, Any]]:
+    with _lock:
+        return [dict(r) for r in conn().execute(sql, args).fetchall()]
+
+
+def one(sql: str, *args) -> dict[str, Any] | None:
+    rows = q(sql, *args)
+    return rows[0] if rows else None
+
+
+def ex(sql: str, *args) -> None:
+    with _lock:
+        conn().execute(sql, args)
+
+
+def ensure_user(name: str, display: str | None = None) -> dict:
+    u = one("SELECT * FROM users WHERE name=?", name)
+    if not u:
+        ex("INSERT INTO users(name, display, created, settings) VALUES(?,?,?,?)",
+           name, display or name, time.time(), json.dumps(DEFAULT_SETTINGS))
+        u = one("SELECT * FROM users WHERE name=?", name)
+    elif display and display != u.get("display"):
+        ex("UPDATE users SET display=? WHERE name=?", display, name)
+        u["display"] = display
+    return u
+
+
+def user_settings(name: str) -> dict:
+    u = one("SELECT settings FROM users WHERE name=?", name)
+    s = dict(DEFAULT_SETTINGS)
+    if u:
+        s.update(json.loads(u["settings"] or "{}"))
+    return s
+
+
+def save_settings(name: str, s: dict) -> None:
+    ex("UPDATE users SET settings=? WHERE name=?", json.dumps(s), name)
+
+
+def event(user: str, kind: str, value: str | None = None, track_id: str | None = None) -> None:
+    ex("INSERT INTO events(user, kind, value, track_id, ts) VALUES(?,?,?,?,?)",
+       user, kind, value, track_id, time.time())
+
+
+def track(tid: str) -> dict | None:
+    return one("SELECT * FROM tracks WHERE id=?", tid)

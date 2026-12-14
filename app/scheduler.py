@@ -1,0 +1,278 @@
+"""The generation cluster: per-listener stations, a node pool, and the scheduling loop.
+
+Maestro (maestro.py) plans the songs; this module renders them across the GPU pool.
+
+gpu (OpenBot + ACE on one GPU) is preferred; cpu is always available. Each node runs one
+job at a time. Generation only happens for stations with an active listener.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import time
+import uuid
+from collections import deque
+from dataclasses import dataclass, field
+
+import httpx
+
+from . import audio, db, maestro
+from .config import settings
+
+log = logging.getLogger("radio")
+
+
+@dataclass
+class Node:
+    name: str
+    url: str
+    busy: bool = False
+    phase: str = "idle"          # what we asked it to do: idle | composing | generating
+    health: dict = field(default_factory=dict)
+    healthy: bool = False
+    cooldown_until: float = 0.0
+    jobs: int = 0
+    last_job: dict = field(default_factory=dict)
+
+    def available(self) -> bool:
+        if self.busy or not self.healthy or time.time() < self.cooldown_until:
+            return False
+        llm = self.health.get("llm") or {}
+        return not llm.get("external_client")  # someone else is using OpenBot right now
+
+
+@dataclass
+class Station:
+    user: str
+    upcoming: deque = field(default_factory=deque)       # ready track ids, fresh
+    prompts: deque = field(default_factory=deque)        # composed specs not yet rendered
+    inflight: list = field(default_factory=list)         # [{epoch, node, title, started}]
+    current: str | None = None
+    playing: bool = False
+    last_seen: float = 0.0
+    epoch: int = 0
+    composing: bool = False
+    error: str = ""
+    backoff_until: float = 0.0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def active(self) -> bool:
+        return self.playing and time.time() - self.last_seen < settings.idle_seconds
+
+    def ahead(self) -> int:
+        return len(self.upcoming) + sum(1 for j in self.inflight if j["epoch"] == self.epoch)
+
+
+class Cluster:
+    def __init__(self):
+        self.nodes = [Node(n, u) for n, u in settings.nodes]
+        self.stations: dict[str, Station] = {}
+        self.client = httpx.AsyncClient(headers={"Authorization": f"Bearer {settings.worker_token}"},
+                                        timeout=httpx.Timeout(10, read=2400))
+        self.node_free = asyncio.Event()
+        self.tasks: set[asyncio.Task] = set()
+
+    # ---------- stations ----------
+    def station(self, user: str) -> Station:
+        st = self.stations.get(user)
+        if not st:
+            st = self.stations[user] = Station(user)
+            # tracks generated but never played survive a restart as the start of the queue
+            for r in db.q("""SELECT id FROM tracks WHERE user=? AND plays=0 AND rating>=0
+                             ORDER BY created DESC LIMIT 2""", user)[::-1]:
+                st.upcoming.append(r["id"])
+        return st
+
+    def retune(self, st: Station):
+        """Taste changed (genre, vocals, steer, dislike): drop what was planned for the old taste."""
+        st.epoch += 1
+        st.prompts.clear()
+        st.upcoming.clear()   # those tracks stay in the library for replay
+        st.backoff_until = 0
+        self.kick()
+
+    def kick(self):
+        self.node_free.set()
+
+    # ---------- nodes ----------
+    def composer_node(self) -> Node | None:
+        return next((n for n in self.nodes if n.name == settings.composer), None)
+
+    async def poll_health(self):
+        while True:
+            for n in self.nodes:
+                try:
+                    r = await self.client.get(n.url + "/health", timeout=5)
+                    n.health, n.healthy = r.json(), r.status_code == 200
+                except Exception as e:
+                    n.healthy, n.health = False, {"error": str(e)[:200]}
+            self.kick()
+            await asyncio.sleep(10)
+
+    def pick_node(self) -> Node | None:
+        for n in self.nodes:  # settings order = preference (gpu first)
+            if n.available():
+                return n
+        return None
+
+    # ---------- the loop ----------
+    async def run(self):
+        asyncio.create_task(self.poll_health())
+        while True:
+            try:
+                self.node_free.clear()
+                self.schedule()
+            except Exception:
+                log.exception("scheduler")
+            try:
+                await asyncio.wait_for(self.node_free.wait(), timeout=3)
+            except asyncio.TimeoutError:
+                pass
+
+    def schedule(self):
+        want = [st for st in self.stations.values()
+                if st.active() and st.ahead() < settings.buffer + 1 and time.time() > st.backoff_until]
+        want.sort(key=lambda s: (s.ahead(), s.last_seen))
+        for st in want:
+            node = self.pick_node()
+            if not node:
+                return
+            node.busy = True
+            job = {"epoch": st.epoch, "node": node.name, "title": "", "started": time.time(), "stage": "composing"}
+            st.inflight.append(job)
+            t = asyncio.create_task(self.produce(st, node, job))
+            self.tasks.add(t)
+            t.add_done_callback(self.tasks.discard)
+
+    async def spec_for(self, st: Station, node: Node) -> dict:
+        async with st.lock:  # one compose per station at a time; the second job takes from the batch
+            return await self._spec_for(st, node)
+
+    async def _spec_for(self, st: Station, node: Node) -> dict:
+        if st.prompts and st.prompts[0]["epoch"] == st.epoch:
+            return st.prompts.popleft()
+        st.prompts.clear()
+        s = db.user_settings(st.user)
+        epoch = st.epoch
+        specs = []
+        comp = self.composer_node()
+        if comp and comp.healthy:
+            prev = comp.phase
+            comp.phase = "composing"
+            try:
+                t0 = time.time()
+                r = await self.client.post(comp.url + "/compose", json={
+                    "messages": maestro.messages(st.user, s, settings.compose_batch),
+                    "temperature": 0.95, "max_tokens": 900 * settings.compose_batch,
+                    "response_format": {"type": "json_object"}}, timeout=600)
+                r.raise_for_status()
+                content = r.json()["choices"][0]["message"]["content"]
+                specs, mood = maestro.parse(content, s)
+                if mood:
+                    cur = db.user_settings(st.user)   # re-read: the listener may have changed something meanwhile
+                    cur.update(mood)
+                    db.save_settings(st.user, cur)
+                log.info("Maestro composed %d songs for %s in %.0fs (mood read: %s)", len(specs), st.user,
+                         time.time() - t0, mood.get("mood_read"))
+            except Exception as e:
+                log.warning("compose failed: %s", e)
+                st.error = "Maestro couldn't be reached; playing a stand-in instrumental."
+            finally:
+                comp.phase = prev if comp.busy else "idle"
+        if not specs:
+            specs = maestro.fallback(s, 1)
+        for sp in specs:
+            sp["epoch"] = epoch
+            sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro (OpenBot on {comp.name if comp else '?'})"
+            sp["messages_user"] = maestro.taste_brief(st.user, s)
+        st.prompts.extend(specs[1:])
+        return specs[0]
+
+    async def produce(self, st: Station, node: Node, job: dict):
+        try:
+            node.phase = "composing" if node.name == settings.composer else "waiting"
+            spec = await self.spec_for(st, node)
+            job.update(title=spec["title"], stage="generating", started=time.time())
+            node.phase = "generating"
+            r = await self.client.post(node.url + "/generate", json={
+                "caption": spec["caption"], "lyrics": spec["lyrics"],
+                "seed": random.randint(0, 2**31 - 1)})
+            if r.status_code == 409:
+                node.cooldown_until = time.time() + 90
+                st.prompts.appendleft(spec)
+                log.info("%s busy (%s); will use another node", node.name, r.text[:120])
+                return
+            r.raise_for_status()
+            res = r.json()
+            raw = (await self.client.get(node.url + res["file"])).content
+            await self.client.request("DELETE", node.url + res["file"])
+            await self.finish(st, spec, res, raw, node)
+            node.jobs += 1
+            st.error = ""
+        except Exception as e:
+            log.exception("job on %s failed", node.name)
+            st.error = f"{node.name}: {str(e)[:200]}"
+            node.cooldown_until = time.time() + 30
+            st.backoff_until = time.time() + 10
+        finally:
+            node.busy = False
+            node.phase = "idle"
+            if job in st.inflight:
+                st.inflight.remove(job)
+            self.kick()
+
+    async def finish(self, st: Station, spec: dict, res: dict, raw: bytes, node: Node):
+        tid = uuid.uuid4().hex[:12]
+        plan = res.get("plan") or {}
+        prompt = {
+            "title": spec["title"], "genre": spec["genre"], "mood": spec["mood"],
+            "caption": spec["caption"], "lyrics": spec["lyrics"], "instrumental": spec["instrumental"],
+            "composer": spec["composer"], "listener_brief": spec.get("messages_user", ""),
+            "ace": {"engine": "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
+                    "plan": plan, "ace_title": res.get("title"), "gen_seconds": res.get("gen_seconds")},
+        }
+        title = spec["title"] or maestro.clean_title(res.get("title") or "")
+        t = {
+            "id": tid, "user": st.user, "artist": st.user, "title": title, "genre": spec["genre"],
+            "mood": spec["mood"], "caption": spec["caption"], "lyrics": spec["lyrics"],
+            "instrumental": spec["instrumental"], "prompt": json.dumps(prompt, ensure_ascii=False, indent=1),
+            "node": node.name, "composer": spec["composer"], "seconds": res.get("seconds"),
+            "gen_seconds": res.get("gen_seconds"), "bpm": plan.get("bpm"), "keyscale": plan.get("keyscale"),
+            "seed": res.get("seed"), "hue": spec["hue"], "created": time.time(),
+        }
+        await asyncio.to_thread(audio.finish, raw, t)
+        db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+                 seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              tid, st.user, title, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
+              t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
+              t["seed"], t["hue"], t["created"])
+        node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
+        if spec["epoch"] == st.epoch:
+            st.upcoming.append(tid)
+        log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen)", tid, title, st.user, node.name,
+                 t["seconds"] or 0, t["gen_seconds"] or 0)
+
+    # ---------- playback ----------
+    def next_track(self, st: Station) -> tuple[dict | None, str]:
+        while st.upcoming:
+            tid = st.upcoming.popleft()
+            t = db.track(tid)
+            if t and t["rating"] >= 0:
+                return t, "fresh"
+        # Buffer ran dry: replay from this listener's library rather than stall.
+        recent = {r["track_id"] for r in db.q(
+            "SELECT track_id FROM plays WHERE user=? ORDER BY ts DESC LIMIT 12", st.user)}
+        if st.current:
+            recent.add(st.current)
+        lib = db.q("""SELECT * FROM tracks WHERE user=? AND rating>=0 ORDER BY rating DESC, plays ASC,
+                      created DESC LIMIT 40""", st.user)
+        pool = [t for t in lib if t["id"] not in recent] or [t for t in lib if t["id"] != st.current]
+        if pool:
+            liked = [t for t in pool if t["rating"] > 0]
+            return random.choice((liked if liked and random.random() < 0.6 else pool)[:12]), "replay"
+        return None, "waiting"
+
+
+cluster: Cluster | None = None

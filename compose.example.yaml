@@ -1,0 +1,22 @@
+# The Komodo stack on docker.helv.io (server: cpu) uses this shape.
+services:
+  radio:
+    container_name: radio
+    image: ghcr.io/helv-io/radio:latest
+    restart: always
+    network_mode: web
+    extra_hosts:
+      - host.docker.internal:host-gateway   # the cpu GPU worker runs on the host
+    environment:
+      - TZ=America/New_York
+      - RADIO_NODES=gpu=http://gpu-worker.local:8765,cpu=http://host.docker.internal:8765
+      - RADIO_COMPOSER_NODE=gpu
+      - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
+    volumes:
+      - /docker/radio:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.radio.rule=Host(`radio.helv.io`)
+      - traefik.http.routers.radio.entryPoints=websecure
+      - traefik.http.routers.radio.middlewares=authelia@docker
+      - traefik.http.services.radio.loadbalancer.server.port=8000
