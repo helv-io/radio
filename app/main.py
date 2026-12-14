@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import __version__, audio, db, maestro, scheduler
 from .config import settings
@@ -185,8 +185,14 @@ def rate(b: Rate, request: Request):
 
 
 class Prefs(BaseModel):
-    genre: str | None = None
+    genre: str | None = None            # legacy single genre (older clients)
+    genres: list[str] | str | None = None
     mood: str | None = None
+
+    @field_validator("genres", mode="before")
+    @classmethod
+    def _genres(cls, v):
+        return db.norm_genres(v) if v is not None else None
     vocals: bool | None = None
     format: str | None = None
 
@@ -196,11 +202,12 @@ def save_settings(b: Prefs, request: Request):
     user = user_of(request)
     s = db.user_settings(user)
     retune = False
-    if b.genre is not None:
-        g = " ".join(b.genre.split())[:40]
-        retune |= g != s.get("genre")
-        s["genre"] = g
-        db.event(user, "genre", g)
+    if b.genres is not None or b.genre is not None:
+        gs = db.norm_genres(b.genres if b.genres is not None else b.genre)
+        retune |= gs != s.get("genres")
+        s["genres"] = gs
+        s["genre"] = db.genre_label(gs)
+        db.event(user, "genre", s["genre"])
     if b.mood is not None:
         md = " ".join(b.mood.split())[:40]
         retune |= md != s.get("mood")

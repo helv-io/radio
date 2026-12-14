@@ -3,7 +3,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();
 audio.preload = "auto";
-const S = { state: null, track: null, settings: { format: "mp3", vocals: true, genre: "" }, waiting: false, started: false, tab: "tune" };
+const S = { state: null, track: null, settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, started: false, tab: "tune" };
 
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -133,7 +133,7 @@ async function setPref(p) {
   const fmtChanged = p.format && p.format !== S.settings.format;
   S.settings = data.settings;
   if (fmtChanged && S.track) { const t = audio.currentTime, playing = !audio.paused; audio.src = S.track[S.settings.format]; audio.currentTime = t; if (playing) audio.play(); }
-  if (p.genre !== undefined) toast(p.genre ? "Tuning to " + p.genre + ". The next new song will follow." : "Back to surprise me");
+  if (p.genres !== undefined) { const gs = S.settings.genres || []; toast(gs.length ? "Tuning to " + listWords(gs) + ". The next new song will follow." : "Back to surprise me"); }
   if (p.mood !== undefined) toast(p.mood ? "Mood set to " + p.mood.toLowerCase() + ". Maestro is on it." : "Maestro will read your mood from what you play");
   if (p.vocals !== undefined) toast(p.vocals ? "Songs with vocals from the next track" : "Instrumentals from the next track");
   render();
@@ -225,15 +225,27 @@ function renderSteers() {
   }
 }
 
+const pickedGenres = () => Array.isArray(S.settings.genres) ? S.settings.genres : (S.settings.genre ? [S.settings.genre] : []);
+const sameGenre = (a, b) => a.toLowerCase() === b.toLowerCase();
+function listWords(xs) { return xs.length < 2 ? (xs[0] || "") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
+
+function toggleGenre(g) {
+  const cur = pickedGenres();
+  if (!g) return cur.length ? setPref({ genres: [] }) : null;   // "Surprise me" clears the set
+  const next = cur.some(x => sameGenre(x, g)) ? cur.filter(x => !sameGenre(x, g)) : [...cur, g];
+  return setPref({ genres: next });
+}
+
 function renderGenres() {
   const box = $("#genres"); box.innerHTML = "";
-  const all = ["", ...(S.state?.genres || [])];
-  const cur = S.settings.genre || "";
-  if (cur && !all.includes(cur)) all.splice(1, 0, cur);
+  const presets = S.state?.genres || [];
+  const cur = pickedGenres();
+  const custom = cur.filter(c => !presets.some(p => sameGenre(p, c)));   // typed styles show as their own chips
+  const all = ["", ...custom, ...presets];
   for (const g of all) {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = g || "Surprise me";
-    b.setAttribute("aria-pressed", g === cur);
-    b.onclick = () => setPref({ genre: g }); box.append(b);
+    b.setAttribute("aria-pressed", g ? cur.some(x => sameGenre(x, g)) : !cur.length);
+    b.onclick = () => toggleGenre(g); box.append(b);
   }
 }
 
@@ -329,7 +341,8 @@ function init() {
   $$(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
   $("#steer-form").onsubmit = e => { e.preventDefault(); steer($("#steer").value); };
   $("#mood-form").onsubmit = e => { e.preventDefault(); const v = $("#mood-custom").value.trim(); if (v) { setPref({ mood: v }); $("#mood-custom").value = ""; } };
-  $("#genre-form").onsubmit = e => { e.preventDefault(); const v = $("#genre-custom").value.trim(); if (v) { setPref({ genre: v }); $("#genre-custom").value = ""; } };
+  $("#genre-form").onsubmit = e => { e.preventDefault(); const typed = $("#genre-custom").value.split(/[,+&]|\s+and\s+/i).map(x => x.trim()).filter(Boolean);
+    if (typed.length) { const cur = pickedGenres(); setPref({ genres: [...cur, ...typed.filter(t => !cur.some(c => sameGenre(c, t)))] }); $("#genre-custom").value = ""; } };
   document.addEventListener("keydown", e => {
     if (e.target.closest("input,textarea")) return;
     if (e.code === "Space") { e.preventDefault(); togglePlay(); }
