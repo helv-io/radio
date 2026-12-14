@@ -379,12 +379,117 @@ def lyrics_text(v) -> str:
     return "\n".join(out)
 
 
+# ---------- [Section] tidy: the house lyric format, for new plans and the library backfill (app/relyric.py) ----------
+
+_SEC = (r"(?:intro|verse|pre[- ]?chorus|post[- ]?chorus|final chorus|chorus|hook|bridge|outro|interlude|refrain|"
+        r"breakdown|break|drop|build[- ]?up|build|solo|instrumental(?: break)?|coda|spoken(?: word)?|rap|theme [a-z])")
+_HEAD = re.compile(rf"^\s*({_SEC})(\s*\d+)?(\s*(?:[-–—:(].*)?)$", re.I)
+_BARE = re.compile(r"^(intro|verse(?:\s*\d+)?|pre[- ]?chorus|post[- ]?chorus|chorus|final chorus|bridge|outro|interlude|refrain)$", re.I)
+_CANON = {"pre chorus": "Pre-Chorus", "prechorus": "Pre-Chorus", "pre-chorus": "Pre-Chorus", "post chorus": "Post-Chorus",
+          "postchorus": "Post-Chorus", "post-chorus": "Post-Chorus", "build up": "Build-Up", "buildup": "Build-Up",
+          "build-up": "Build-Up"}
+
+
+def _canon_tag(inner: str) -> str | None:
+    """'verse 1 - soft piano' -> '[Verse 1 - soft piano]'; None when inner is not a section name."""
+    inner = inner.strip().strip("[]()*#:").strip()
+    m = _HEAD.match(inner)
+    if not m:
+        return None
+    name = m.group(1).lower()
+    name = _CANON.get(name, " ".join(w.capitalize() for w in name.split()))
+    num = (" " + m.group(2).strip()) if m.group(2) else ""
+    rest = m.group(3).strip()
+    if rest.startswith(":"):
+        rest = rest[1:].strip()
+        rest = f" - {rest}" if rest else ""
+    elif rest.startswith("("):
+        rest = " - " + rest.strip("() ")
+    elif rest:
+        rest = " - " + rest.lstrip("-–— ").strip()
+    return f"[{name}{num}{rest}]"
+
+
+def _split_line(s: str) -> list[str]:
+    """One stripped lyric line -> one or more lines with any section tag alone on its own line."""
+    if re.fullmatch(r"\[[^\[\]]+\]", s):
+        return [s]                                                   # already a tag
+    m = re.fullmatch(r"\[([^\[\]]+)\]\s*(\S.*)", s)                  # [Chorus] first line
+    if m and _canon_tag(m.group(1)):
+        return ["[" + m.group(1).strip() + "]", *_split_line(m.group(2).strip())]
+    m = re.fullmatch(r"(.*\S)\s*\[([^\[\]]+)\]", s)                  # last line [Chorus]
+    if m and _canon_tag(m.group(2)):
+        return [*_split_line(m.group(1).strip()), "[" + m.group(2).strip() + "]"]
+    for pat in (r"\[([^\[\]]+)", r"([^\[\]]+)\]", r"\(([^()]+)\)", r"\*\*\[?([^*\[\]]+?)\]?\*\*:?", r"#+\s*(.+)"):
+        m = re.fullmatch(pat, s)                                     # [Chorus / Chorus] / (Chorus) / **Chorus** / ## Chorus
+        if m and _canon_tag(m.group(1)):
+            return [_canon_tag(m.group(1))]
+    m = re.fullmatch(rf"({_SEC}(?:\s*\d+)?(?:\s*\([^)]*\))?)\s*:\s*(.*)", s, re.I)   # Verse 1: (text)
+    if m and _canon_tag(m.group(1)):
+        return [_canon_tag(m.group(1)), *([m.group(2).strip()] if m.group(2).strip() else [])]
+    if _BARE.fullmatch(s):
+        return [_canon_tag(s)]
+    return [s]
+
+
+def is_tag(line: str) -> bool:
+    return bool(re.fullmatch(r"\[[^\[\]]+\]", line.strip()))
+
+
+def is_section(line: str) -> bool:
+    """A bracketed section header ([Verse 1 - ...], [Chorus]); bracketed cues such as [Sax Solo] or [Laughs] are not."""
+    return is_tag(line) and _canon_tag(line.strip()[1:-1]) is not None
+
+
+def tidy_lyrics(text) -> str:
+    """Normalize lyrics to the house [Section] format without changing a word: list/object/stringified-list lyrics
+    are rebuilt, escaped \n become line breaks, broken tags ('Verse 1:', '(Chorus)', '[Chorus', '**Bridge**',
+    'Chorus]', a tag sharing a line with a lyric) become '[Tag]' alone on a line, and there is exactly one blank
+    line before each section header and none inside a section (bracketed cues like [Sax Solo] stay inside). Lyrics with no tags at all only get blank runs collapsed."""
+    if not isinstance(text, str):
+        text = lyrics_text(text)
+    t = text.strip()
+    if t[:2] in ("['", '["'):
+        try:
+            import ast
+            v = ast.literal_eval(t)
+            if isinstance(v, (list, tuple)):
+                t = lyrics_text(list(v))
+        except (ValueError, SyntaxError):
+            pass
+    t = t.replace("\r\n", "\n").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+    lines = [part for ln in t.split("\n") for part in (_split_line(ln.strip()) if ln.strip() else [""])]
+    if not any(is_section(ln) for ln in lines):
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(ln.rstrip() for ln in lines)).strip()
+    out: list[str] = []
+    gap = False
+    for ln in lines:
+        if not ln:
+            gap = True
+            continue
+        if out and (is_section(ln) or (gap and is_tag(ln))):   # a cue the writer set apart ([Guitar Solo]) stays apart
+            out.append("")
+        out.append(ln)
+        gap = False
+    return "\n".join(out)
+
+
+def lyrics_field(raw: dict):
+    """The plan's lyrics, also under a misspelled key ('lytics', 'lyric', 'Lyrics') that the model sometimes emits."""
+    if "lyrics" in raw:
+        return raw.get("lyrics")
+    for k, v in raw.items():
+        if isinstance(k, str) and re.fullmatch(r"ly[a-z]{2,6}s?", k.lower()) and k.lower() not in ("lyrics_note",):
+            return v
+    return None
+
+
 def normalize(raw: dict, s: dict) -> dict | None:
     caption = re.sub(r"\s+", " ", str(raw.get("caption") or "")).strip().lstrip("-").strip()
     if len(caption) < 20:
         return None
     instrumental = not s.get("vocals", True)
-    lyrics = lyrics_text(raw.get("lyrics") or "").strip()
+    lyrics = tidy_lyrics(lyrics_field(raw) or "")
     if instrumental:
         lyrics = "\n\n".join(l.strip() for l in lyrics.splitlines() if l.strip().startswith("["))
         if "instrumental" not in caption.lower():
