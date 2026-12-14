@@ -147,27 +147,25 @@ class Cluster:
             log.warning("adopt on %s: %s", node.name, e)
 
     async def wait_job(self, node: Node, job: str) -> dict:
-        self.watching.add(job)
-        try:
-            misses = 0
-            while True:
-                await asyncio.sleep(3)
-                try:
-                    r = await self.client.get(node.url + f"/jobs/{job}", timeout=10)
-                except httpx.HTTPError:
-                    misses += 1
-                    if misses > 40:
-                        raise RuntimeError(f"{node.name} unreachable while rendering")
-                    continue
-                if r.status_code == 404:
-                    raise RuntimeError(f"{node.name} lost the job (worker restarted?)")
-                rec = r.json()
-                if rec["status"] == "done":
-                    return rec["result"]
-                if rec["status"] == "error":
-                    raise RuntimeError(rec.get("error") or "render failed")
-        finally:
-            self.watching.discard(job)
+        """Poll a worker job until it is done. The caller owns self.watching for the job (it must stay
+        claimed until the file has been fetched and deleted, or adopt() would take it too)."""
+        misses = 0
+        while True:
+            await asyncio.sleep(3)
+            try:
+                r = await self.client.get(node.url + f"/jobs/{job}", timeout=10)
+            except httpx.HTTPError:
+                misses += 1
+                if misses > 40:
+                    raise RuntimeError(f"{node.name} unreachable while rendering")
+                continue
+            if r.status_code == 404:
+                raise RuntimeError(f"{node.name} lost the job (worker restarted?)")
+            rec = r.json()
+            if rec["status"] == "done":
+                return rec["result"]
+            if rec["status"] == "error":
+                raise RuntimeError(rec.get("error") or "render failed")
 
     def pick_node(self) -> Node | None:
         for n in self.nodes:  # settings order = preference (gpu first)
@@ -264,10 +262,15 @@ class Cluster:
                 log.info("%s busy (%s); will use another node", node.name, r.text[:120])
                 return
             r.raise_for_status()
-            res = await self.wait_job(node, r.json()["job"])
-            raw = (await self.client.get(node.url + res["file"])).content
-            await self.finish(st, spec, res, raw, node)
-            await self.client.request("DELETE", node.url + res["file"])
+            job_id = r.json()["job"]
+            self.watching.add(job_id)
+            try:
+                res = await self.wait_job(node, job_id)
+                raw = (await self.client.get(node.url + res["file"])).content
+                await self.finish(st, spec, res, raw, node)
+                await self.client.request("DELETE", node.url + res["file"])
+            finally:
+                self.watching.discard(job_id)
             node.jobs += 1
             node.fails = 0
             st.error = ""
