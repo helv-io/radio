@@ -26,6 +26,10 @@ log = logging.getLogger("radio")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+class NodeBusy(Exception):
+    """The node can't take a render right now (another GPU user); not a failure."""
+
+
 @dataclass
 class Node:
     name: str
@@ -142,7 +146,7 @@ class Cluster:
                         log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
                     finally:
                         self.watching.discard(rec["job"])
-                elif rec.get("status") == "error":
+                elif rec.get("status") in ("error", "busy"):
                     await self.client.request("DELETE", node.url + f"/files/{rec['job']}.flac")
         except Exception as e:
             log.warning("adopt on %s: %s", node.name, e)
@@ -165,6 +169,8 @@ class Cluster:
             rec = r.json()
             if rec["status"] == "done":
                 return rec["result"]
+            if rec["status"] == "busy":
+                raise NodeBusy("not enough free VRAM right now")
             if rec["status"] == "error":
                 raise RuntimeError(rec.get("error") or "render failed")
 
@@ -328,6 +334,10 @@ class Cluster:
             node.jobs += 1
             node.fails = 0
             st.error = ""
+        except NodeBusy as e:
+            node.cooldown_until = time.time() + 120
+            st.prompts.appendleft(spec)
+            log.info("%s busy (%s); rerouting", node.name, e)
         except Exception as e:
             log.exception("job on %s failed", node.name)
             st.error = f"{node.name}: {str(e)[:200]}"
