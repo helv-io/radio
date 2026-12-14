@@ -74,6 +74,9 @@ mood but varied in tempo, voice and instrumentation, never repeating an earlier 
 Reply with JSON only: {"mood_read": str (1-3 words), "mood_reason": str (one short sentence, addressed
 to the listener, warm, no technical words), "tracks": [{"title": str, "genre": str (2-4 words),
 "mood": str (1-3 words), "hue": int 0-359 (a colour that fits the mood, for the cover art),
+"art": str (the cover artwork: ONE concrete, evocative image in 15-40 words - subject, setting, light,
+colours; warm, inviting and tasteful like a beautiful indie record sleeve; places, objects, nature, light,
+animals or small distant figures, no close-up faces; never text, letters, titles, logos or signs),
 "caption": str, "lyrics": str}]}"""
 
 
@@ -173,7 +176,7 @@ def normalize(raw: dict, s: dict) -> dict | None:
         genre = db.genre_label(picked)[:40]   # keep the blend visible even if Maestro named something else
     return {"title": title, "genre": genre, "mood": str(raw.get("mood") or "").strip()[:30],
             "hue": hue_for(genre, title, raw.get("hue"), str(raw.get("mood") or "")), "caption": caption[:900], "lyrics": lyrics[:3000],
-            "instrumental": instrumental}
+            "instrumental": instrumental, "art": str(raw.get("art") or "").strip()[:400]}
 
 
 def parse(content: str, s: dict) -> tuple[list[dict], dict]:
@@ -219,5 +222,5 @@ def fallback(s: dict, n: int) -> list[dict]:
         out.append({"title": title, "genre": db.genre_label(picked) or g, "mood": "relaxed", "hue": hue_for(g, title),
                     "caption": cap + ", instrumental, no vocals.",
                     "lyrics": "[Intro]\n\n[Theme A]\n\n[Theme B]\n\n[Theme A]\n\n[Outro - Fade]",
-                    "instrumental": True, "fallback": True})
+                    "instrumental": True, "fallback": True, "art": ""})
     return out

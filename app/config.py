@@ -23,6 +23,7 @@ class Settings:
     # Generation pool, in order of preference: name=url,name=url
     nodes: tuple = tuple(_nodes(os.environ.get(
         "RADIO_NODES", "gpu=http://gpu-worker.local:8765")))
+    art: bool = os.environ.get("RADIO_ART", "1") not in ("0", "false", "no")   # AI cover art from the worker
     composer: str = os.environ.get("RADIO_COMPOSER_NODE", "gpu")
     worker_token: str = os.environ.get("RADIO_WORKER_TOKEN", "")
     user_header: str = os.environ.get("RADIO_USER_HEADER", "Remote-User")

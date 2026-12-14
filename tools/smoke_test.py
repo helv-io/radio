@@ -20,3 +20,24 @@ for f in ("mp3", "flac"):
     assert tags["prompt"] == prompt, tags
     assert "la la la" in tags["lyrics"], tags
 print("smoke ok")
+
+# AI cover path: a worker-made PNG (768 px) is normalised to 1000 px and embedded in both files.
+import io  # noqa: E402
+from PIL import Image  # noqa: E402
+from mutagen.flac import FLAC  # noqa: E402
+from mutagen.id3 import ID3  # noqa: E402
+from app import art  # noqa: E402
+assert "text" not in art.clean_scene("a poster with text on a sign, soft texture").split(), art.clean_scene("x")
+assert "texture" in art.clean_scene("soft texture")
+pr = art.prompt({"title": "Golden Hour", "genre": "Dream Pop", "mood": "warm", "hue": 35}, "a sunlit window")
+assert pr.startswith("a sunlit window") and "album" not in pr.lower(), pr
+buf = io.BytesIO(); Image.new("RGB", (768, 768), (200, 120, 80)).save(buf, "PNG")
+cover = art.normalize(buf.getvalue())
+assert Image.open(io.BytesIO(cover)).size == (1000, 1000)
+t2 = dict(t, id="smoketest02", cover_prompt=pr, cover_engine=art.ENGINE)
+p2 = audio.finish(raw.read_bytes(), t2, cover)
+assert p2["cover"].read_bytes() == cover
+assert FLAC(p2["flac"]).pictures[0].data == cover
+assert ID3(p2["mp3"]).getall("APIC")[0].data == cover
+assert FLAC(p2["flac"])["COVER_PROMPT"][0] == pr
+print("art ok")

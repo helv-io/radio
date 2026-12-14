@@ -41,8 +41,18 @@ ACE_PORT = 23765
 # Someone else (a game, a Plex transcode, Sunshine streaming a game...) using more than this much VRAM
 # means the GPU is not free: the node reports itself busy and gives the card back.
 FOREIGN_LIMIT = int(os.environ.get("RADIO_FOREIGN_GPU_MIB", "1000"))
-OURS = ("acemusic", "llama-server", "VLLM", "EngineCore")
-VERSION = "1.3.1"
+OURS = ("acemusic", "llama-server", "VLLM", "EngineCore", "sd-cli")
+VERSION = "1.4.0"
+
+# Album art: SDXL-Turbo through stable-diffusion.cpp's sd-cli, one process per image (it loads, renders and
+# exits, so it never keeps VRAM). It runs inside gpu_lock like ACE and the LLM, on the GPU when enough is
+# free (next to ACE, or after stopping Inkling exactly like ACE does), else on the CPU (~40 s).
+SD_CLI = os.environ.get("RADIO_SD_CLI", str(HOME / ".local/opt/sdcpp/sd-cli"))
+ART_MODEL = os.environ.get("RADIO_ART_MODEL", str(HOME / "models/sdxl-turbo/sdxl_turbo_q8_0.gguf"))
+ART_SIZE = int(os.environ.get("RADIO_ART_SIZE", "768"))
+ART_STEPS = int(os.environ.get("RADIO_ART_STEPS", "4"))
+ART_GPU_MIB = int(os.environ.get("RADIO_ART_GPU_MIB", "4000"))      # free VRAM to render on the GPU (peak ~3.1 GB)
+ART_CPU_THREADS = int(os.environ.get("RADIO_ART_CPU_THREADS", "12"))
 
 OUT.mkdir(parents=True, exist_ok=True)
 gpu_lock = threading.Lock()
@@ -142,7 +152,7 @@ def stop_inkling():
         time.sleep(1)
     else:
         raise Busy("Inkling is serving a client")
-    log("stopping Inkling for ACE")
+    log("stopping Inkling to free the GPU")
     run(["systemctl", "--user", "stop", UNIT], timeout=90)
     wait_vram_below(6000, 45)
 
@@ -232,6 +242,61 @@ def unload_ace():
     if SHARED:
         start_inkling()
     state["phase"] = "idle"
+
+
+def art_ready() -> bool:
+    return os.path.exists(SD_CLI) and os.path.exists(ART_MODEL)
+
+
+def gpu_free_mib() -> int:
+    g = gpu_mem()
+    return g["total"] - g["used"] if g else 0
+
+
+def render_art(prompt: str, seed: int, out: pathlib.Path) -> dict:
+    """Render one cover. Caller holds gpu_lock. Picks GPU or CPU; a GPU failure retries on the CPU."""
+    if not art_ready():
+        raise RuntimeError("album art model not installed")
+    prompt = " ".join(str(prompt).split())[:1500]
+    if not prompt or prompt.startswith("-"):
+        raise ValueError("art prompt required")
+    backend = "cpu"
+    if not contended():
+        if gpu_free_mib() < ART_GPU_MIB and SHARED and not ace_loaded():
+            try:
+                stop_inkling()   # same hand-off as ACE; the idle loop gives the GPU back to Inkling later
+            except Busy:
+                pass
+        if gpu_free_mib() >= ART_GPU_MIB:
+            backend = "gpu"
+    base = [SD_CLI, "-m", ART_MODEL, "-p", prompt, "--cfg-scale", "1", "--steps", str(ART_STEPS),
+            "--sampling-method", "euler_a", "-W", str(ART_SIZE), "-H", str(ART_SIZE), "-s", str(int(seed) & 0x7FFFFFFF),
+            "-o", str(out)]
+    for attempt in ([backend] if backend == "cpu" else ["gpu", "cpu"]):
+        argv = base + (["--vae-tiling"] if attempt == "gpu" else ["--backend", "cpu", "-t", str(ART_CPU_THREADS)])
+        out.unlink(missing_ok=True)
+        state["phase"] = "painting"
+        t = time.time()
+        r = run(argv, timeout=600)
+        took = round(time.time() - t, 1)
+        if r.returncode == 0 and out.exists() and out.stat().st_size > 1000:
+            log(f"art {out.name} on {attempt} in {took}s")
+            return {"file": f"/files/{out.name}", "seconds": took, "backend": attempt, "seed": int(seed),
+                    "prompt": prompt, "size": ART_SIZE, "engine": "SDXL-Turbo q8_0 (stable-diffusion.cpp)"}
+        log(f"art on {attempt} failed ({r.returncode}):", (r.stderr or r.stdout)[-400:])
+    raise RuntimeError("album art render failed")
+
+
+def art(body: dict) -> dict:
+    """POST /art: one cover on its own (backfill). Synchronous."""
+    out = OUT / f"art-{uuid.uuid4().hex}.png"
+    with gpu_lock:
+        state["last_use"] = time.time()
+        try:
+            return render_art(body.get("prompt") or "", int(body.get("seed") or 0), out)
+        finally:
+            state["last_use"] = time.time()
+            state["phase"] = "idle"
 
 
 def check_body(body: dict):
@@ -345,9 +410,19 @@ def generate(body: dict, job: str | None = None) -> dict:
         state["jobs_done"] += 1
         state["last_rtf"] = round(took / secs, 3) if secs else None
         log(f"done {job} {secs:.0f}s audio in {took:.0f}s")
-        return {"job": job, "node": NODE, "file": f"/files/{job}.flac", "gen_seconds": round(took, 1),
-                "title": info.get("title"), "seconds": secs, "plan": info.get("plan"),
-                "seed": info.get("seed"), "ace_id": info.get("id")}
+        res = {"job": job, "node": NODE, "file": f"/files/{job}.flac", "gen_seconds": round(took, 1),
+               "title": info.get("title"), "seconds": secs, "plan": info.get("plan"),
+               "seed": info.get("seed"), "ace_id": info.get("id")}
+        a = body.get("art") or {}
+        if a.get("prompt") and art_ready():   # best effort: the song never waits on, or fails for, its cover
+            try:
+                res["cover"] = render_art(a["prompt"], int(a.get("seed") or 0), OUT / f"{job}.png")
+            except Exception as e:
+                log("art for", job, "skipped:", e)
+            finally:
+                state["last_use"] = time.time()
+                state["phase"] = "idle"
+        return res
 
 
 def job_is_async(job: str) -> bool:
@@ -416,6 +491,7 @@ def health() -> dict:
          "busy": gpu_lock.locked(), "ace_loaded": ace_loaded(), "gpu": gpu_mem(),
          "foreign_mib": foreign_gpu_mib(), "contended": contended(),
          "jobs_done": state["jobs_done"], "last_rtf": state["last_rtf"], "last_error": state["last_error"],
+         "art": art_ready(),
          "idle_seconds": round(time.time() - state["last_use"]) if state["last_use"] else None}
     if SHARED:
         st = unit_state()
@@ -475,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file(self):
         name = self.path.rsplit("/", 1)[-1]
-        if not name.endswith(".flac") or "/" in name or ".." in name:
+        if not name.endswith((".flac", ".png")) or "/" in name or ".." in name:
             return None
         p = OUT / name
         return p if p.exists() else None
@@ -494,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
             p = self._file()
             if not p:
                 return self._send(404, {"error": "no such file"})
-            return self._send(200, body=p.read_bytes(), ctype="audio/flac")
+            return self._send(200, body=p.read_bytes(), ctype="image/png" if p.suffix == ".png" else "audio/flac")
         self._send(404, {"error": "not found"})
 
     def do_DELETE(self):
@@ -503,9 +579,10 @@ class Handler(BaseHTTPRequestHandler):
         p = self._file()
         if p:
             p.unlink(missing_ok=True)
-            (OUT / (p.stem + ".json")).unlink(missing_ok=True)
-            with jobs_lock:
-                JOBS.pop(p.stem, None)
+            if p.suffix == ".flac":   # the song is collected: forget the job (a cover alone keeps it)
+                (OUT / (p.stem + ".json")).unlink(missing_ok=True)
+                with jobs_lock:
+                    JOBS.pop(p.stem, None)
         self._send(200, {"ok": True})
 
     def do_POST(self):
@@ -521,6 +598,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, generate(body))
             if self.path == "/compose":
                 return self._send(200, compose(body))
+            if self.path == "/art":
+                return self._send(200, art(body))
             if self.path == "/release":
                 with gpu_lock:
                     unload_ace()

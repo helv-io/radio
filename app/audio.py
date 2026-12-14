@@ -82,7 +82,7 @@ def readable_prompt(t: dict) -> str:
     return "\n".join(parts)
 
 
-def finish(raw_flac: bytes, t: dict) -> dict[str, pathlib.Path]:
+def finish(raw_flac: bytes, t: dict, cover: bytes | None = None) -> dict[str, pathlib.Path]:
     """Write FLAC (re-muxed) + MP3, embed every tag, verify, return paths."""
     p = track_paths(t["user"], t["id"])
     tmp = p["flac"].with_suffix(".raw.flac")
@@ -92,7 +92,8 @@ def finish(raw_flac: bytes, t: dict) -> dict[str, pathlib.Path]:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-map_metadata", "-1",
                     "-c:a", "libmp3lame", "-b:a", settings.mp3_bitrate, str(p["mp3"])], check=True)
     tmp.unlink(missing_ok=True)
-    cover = cover_png(t["hue"], int(t["seed"] or 0) ^ hash(t["id"]) & 0xFFFF)
+    if not cover:   # no AI art (worker without it, or it failed): the procedural gradient
+        cover = cover_png(t["hue"], int(t["seed"] or 0) ^ hash(t["id"]) & 0xFFFF)
     p["cover"].write_bytes(cover)
     tag(p, t, cover)
     verify(p, t)
@@ -114,6 +115,8 @@ def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes) -> None:
         "RADIO_COMPOSER": t.get("composer") or "",
         "SEED": str(t.get("seed") or ""),
         "ENGINE": "ACE Music V1 Flash",
+        "COVER_PROMPT": t.get("cover_prompt") or "",
+        "COVER_ENGINE": t.get("cover_engine") or "",
     }
 
     # ---- FLAC (Vorbis comments + front cover)

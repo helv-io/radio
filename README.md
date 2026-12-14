@@ -68,6 +68,44 @@ Renders are durable: the orchestrator submits async jobs carrying the listener a
   the orchestrator routes to cpu; `RADIO_LM_SHARE_MAX=0.42` caps ACE's vLLM memory share so it still starts next to
   a resident game. A VRAM shortfall is reported as `busy` (rerouted quietly), never as a failed job.
 
+## Album art
+
+Every song gets its own painted cover, made locally on gpu, no cloud:
+
+1. **Maestro** writes an image idea per song (the "art" field of its plan: one concrete scene, warm and tasteful,
+   no text). `app/art.py` turns it into the final prompt with a genre-matched style and a palette from the song's hue,
+   and never uses words that make the model paint lettering ("album cover", "poster", "title"...).
+2. The **worker** paints it right after the song renders, inside the same GPU lock: **SDXL-Turbo (q8_0 GGUF) through
+   stable-diffusion.cpp's `sd-cli`** (Vulkan build), 4 steps at 768 px, about 2.5-5 s and ~3.1 GB VRAM peak.
+   One process per image, so it holds no VRAM afterwards. It uses the GPU when at least `RADIO_ART_GPU_MIB` (4000) is
+   free: next to a loaded ACE, or after stopping Inkling exactly like ACE does (the idle loop gives the GPU back);
+   a game over `RADIO_FOREIGN_GPU_MIB` means the CPU instead (~40 s). A failed GPU render retries on the CPU.
+3. The orchestrator upscales it to 1000 px and embeds it in the FLAC and MP3 (front cover) with `COVER_PROMPT` /
+   `COVER_ENGINE` tags, writes `{id}.png`, and records the idea, prompt and seed under `art` in the track's prompt JSON.
+   Cover URLs carry the file's mtime (`/media/{id}~{mtime}.png`), so a repainted cover is never stale.
+
+Art is best effort: no model, an error, or `RADIO_ART=0` on the orchestrator means the procedural gradient cover.
+`POST /art {"prompt", "seed"}` on the worker paints one image on its own.
+
+Existing tracks: `docker exec radio python -m app.backfill_art` (idempotent; skips tracks that already have art;
+`--ids a,b`, `--limit N`, `--force`, and `--out DIR` for a dry run that writes PNGs only). Files are replaced
+atomically, so a track that is playing keeps streaming.
+
+gpu setup (as helvio):
+
+```
+mkdir -p ~/.local/opt/sdcpp ~/models/sdxl-turbo
+# latest leejet/stable-diffusion.cpp release, ...-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip, unzipped into ~/.local/opt/sdcpp
+cd ~/models/sdxl-turbo
+curl -LO https://huggingface.co/stabilityai/sdxl-turbo/resolve/main/sd_xl_turbo_1.0_fp16.safetensors
+curl -L -o sdxl_vae_fp16_fix.safetensors https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/main/sdxl.vae.safetensors
+~/.local/opt/sdcpp/sd-cli -M convert -m sd_xl_turbo_1.0_fp16.safetensors --vae sdxl_vae_fp16_fix.safetensors \
+  -o sdxl_turbo_q8_0.gguf --type q8_0
+```
+
+Worker settings: `RADIO_SD_CLI`, `RADIO_ART_MODEL`, `RADIO_ART_SIZE` (768), `RADIO_ART_STEPS` (4),
+`RADIO_ART_GPU_MIB` (4000), `RADIO_ART_CPU_THREADS` (12).
+
 ## Releasing
 
 Push a `vX.Y.Z` tag. GitHub Actions builds `ghcr.io/helv-io/radio` (`vX.Y.Z`, `X.Y.Z`, `latest`), and the Komodo
