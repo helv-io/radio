@@ -299,4 +299,67 @@ with TestClient(app) as client:
     assert stj["current"]["id"] == nxt.json()["id"]
     assert isinstance(stj["started_at"], float) and 0 <= stj["elapsed"] < 5
 
+    # Maestro's bench. Dry-run calls maestro.messages and compose_body, and writes nothing.
+    ada_settings = db.one("SELECT settings FROM users WHERE name=?", "ada")["settings"]
+    n_tracks = db.one("SELECT COUNT(*) n FROM tracks")["n"]
+    n_events = db.one("SELECT COUNT(*) n FROM events")["n"]
+    epoch, prompts = st.epoch, list(st.prompts)
+    assert client.get("/").text.find('id="play"') > 0
+    assert client.get("/dev").status_code == 404
+    assert client.post("/api/dev/compose", json={"user": "ada", "n": 1}).status_code == 404
+    page = client.get("/dev", headers={"Remote-User": "helvio"})
+    assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text
+    bench = client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()
+    assert bench["you"] == "helvio" and bench["batch"] == 3 and bench["composer"] is None
+    assert "Jazz" in bench["genres"] and "Cozy" in bench["moods"]
+
+    dry = client.post("/api/dev/compose", headers={"Remote-User": "helvio"}, json={
+        "user": "ada", "genres": ["Jazz", "Bossa nova"], "mood": "Cozy", "steer": "more brushes",
+        "vocals": False, "energy": "Soft and easy", "scene": "Sunday kitchen", "era": "The 70s",
+        "instruments": ["Piano", "Horns"], "n": 2,
+    })
+    assert dry.status_code == 200, dry.text
+    plan = dry.json()
+    assert plan["dry_run"] is True and plan["saved"] is False and plan["user"] == "ada" and plan["n"] == 2
+    assert plan["tracks"] == [] and plan["plan"] is None and plan["raw"] == "" and plan["composer"] is None
+    assert plan["messages"][0]["content"] == maestro.SYSTEM
+    assert "[Verse 1 - Soft Female Vocal, Piano Only]" in plan["messages"][0]["content"]
+    user_prompt = plan["messages"][1]["content"]
+    assert user_prompt.startswith(plan["clock"]["line"])
+    assert "more brushes" in user_prompt and "INSTRUMENTAL" in user_prompt
+    assert "Soft and easy" in user_prompt and "Piano" in user_prompt and "The 70s" in user_prompt
+    assert "Plan the next 2 songs" in user_prompt and "Genre and mood are pinned" in user_prompt
+    body = scheduler.compose_body(plan["messages"], plan["n"])
+    assert plan["request"] == {"temperature": body["temperature"], "max_tokens": body["max_tokens"],
+                                "response_format": body["response_format"]}
+    assert plan["request"]["temperature"] == 0.95 and plan["request"]["max_tokens"] == 1800
+    landing, avoid = maestro.taste_weights("ada")
+    assert [r["line"] for r in plan["weights"]["landing"]] == [f"{name} {score:+d}" for name, score in landing]
+    assert [r["line"] for r in plan["weights"]["avoid"]] == [f"{name} {score:+d}" for name, score in avoid]
+    assert plan["served"] == maestro.served_rotation("ada") and plan["served"]
+    assert plan["stand_in"] and plan["stand_in"][0]["instrumental"] and plan["stand_in"][0]["fallback"]
+    assert db.one("SELECT settings FROM users WHERE name=?", "ada")["settings"] == ada_settings
+    assert db.one("SELECT COUNT(*) n FROM tracks")["n"] == n_tracks
+    assert db.one("SELECT COUNT(*) n FROM events")["n"] == n_events
+    assert not db.q("SELECT value FROM events WHERE user=? AND kind='steer' AND value=?", "ada", "more brushes")
+    assert st.epoch == epoch and list(st.prompts) == prompts
+
+    wide = client.post("/api/dev/compose", headers={"Remote-User": "helvio"}, json={"user": "helvio", "n": 99}).json()
+    assert wide["n"] == 6 and "Plan the next 6 songs" in wide["messages"][1]["content"]
+    assert "New listener with no history yet" in wide["messages"][1]["content"]
+    assert db.user_settings("helvio")["genres"] == [] and db.user_settings("helvio")["mood"] == ""
+    assert client.post("/api/dev/compose", headers={"Remote-User": "helvio"}, json={"user": "bad name"}).status_code == 400
+    assert client.post("/api/dev/render", headers={"Remote-User": "helvio"}, json={"plan": "nope", "index": 0}).status_code == 404
+    token = scheduler.cluster.stash_plan("ada", [{
+        "title": "Bench Only", "genre": "Jazz", "mood": "Cozy",
+        "caption": "A warm brushed jazz trio, late and close, instrumental, no vocals, 90 BPM",
+        "lyrics": "[Intro]\n\n[Theme]", "hue": 30, "instrumental": True, "art": "A quiet kitchen at dusk",
+    }])
+    assert client.post("/api/dev/render", json={"plan": token, "index": 0}).status_code == 404
+    assert client.post("/api/dev/render", headers={"Remote-User": "helvio"}, json={"plan": token, "index": 3}).status_code == 404
+    busy = client.post("/api/dev/render", headers={"Remote-User": "helvio"}, json={"plan": token, "index": 0})
+    assert busy.status_code == 409, busy.text
+    assert not db.q("SELECT title FROM tracks WHERE title=?", "Bench Only")
+    assert db.one("SELECT COUNT(*) n FROM tracks")["n"] == n_tracks
+
 print("api ok")

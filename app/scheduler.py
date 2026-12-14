@@ -31,6 +31,20 @@ class NodeBusy(Exception):
     """The node can't take a render right now (another GPU user); not a failure."""
 
 
+class StudioBusy(Exception):
+    """No node is available() for a real recording. Planning does not use this gate."""
+
+
+def compose_body(messages: list, n: int) -> dict:
+    """The JSON body of the production worker /compose call. One shape, shared with the bench."""
+    return {
+        "messages": messages,
+        "temperature": 0.95,
+        "max_tokens": 900 * n,
+        "response_format": {"type": "json_object"},
+    }
+
+
 @dataclass
 class Node:
     name: str
@@ -85,6 +99,8 @@ class Cluster:
         self.node_free = asyncio.Event()
         self.tasks: set[asyncio.Task] = set()
         self.watching: set[str] = set()   # worker job ids a produce() task is waiting on
+        self.plans: dict[str, tuple[float, str, list]] = {}   # bench dry-runs, so a later record uses the same specs
+        self.renders: dict[str, dict] = {}
 
     # ---------- stations ----------
     def station(self, user: str) -> Station:
@@ -227,6 +243,35 @@ class Cluster:
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
 
+    async def ask_maestro(self, messages: list, n: int) -> str:
+        """POST /compose with compose_body and return the assistant text. The bench calls this too."""
+        comp = self.composer_node()
+        if not (comp and comp.healthy):
+            raise RuntimeError("composer offline")
+        r = await self.client.post(comp.url + "/compose", json=compose_body(messages, n), timeout=600)
+        r.raise_for_status()
+        content = r.json()["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("compose reply had no text")
+        return content
+
+    def render_body(self, user: str, spec: dict, seed: int) -> dict:
+        """The JSON body of the production /generate call."""
+        body = {"caption": spec["caption"], "lyrics": spec["lyrics"],
+                "seed": seed, "async": True,
+                "meta": {"user": user, "spec": spec}}
+        if settings.art:
+            body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}
+        return body
+
+    async def collect_render(self, st: Station, node: Node, spec: dict, job_id: str) -> str:
+        """Wait out a worker job, file the song, and delete the worker's copy. Returns the track id."""
+        res = await self.wait_job(node, job_id)
+        raw = (await self.client.get(node.url + res["file"])).content
+        tid = await self.finish(st, spec, res, raw, node, await self.fetch_cover(node, res))
+        await self.client.request("DELETE", node.url + res["file"])
+        return tid
+
     async def spec_for(self, st: Station, node: Node) -> dict:
         async with st.lock:  # one compose per station at a time; the second job takes from the batch
             return await self._spec_for(st, node)
@@ -244,12 +289,8 @@ class Cluster:
             comp.phase = "composing"
             try:
                 t0 = time.time()
-                r = await self.client.post(comp.url + "/compose", json={
-                    "messages": maestro.messages(st.user, s, settings.compose_batch),
-                    "temperature": 0.95, "max_tokens": 900 * settings.compose_batch,
-                    "response_format": {"type": "json_object"}}, timeout=600)
-                r.raise_for_status()
-                content = r.json()["choices"][0]["message"]["content"]
+                content = await self.ask_maestro(
+                    maestro.messages(st.user, s, settings.compose_batch), settings.compose_batch)
                 specs, mood = maestro.parse(content, s)
                 specs = await self.dedupe_titles(st.user, specs, comp)
                 if mood:
@@ -345,12 +386,7 @@ class Cluster:
                        vocals=not bool(spec.get("instrumental")), seed=seed,
                        composer=spec.get("composer") or "", bpm=None, key="")
             node.phase = "generating"
-            body = {"caption": spec["caption"], "lyrics": spec["lyrics"],
-                    "seed": seed, "async": True,
-                    "meta": {"user": st.user, "spec": spec}}
-            if settings.art:
-                body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}
-            r = await self.client.post(node.url + "/generate", json=body, timeout=30)
+            r = await self.client.post(node.url + "/generate", json=self.render_body(st.user, spec, seed), timeout=30)
             if r.status_code == 409:
                 node.cooldown_until = time.time() + 90
                 st.prompts.appendleft(spec)
@@ -360,10 +396,7 @@ class Cluster:
             job_id = r.json()["job"]
             self.watching.add(job_id)
             try:
-                res = await self.wait_job(node, job_id)
-                raw = (await self.client.get(node.url + res["file"])).content
-                await self.finish(st, spec, res, raw, node, await self.fetch_cover(node, res))
-                await self.client.request("DELETE", node.url + res["file"])
+                await self.collect_render(st, node, spec, job_id)
             finally:
                 self.watching.discard(job_id)
             node.jobs += 1
@@ -462,6 +495,81 @@ class Cluster:
             st.upcoming.append(tid)
         log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen%s)", tid, title, st.user, node.name,
                  t["seconds"] or 0, t["gen_seconds"] or 0, ", synced" if lrc_text else "")
+        return tid
+
+    # ---------- the bench (dry-run plans, and an opt-in recording of one of them) ----------
+    PLAN_TTL = 20 * 60
+
+    def stash_plan(self, user: str, specs: list[dict]) -> str:
+        now = time.time()
+        self.plans = {k: v for k, v in self.plans.items() if now - v[0] < self.PLAN_TTL}
+        token = uuid.uuid4().hex
+        self.plans[token] = (now, user, json.loads(json.dumps(specs)))
+        return token
+
+    def plan_spec(self, token: str, index: int) -> tuple[str, dict] | None:
+        row = self.plans.get(token)
+        if not row or time.time() - row[0] >= self.PLAN_TTL:
+            self.plans.pop(token, None)
+            return None
+        specs = row[2]
+        if index < 0 or index >= len(specs):
+            return None
+        return row[1], json.loads(json.dumps(specs[index]))
+
+    def begin_render(self, user: str, spec: dict) -> str:
+        """Take a free node the way the scheduler does (available()) and record one already-planned song.
+        The song is filed in that listener's library and does not cut into the one that is playing."""
+        node = self.pick_node()
+        if not node:
+            raise StudioBusy()
+        node.busy = True
+        rid = uuid.uuid4().hex[:12]
+        now = time.time()
+        self.renders = {k: v for k, v in self.renders.items()
+                        if v.get("status") == "recording" or now - v.get("started", now) < 3600}
+        self.renders[rid] = {"status": "recording", "user": user, "title": spec.get("title") or "",
+                             "started": now, "track_id": None, "error": "", "node": node.name}
+        task = asyncio.create_task(self._bench_render(rid, user, spec, node))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return rid
+
+    async def _bench_render(self, rid: str, user: str, spec: dict, node: Node):
+        rec = self.renders[rid]
+        try:
+            st = self.station(user)
+            comp = self.composer_node()
+            spec = (await self.dedupe_titles(user, [spec], comp if comp and comp.healthy else None))[0]
+            spec["epoch"] = -1   # finish() files it and leaves the live queue alone
+            if not spec.get("composer"):
+                spec["composer"] = f"Maestro (OpenBot on {node.name})"
+            rec["title"] = spec.get("title") or ""
+            node.phase = "generating"
+            seed = random.randint(0, 2**31 - 1)
+            r = await self.client.post(node.url + "/generate", json=self.render_body(user, spec, seed), timeout=30)
+            if r.status_code == 409:
+                node.cooldown_until = time.time() + 90
+                rec["status"], rec["error"] = "error", "That studio is busy. Nothing was saved."
+                return
+            r.raise_for_status()
+            job_id = r.json()["job"]
+            self.watching.add(job_id)
+            try:
+                rec["track_id"] = await self.collect_render(st, node, spec, job_id)
+            finally:
+                self.watching.discard(job_id)
+            rec["status"] = "done"
+            node.jobs += 1
+            node.fails = 0
+        except Exception as e:
+            log.exception("bench render on %s", node.name)
+            rec["status"], rec["error"] = "error", str(e)[:200]
+            node.fails += 1
+        finally:
+            node.busy = False
+            node.phase = "idle"
+            self.kick()
 
     # ---------- playback ----------
     def next_track(self, st: Station) -> tuple[dict | None, str]:
