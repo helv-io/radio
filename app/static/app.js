@@ -65,6 +65,7 @@ function setupMediaSession() {
 
 function togglePlay(want) {
   if (!S.started) { S.started = true; if (S.track && audio.src) { audio.play().catch(() => {}); } else next(); render(); return; }
+  if (S.waiting && !S.track) { S.waiting = false; S.started = false; render(); beat(); return; }
   const play = want ?? audio.paused;
   if (play) { if (audio.src) audio.play(); else next(); } else audio.pause();
   beat();
@@ -81,8 +82,21 @@ audio.addEventListener("timeupdate", progress);
 audio.addEventListener("loadedmetadata", progress);
 audio.addEventListener("error", () => { if (S.track) { toast("That track wouldn't load, moving on"); setTimeout(() => next("error"), 1200); } });
 
+async function preloadNext() {
+  try {
+    const { data } = await api("/api/peek");
+    if (data && data.id !== S.preloaded) {
+      S.preloaded = data.id;
+      cacheTrack(data);                       // service worker keeps a copy
+      const img = new Image(); img.src = data.cover;
+      if (!navigator.serviceWorker?.controller) fetch(data[S.settings.format] || data.mp3, { credentials: "same-origin" }).catch(() => {});
+    }
+  } catch {}
+}
+
 function progress() {
   const d = audio.duration || S.track?.seconds || 0, c = audio.currentTime || 0;
+  if (d && d - c < 25 && S.preloadFor !== S.track?.id) { S.preloadFor = S.track?.id; preloadNext(); }
   $("#bar").style.setProperty("--p", d ? (c / d) * 100 + "%" : "0%");
   $("#t-cur").textContent = fmt(c);
   $("#t-dur").textContent = fmt(d);
@@ -148,7 +162,11 @@ async function loadHistory() {
     $("img", li).src = t.cover;
     $("b", li).textContent = t.title;
     $("span", li).textContent = [t.rating > 0 ? "♥ Liked" : t.rating < 0 ? "Disliked" : "", t.genre, when(t.played_at), t.source === "replay" ? "Replay" : ""].filter(Boolean).join(" · ");
-    $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); });
+    $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); a.onclick = e => e.stopPropagation(); });
+    li.tabIndex = 0; li.setAttribute("role", "button"); li.setAttribute("aria-label", "Play " + t.title + " again");
+    const again = async () => { const { data } = await api("/api/replay", { track_id: t.id }); S.started = true; load(data); toast("Playing “" + t.title + "” again"); };
+    li.onclick = again; li.onkeydown = e => { if (e.key === "Enter") again(); };
+    if (S.track && S.track.id === t.id) li.classList.add("current");
     list.append(li);
   }
 }
@@ -195,9 +213,13 @@ function showTab(tab) {
 }
 
 // ---------- render ----------
+const IDEAS = ["rainy-day bossa nova", "more upbeat", "a song about the beach", "slow and acoustic", "something to dance to in the kitchen"];
 function renderSteers() {
   const box = $("#steer-recent"); box.innerHTML = "";
-  for (const s of (S.steers || []).slice(0, 4)) {
+  const recent = (S.steers || []).slice(0, 4);
+  const list = recent.length ? recent : IDEAS.slice(0, 4);
+  const label = document.createElement("span"); label.className = "chips-label"; label.textContent = recent.length ? "Again:" : "Ideas:"; box.append(label);
+  for (const s of list) {
     const b = document.createElement("button"); b.className = "chip ghost"; b.type = "button"; b.textContent = s;
     b.onclick = () => steer(s); box.append(b);
   }
@@ -236,7 +258,7 @@ function renderMoods() {
 
 function render() {
   const t = S.track, st = S.state;
-  const playing = S.started && !audio.paused;
+  const playing = S.started && (!audio.paused || (S.waiting && !t));
   document.body.classList.toggle("playing", playing);
   document.body.classList.toggle("has-track", !!t);
   document.body.classList.toggle("waiting", S.waiting && !t);
@@ -270,6 +292,7 @@ function renderStatus() {
   const box = $("#status");
   const parts = [];
   for (const m of st.making || []) parts.push((m.stage === "composing" ? "Writing " : "Recording ") + (m.title ? "“" + m.title + "”" : "a new song") + " on " + m.node);
+  if (S.waiting && !S.track && !parts.length) parts.push("Maestro is writing your first song");
   if (!parts.length) parts.push(st.upcoming ? "Next song is ready" : (st.active ? "Lining up the next song" : "Paused. New songs are made while you listen."));
   box.textContent = parts.join(" · ");
   box.className = "status " + ((st.making || []).length ? "busy" : st.upcoming ? "ready" : "idle");
