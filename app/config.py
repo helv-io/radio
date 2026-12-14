@@ -5,27 +5,31 @@ import os
 import pathlib
 from dataclasses import dataclass
 
+from .workers import parse_affinity, parse_workers
 
-def _nodes(raw: str) -> list[tuple[str, str]]:
-    out = []
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        name, _, url = part.partition("=")
-        out.append((name.strip(), url.strip().rstrip("/")))
-    return out
+
+def _affinity() -> dict[str, list[str]]:
+    aff = parse_affinity(os.environ.get("RADIO_AFFINITY", ""))
+    legacy = os.environ.get("RADIO_COMPOSER_NODE", "").strip()   # pre-capability name for compose affinity
+    if legacy and "compose" not in aff:
+        aff["compose"] = [legacy]
+    return aff
 
 
 @dataclass(frozen=True)
 class Settings:
     data: pathlib.Path = pathlib.Path(os.environ.get("RADIO_DATA", "/data"))
-    # Generation pool, in order of preference: name=url,name=url
-    nodes: tuple = tuple(_nodes(os.environ.get(
-        "RADIO_NODES", "supremacy=http://supremacy.heart-of-gold:8765")))
-    art: bool = os.environ.get("RADIO_ART", "1") not in ("0", "false", "no")   # AI cover art from the worker
-    composer: str = os.environ.get("RADIO_COMPOSER_NODE", "supremacy")
-    worker_token: str = os.environ.get("RADIO_WORKER_TOKEN", "")
+    # Worker registry, in order of preference: name=url,name=url. What each worker does is discovered from its
+    # /health (capabilities), never configured here. RADIO_NODES is the pre-capability name of the same list.
+    workers: tuple = tuple(parse_workers(os.environ["RADIO_WORKERS"] if "RADIO_WORKERS" in os.environ else
+                                         os.environ.get("RADIO_NODES", "supremacy=http://supremacy.heart-of-gold:8765")))
+    # Optional routing hints: cap=worker|worker,... (e.g. compose=supremacy,render_art=yolo). Hints only: any other
+    # healthy worker with the capability still takes the job when the preferred one is busy or offline.
+    affinity: tuple = tuple(_affinity().items())
+    art: bool = os.environ.get("RADIO_ART", "1") not in ("0", "false", "no")   # AI cover art (render_art workers)
+    align: bool = os.environ.get("RADIO_ALIGN", "1") not in ("0", "false", "no")   # synced lyrics (align_lyrics)
+    embed: bool = os.environ.get("RADIO_EMBED", "1") not in ("0", "false", "no")   # semantic taste hints (embed)
+    worker_token: str = os.environ.get("RADIO_WORKER_TOKEN", "")   # shared; RADIO_WORKER_TOKEN_<NAME> overrides
     user_header: str = os.environ.get("RADIO_USER_HEADER", "Remote-User")
     name_header: str = os.environ.get("RADIO_NAME_HEADER", "Remote-Name")
     dev_user: str = os.environ.get("RADIO_DEV_USER", "")  # only for local development without Authelia
@@ -35,6 +39,10 @@ class Settings:
     mp3_bitrate: str = os.environ.get("RADIO_MP3_BITRATE", "320k")
     station_name: str = os.environ.get("RADIO_STATION_NAME", "helv.io Radio")
     tz: str = os.environ.get("TZ", "America/New_York")
+
+    @property
+    def nodes(self) -> tuple:   # pre-capability name, kept for scripts
+        return self.workers
 
 
 settings = Settings()

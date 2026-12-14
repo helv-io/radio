@@ -5,13 +5,14 @@ services:
     image: ghcr.io/helv-io/radio:latest
     restart: always
     network_mode: web
-    extra_hosts:
-      - host.docker.internal:host-gateway   # optional: a GPU worker on the yolo host (not in the pool by default)
     environment:
       - TZ=America/New_York
-      - RADIO_NODES=supremacy=http://supremacy.heart-of-gold:8765
-      - RADIO_COMPOSER_NODE=supremacy
+      # Capability workers, in order of preference. What each one does comes from its /health, not from here:
+      # supremacy advertises compose,render_audio; the yolo container (Komodo stack radio-worker) align_lyrics,render_art,embed.
+      - RADIO_WORKERS=supremacy=http://supremacy.heart-of-gold:8765,yolo=http://radio-worker:8765
       - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
+      # - RADIO_WORKER_TOKEN_YOLO=${RADIO_WORKER_TOKEN_YOLO}   # only if the yolo worker has its own token
+      # - RADIO_AFFINITY=compose=supremacy,render_art=yolo     # optional routing hints
     volumes:
       - /docker/radio:/data
     labels:
