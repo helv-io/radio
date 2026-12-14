@@ -239,6 +239,7 @@ function render() {
   const playing = S.started && !audio.paused;
   document.body.classList.toggle("playing", playing);
   document.body.classList.toggle("has-track", !!t);
+  document.body.classList.toggle("waiting", S.waiting && !t);
   $("#play").setAttribute("aria-label", playing ? "Pause" : "Play");
   $("#play").classList.toggle("is-playing", playing);
   if (st) $("#station").textContent = first(st.display || st.user) + "'s station";
@@ -253,6 +254,7 @@ function render() {
     $("#dl-flac").href = "/api/tracks/" + t.id + "/download?format=flac";
   } else {
     $("#title").textContent = S.started ? "Warming up the studio" : "Your own radio station";
+    $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
     $("#meta").textContent = S.started ? "Writing and recording your first song. This takes a couple of minutes the first time." : "Original songs written and recorded for you, shaped by what you like.";
   }
