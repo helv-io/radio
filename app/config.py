@@ -22,7 +22,7 @@ class Settings:
     data: pathlib.Path = pathlib.Path(os.environ.get("RADIO_DATA", "/data"))
     # Generation pool, in order of preference: name=url,name=url
     nodes: tuple = tuple(_nodes(os.environ.get(
-        "RADIO_NODES", "gpu=http://gpu-worker.local:8765,cpu=http://host.docker.internal:8765")))
+        "RADIO_NODES", "gpu=http://gpu-worker.local:8765")))
     composer: str = os.environ.get("RADIO_COMPOSER_NODE", "gpu")
     worker_token: str = os.environ.get("RADIO_WORKER_TOKEN", "")
     user_header: str = os.environ.get("RADIO_USER_HEADER", "Remote-User")

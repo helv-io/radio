@@ -6,10 +6,10 @@ services:
     restart: always
     network_mode: web
     extra_hosts:
-      - host.docker.internal:host-gateway   # the cpu GPU worker runs on the host
+      - host.docker.internal:host-gateway   # optional: a GPU worker on the cpu host (not in the pool by default)
     environment:
       - TZ=America/New_York
-      - RADIO_NODES=gpu=http://gpu-worker.local:8765,cpu=http://host.docker.internal:8765
+      - RADIO_NODES=gpu=http://gpu-worker.local:8765
       - RADIO_COMPOSER_NODE=gpu
       - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
     volumes:
