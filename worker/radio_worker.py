@@ -42,7 +42,7 @@ ACE_PORT = 23765
 # means the GPU is not free: the node reports itself busy and gives the card back.
 FOREIGN_LIMIT = int(os.environ.get("RADIO_FOREIGN_GPU_MIB", "1000"))
 OURS = ("acemusic", "llama-server", "VLLM", "EngineCore")
-VERSION = "1.2.0"
+VERSION = "1.3.1"
 
 OUT.mkdir(parents=True, exist_ok=True)
 gpu_lock = threading.Lock()
@@ -173,6 +173,33 @@ def patch_fp16():
             log("re-applied fp16 LM patch", path)
 
 
+LM_SHARE_LINE = '        options["gpu_memory_utilization"] = gpu_memory_utilization\n'
+LM_SHARE_MAX = os.environ.get("RADIO_LM_SHARE_MAX", "").strip()
+
+
+def patch_lm_share():
+    """vLLM refuses to start unless share x card is free. With a game or desktop holding ~1.3 GB next to
+    the DiT, Supremacy's 0.5 share (7.77 GiB) is just out of reach although the LM needs far less
+    (its KV cache is sized explicitly). The share comes from acemusic's Rust planner as a CLI flag, so
+    RADIO_LM_SHARE_MAX caps it inside the LM worker. Re-applied every load (acemusic update wipes it)."""
+    if not LM_SHARE_MAX:
+        return
+    cap = float(LM_SHARE_MAX)
+    want = f'        options["gpu_memory_utilization"] = min(gpu_memory_utilization, {cap})  # radio-worker cap\n'
+    for path in glob.glob(LM_GLOB):
+        p = pathlib.Path(path)
+        lines = p.read_text().splitlines(keepends=True)
+        out, changed = [], False
+        for ln in lines:
+            if ln == LM_SHARE_LINE or ln.endswith("# radio-worker cap\n"):
+                changed |= ln != want
+                ln = want
+            out.append(ln)
+        if changed:
+            p.write_text("".join(out))
+            log("applied LM share cap", cap, path)
+
+
 def ace_loaded() -> bool:
     return port_open(ACE_PORT)
 
@@ -186,6 +213,7 @@ def ensure_ace():
     if SHARED:
         stop_inkling()
     patch_fp16()
+    patch_lm_share()
     log("starting ACE service", PRECISION)
     t = time.time()
     r = run([ACE, "service", "start", "--precision", PRECISION], timeout=1500)
@@ -229,7 +257,10 @@ def submit(body: dict) -> dict:
             rec["result"] = generate(body, job)
             rec["status"] = "done"
         except Exception as e:
-            rec["status"], rec["error"] = "error", str(e)[:1500]
+            msg = str(e)
+            # Not enough VRAM next to a game/desktop is "busy", not a failure: the orchestrator reroutes.
+            vram = any(k in msg for k in ("Free memory on device", "out of memory", "CUDA error: out of memory"))
+            rec["status"], rec["error"] = ("busy" if vram else "error"), msg[:1500]
             state["last_error"] = f"{time.strftime('%H:%M:%S')} {e}"[:600]
             log("job", job, "failed:", e)
         rec["finished"] = time.time()
