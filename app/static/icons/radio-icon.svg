@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="helv.io Radio">
+  <defs>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFC24B"/>
+      <stop offset="1" stop-color="#F5920B"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="230" fill="#0A0E1A"/>
+
+  <!-- EQ bars (left) -->
+  <g fill="url(#amber)">
+    <rect x="304" y="412" width="32" height="260" rx="16"/>
+    <rect x="252" y="372" width="32" height="340" rx="16"/>
+    <rect x="200" y="442" width="32" height="200" rx="16"/>
+    <rect x="148" y="482" width="32" height="120" rx="16"/>
+  </g>
+  <!-- EQ bars (right, mirrored) -->
+  <g fill="url(#amber)">
+    <rect x="688" y="412" width="32" height="260" rx="16"/>
+    <rect x="740" y="372" width="32" height="340" rx="16"/>
+    <rect x="792" y="442" width="32" height="200" rx="16"/>
+    <rect x="844" y="482" width="32" height="120" rx="16"/>
+  </g>
+
+  <!-- antenna -->
+  <rect x="502" y="316" width="20" height="80" rx="10" fill="url(#amber)"/>
+  <circle cx="512" cy="300" r="30" fill="url(#amber)"/>
+
+  <!-- head, closer to square -->
+  <rect x="352" y="392" width="320" height="300" rx="80" fill="url(#amber)"/>
+
+  <!-- visor -->
+  <rect x="400" y="500" width="224" height="88" rx="44" fill="#0A0E1A"/>
+  <circle cx="456" cy="544" r="27" fill="url(#amber)"/>
+  <circle cx="568" cy="544" r="27" fill="url(#amber)"/>
+</svg>
