@@ -434,7 +434,11 @@ function paint(data) {
 
   const dials = section("Dials in effect", "The plan above was built with these. Anything not listed is on its default.");
   const changed = (data.tuning && data.tuning.changed) || [];
-  const say = v => (typeof v === "object" && v !== null ? JSON.stringify(v) : String(v));
+  const say = (v, key) => {
+    const k = key && typeof knobOf === "function" ? knobOf(key) : null;   // tune.js words each value the way its dial does
+    if (k) return show(k, v);
+    return typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+  };
   if (!changed.length) {
     const p = document.createElement("p");
     p.textContent = "Every dial is on its default.";
@@ -446,7 +450,7 @@ function paint(data) {
       const li = document.createElement("li");
       const b = document.createElement("b");
       b.textContent = c.label;
-      li.append(b, document.createTextNode(": " + say(c.value) + " (default " + say(c.default) + ")"));
+      li.append(b, document.createTextNode(": " + say(c.value, c.key) + " (default " + say(c.default, c.key) + ")"));
       ul.append(li);
     }
     dials.append(ul);
