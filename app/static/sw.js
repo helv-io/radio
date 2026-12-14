@@ -1,5 +1,5 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v2";
+const VERSION = "radio-v3";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
@@ -25,6 +25,9 @@ async function shellFirstNetwork(req) {
   // Network first so a fresh deploy (and an Authelia redirect when signed out) always wins.
   try {
     const r = await fetch(req);
+    // A navigation can't use a redirected response (the Authelia sign-in bounce), so re-issue it as a
+    // redirect the browser will follow to the login portal instead of failing with a network error.
+    if (r.redirected && req.mode === "navigate") return Response.redirect(r.url, 302);
     if (okToCache(r)) (await caches.open(SHELL)).put(req.mode === "navigate" ? "/" : req, r.clone());
     return r;
   } catch {
