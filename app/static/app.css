@@ -183,15 +183,17 @@ body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #s
 
 h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--muted,#9a8f86);margin-left:6px;letter-spacing:0}
 
-/* Theme switch: a small segmented control, top right */
-.theme{display:inline-flex;background:var(--soft);border-radius:999px;padding:3px;gap:1px}
-.theme button{width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
+/* Theme switch: one inline segmented control, never wraps. Icons are filled shapes, so they look
+   right even if an older cached stylesheet styles SVGs with fill: currentColor. */
+.theme{display:inline-flex;flex-wrap:nowrap;flex:none;background:var(--soft);border-radius:999px;padding:3px;gap:2px}
+.theme button{flex:none;width:36px;height:32px;border:0;border-radius:999px;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
 .theme button[aria-pressed=true]{background:var(--seg-on);color:var(--ink);box-shadow:var(--sel-shadow)}
-.theme svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.theme svg{width:18px;height:18px;fill:currentColor;stroke:none}
 .theme button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
-@media (max-width:900px){.who{gap:10px}.theme button{width:30px;height:30px}}
-@media (max-width:380px){.who .station{display:none}}
-.brand{white-space:nowrap}
-.brand span{white-space:nowrap}
-.station{white-space:nowrap}
-@media (max-width:520px){.who .station{display:none}.top{gap:10px}}
+.top{flex-wrap:nowrap}
+.who{flex:none}
+@media (max-width:900px){.who{gap:10px}.theme button{width:38px;height:34px}}
+@media (max-width:520px){.who .station{display:none}}
+@media (max-width:340px){.brand{font-size:18px}}
+.chip .emo{display:inline-flex;align-items:center}.chip .emo svg{width:16px;height:16px;flex:none;opacity:.9}
+.chip{display:inline-flex;align-items:center}

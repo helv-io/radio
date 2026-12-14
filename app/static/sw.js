@@ -1,11 +1,11 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v1";
+const VERSION = "radio-v2";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
 const SHELL_FILES = ["/", "/static/app.css", "/static/app.js", "/manifest.webmanifest",
   "/static/fonts/fraunces.woff2", "/static/fonts/jakarta.woff2",
-  "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/placeholder.png"];
+  "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/radio-icon.svg", "/static/icons/placeholder.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { credentials: "same-origin" })))).catch(() => {}));
@@ -61,7 +61,9 @@ self.addEventListener("fetch", e => {
   if (/^\/media\/.+\.(mp3|flac)$/.test(url.pathname)) return e.respondWith(rangeFromCache(e.request));
   if (/^\/media\/.+\.png$/.test(url.pathname)) return e.respondWith(staleWhileRevalidate(e.request));
   if (e.request.mode === "navigate" || url.pathname === "/") return e.respondWith(shellFirstNetwork(e.request));
-  if (url.pathname.startsWith("/static/") || url.pathname === "/manifest.webmanifest") return e.respondWith(staleWhileRevalidate(e.request));
+  // App code is network first, so new HTML never runs with a stale stylesheet or script.
+  if (/^\/static\/(app\.css|app\.js)$/.test(url.pathname) || url.pathname === "/manifest.webmanifest") return e.respondWith(shellFirstNetwork(e.request));
+  if (url.pathname.startsWith("/static/")) return e.respondWith(staleWhileRevalidate(e.request));
 });
 
 // The page asks us to keep a copy of each track it plays, so a flaky connection doesn't stop the music.
