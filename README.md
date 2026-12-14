@@ -62,6 +62,9 @@ Renders are durable: the orchestrator submits async jobs carrying the listener a
 - **gpu** (`worker/radio-worker.user.service`, user unit, `RADIO_GPU_MODE=shared`): Inkling/OpenBot normally
   holds the GPU. For a song the worker stops Inkling (only if no one else is mid-request), loads ACE, and
   gives the GPU back to Inkling after ~2.5 idle minutes or the moment Maestro needs to think.
+  `RADIO_FOREIGN_GPU_MIB=1800` marks the node busy when other GPU users (a game, Sunshine) hold more than that, so
+  the orchestrator routes to cpu; `RADIO_LM_SHARE_MAX=0.42` caps ACE's vLLM memory share so it still starts next to
+  a resident game. A VRAM shortfall is reported as `busy` (rerouted quietly), never as a failed job.
 
 ## Releasing
 
