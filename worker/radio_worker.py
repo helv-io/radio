@@ -42,7 +42,7 @@ ACE_PORT = 23765
 # means the GPU is not free: the node reports itself busy and gives the card back.
 FOREIGN_LIMIT = int(os.environ.get("RADIO_FOREIGN_GPU_MIB", "1000"))
 OURS = ("acemusic", "llama-server", "VLLM", "EngineCore", "sd-cli")
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 # Album art: SDXL-Turbo through stable-diffusion.cpp's sd-cli, one process per image (it loads, renders and
 # exits, so it never keeps VRAM). It runs inside gpu_lock like ACE and the LLM, on the GPU when enough is
@@ -619,6 +619,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     log(f"radio-worker {VERSION} node={NODE} shared={SHARED} port={PORT}")
+    if SHARED and not ace_loaded() and unit_state() == "inactive":
+        state["last_use"] = time.time()   # we may have stopped Inkling before a restart: let the idle loop give it back
     threading.Thread(target=idle_loop, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
