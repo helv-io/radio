@@ -38,7 +38,11 @@ ACE = shutil.which("acemusic") or str(HOME / ".local/bin/acemusic")
 UNIT = os.environ.get("RADIO_LLM_UNIT", "inkling-llama-server.service")
 LLM_PORT = int(os.environ.get("RADIO_LLM_BACKEND_PORT", "8090"))
 ACE_PORT = 23765
-VERSION = "1.0.0"
+# Someone else (a game, a Plex transcode, Sunshine streaming a game...) using more than this much VRAM
+# means the GPU is not free: the node reports itself busy and gives the card back.
+FOREIGN_LIMIT = int(os.environ.get("RADIO_FOREIGN_GPU_MIB", "1000"))
+OURS = ("acemusic", "llama-server", "VLLM", "EngineCore")
+VERSION = "1.1.0"
 
 OUT.mkdir(parents=True, exist_ok=True)
 gpu_lock = threading.Lock()
@@ -79,6 +83,29 @@ def gpu_mem():
         return {"name": name, "used": int(used), "total": int(total)}
     except Exception:
         return None
+
+
+def foreign_gpu_mib() -> int:
+    """VRAM held by processes that are neither ACE nor the LLM."""
+    try:
+        r = run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+                 "--format=csv,noheader,nounits"], timeout=15)
+        total = 0
+        for line in r.stdout.splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) < 3:
+                continue
+            name, mib = ",".join(parts[1:-1]), parts[-1]
+            if any(o in name for o in OURS) or not mib.isdigit():
+                continue
+            total += int(mib)
+        return total
+    except Exception:
+        return 0
+
+
+def contended() -> bool:
+    return foreign_gpu_mib() > FOREIGN_LIMIT
 
 
 # ---------- shared GPU (gpu): Inkling <-> ACE hand-off ----------
@@ -151,6 +178,8 @@ def ace_loaded() -> bool:
 def ensure_ace():
     if ace_loaded():
         return
+    if contended():
+        raise Busy(f"GPU in use by something else ({foreign_gpu_mib()} MiB)")
     state["phase"] = "loading"
     if SHARED:
         stop_inkling()
@@ -182,6 +211,8 @@ def generate(body: dict) -> dict:
     lyrics = (body.get("lyrics") or "").strip()
     job = uuid.uuid4().hex
     out = OUT / f"{job}.flac"
+    if contended() and not gpu_lock.locked():
+        raise Busy(f"GPU in use by something else ({foreign_gpu_mib()} MiB)")
     with gpu_lock:
         state["last_use"] = time.time()
         ensure_ace()
@@ -207,6 +238,11 @@ def generate(body: dict) -> dict:
             state["phase"] = "idle"
         took = time.time() - t
         if r.returncode != 0 or not out.exists():
+            # leave the card clean (and Inkling back) instead of a half-loaded ACE
+            try:
+                unload_ace()
+            except Exception:
+                pass
             raise RuntimeError(f"acemusic exited {r.returncode}: {(r.stderr or r.stdout)[-1200:]}")
         info = parse_json(r.stdout)
         secs = float(info.get("seconds") or 0)
@@ -277,6 +313,7 @@ def compose(body: dict) -> dict:
 def health() -> dict:
     h = {"node": NODE, "version": VERSION, "shared_gpu": SHARED, "phase": state["phase"],
          "busy": gpu_lock.locked(), "ace_loaded": ace_loaded(), "gpu": gpu_mem(),
+         "foreign_mib": foreign_gpu_mib(), "contended": contended(),
          "jobs_done": state["jobs_done"], "last_rtf": state["last_rtf"], "last_error": state["last_error"],
          "idle_seconds": round(time.time() - state["last_use"]) if state["last_use"] else None}
     if SHARED:
@@ -292,7 +329,14 @@ def idle_loop():
             for f in OUT.glob("*"):
                 if time.time() - f.stat().st_mtime > 3600:
                     f.unlink(missing_ok=True)
-            if gpu_lock.locked() or not state["last_use"]:
+            if gpu_lock.locked():
+                continue
+            if ace_loaded() and contended():
+                with gpu_lock:
+                    log("someone else needs the GPU: releasing")
+                    unload_ace()
+                continue
+            if not state["last_use"]:
                 continue
             if time.time() - state["last_use"] > IDLE_UNLOAD and (ace_loaded() or (SHARED and unit_state() == "inactive")):
                 with gpu_lock:

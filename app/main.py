@@ -84,7 +84,7 @@ def state(request: Request):
                     "elapsed": round(time.time() - j["started"])} for j in st.inflight if j["epoch"] == st.epoch],
         "nodes": [{"name": n.name, "online": n.healthy, "phase": n.phase if n.busy else "idle",
                    "gpu": (n.health.get("gpu") or {}).get("name"), "jobs": n.jobs,
-                   "lent": bool((n.health.get("llm") or {}).get("external_client"))} for n in cl().nodes],
+                   "lent": bool((n.health.get("llm") or {}).get("external_client") or n.health.get("contended"))} for n in cl().nodes],
         "version": __version__,
     }
 

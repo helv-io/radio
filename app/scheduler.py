@@ -22,6 +22,7 @@ from . import audio, db, maestro
 from .config import settings
 
 log = logging.getLogger("radio")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @dataclass
@@ -34,10 +35,13 @@ class Node:
     healthy: bool = False
     cooldown_until: float = 0.0
     jobs: int = 0
+    fails: int = 0
     last_job: dict = field(default_factory=dict)
 
     def available(self) -> bool:
         if self.busy or not self.healthy or time.time() < self.cooldown_until:
+            return False
+        if self.health.get("contended"):       # a game / transcode has the card
             return False
         llm = self.health.get("llm") or {}
         return not llm.get("external_client")  # someone else is using OpenBot right now
@@ -210,12 +214,15 @@ class Cluster:
             await self.client.request("DELETE", node.url + res["file"])
             await self.finish(st, spec, res, raw, node)
             node.jobs += 1
+            node.fails = 0
             st.error = ""
         except Exception as e:
             log.exception("job on %s failed", node.name)
             st.error = f"{node.name}: {str(e)[:200]}"
-            node.cooldown_until = time.time() + 30
-            st.backoff_until = time.time() + 10
+            node.fails += 1
+            node.cooldown_until = time.time() + min(900, 60 * 2 ** (node.fails - 1))
+            st.prompts.appendleft(spec) if "spec" in locals() else None
+            st.backoff_until = time.time() + 5
         finally:
             node.busy = False
             node.phase = "idle"
