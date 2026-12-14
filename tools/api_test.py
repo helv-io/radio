@@ -222,6 +222,9 @@ with TestClient(app) as client:
     assert "distinct genre and a distinct mood" in maestro.messages("bob", {}, 3)[1]["content"]
     assert "[Verse 1 - Soft Female Vocal, Piano Only]" in maestro.SYSTEM
     assert "exactly one blank line between consecutive" in maestro.SYSTEM
+    # Hit craft augments the section format and never replaces it.
+    assert "HIT CRAFT" in maestro.SYSTEM and "Genre first, formula second" in maestro.SYSTEM
+    assert "chorus written out in full every time" in maestro.SYSTEM and "Reply with JSON only" in maestro.SYSTEM
 
     add("cara", "c1", "Harbor", "Sea Shanty", 1)
     add("cara", "c2", "Dust", "Lo-fi + Jazz", 2)
