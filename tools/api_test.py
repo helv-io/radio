@@ -41,13 +41,14 @@ cap_plain = maestro.fallback({"vocals": True, "genres": [], "genre": ""}, 1)[0][
 assert "Soft and easy" not in cap_plain
 
 
-def add(user, tid, title, genre, ts):
+def add(user, tid, title, genre, ts, played=True):
     db.ensure_user(user)
     db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
              seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           tid, user, title, genre, "warm", "cap", "", 0, "{}", "supremacy", "Maestro",
           10, 1, 90, "C major", 1, 20, ts)
-    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, tid, ts, "fresh")
+    if played:
+        db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, tid, ts, "fresh")
     for p in audio.track_paths(user, tid).values():
         p.write_bytes(b"x")
 
@@ -87,6 +88,27 @@ with TestClient(app) as client:
     assert "t3" not in st.upcoming and st.current is None
     assert client.get("/api/history").json()["total"] == 4
 
+    # Never-played tracks stay in the library; a song played twice shows up once, at its latest play.
+    add("ada", "165184a11985", "Alexa Took Our Jobs", "Indie", 50, played=False)
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", "ada", "t1", 450, "replay")
+    db.ex("UPDATE tracks SET plays=3 WHERE id=?", "t5")
+    lib = client.get("/api/history?limit=20").json()
+    assert lib["total"] == 5
+    assert [i["id"] for i in lib["items"]] == ["t5", "t1", "t4", "t2", "165184a11985"]
+    alexa = lib["items"][-1]
+    assert alexa["title"] == "Alexa Took Our Jobs" and alexa["played_at"] is None and not alexa["source"]
+    assert alexa["plays"] == 0 and "mp3" in alexa and "flac" in alexa
+    salt = next(i for i in lib["items"] if i["id"] == "t1")
+    assert salt["played_at"] == 450 and salt["source"] == "replay"
+    assert next(i for i in lib["items"] if i["id"] == "t5")["plays"] == 3
+    assert client.get("/api/history", params={"q": "alexa"}).json()["items"][0]["id"] == "165184a11985"
+    assert client.get("/api/tracks/165184a11985/download?format=mp3").status_code == 200
+    assert client.get("/api/tracks/165184a11985/download?format=flac").status_code == 200
+    assert client.get("/api/tracks/165184a11985/lyrics.lrc").status_code == 200
+    assert client.delete("/api/tracks/165184a11985").status_code == 200
+    assert client.get("/api/history", params={"q": "alexa"}).json()["total"] == 0
+    assert client.get("/api/history").json()["total"] == 4
+
     epoch = st.epoch
     saved = client.post("/api/settings", json={
         "energy": "  Soft and easy  ", "scene": "Sunday kitchen", "era": "The 70s",
@@ -104,6 +126,18 @@ with TestClient(app) as client:
     assert state["settings"]["scene"] == "Sunday kitchen"
     assert state["mp3_bitrate"] == "320k"
     text = maestro.taste_brief("ada", state["settings"])
+    assert "Favorites by repeat plays" in text
+    fav = text.split("Favorites by repeat plays", 1)[1].split("Songs they DISLIKED", 1)[0]
+    assert "Evening Tide [Ambient] (3 plays): cap" in fav
+    db.ex("UPDATE tracks SET plays=9, rating=-1 WHERE id=?", "t1")
+    db.ex("UPDATE tracks SET plays=1 WHERE id=?", "t2")
+    weighed = maestro.taste_brief("ada", state["settings"])
+    fav = weighed.split("Favorites by repeat plays", 1)[1].split("Songs they DISLIKED", 1)[0]
+    assert "Evening Tide [Ambient] (3 plays): cap" in fav
+    assert "Saltwater" not in fav and "Kitchen Radio" not in fav
+    assert "Favorites by repeat plays" not in maestro.taste_brief("bob", {})
+    replayed = client.post("/api/replay", json={"track_id": "t5"}).json()
+    assert replayed["plays"] == 4 and replayed["source"] == "replay"
     assert "Soft and easy" in text and "Sunday kitchen" in text and "The 70s" in text
     assert "Piano" in text and "Horns" in text
     assert "rainy-day bossa nova" not in text
