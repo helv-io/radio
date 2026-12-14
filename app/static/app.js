@@ -236,48 +236,21 @@ function toggleGenre(g) {
   return setPref({ genres: next });
 }
 
-const GENRE_SVG = {
-  "pop": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"2.5\" width=\"6\" height=\"11\" rx=\"3\"/><path d=\"M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4M8.5 21.5h7\"/></svg>",
-  "indie": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21c0-5 1.5-9 5.5-12.5\"/><path d=\"M12 14c-3.5 0-6-2.2-6.5-6 4-.3 6.3 1.8 6.5 6z\"/><path d=\"M13 10.5c.3-3.6 2.6-5.8 6.5-5.5-.3 3.8-2.6 5.8-6.5 5.5z\"/></svg>",
-  "lofi": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 14v-2a8 8 0 0 1 16 0v2\"/><rect x=\"3\" y=\"13.5\" width=\"4.5\" height=\"7\" rx=\"2\"/><rect x=\"16.5\" y=\"13.5\" width=\"4.5\" height=\"7\" rx=\"2\"/></svg>",
-  "jazz": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3.5h5l-1.2 3H10z\"/><path d=\"M10.5 6.5c-.3 4 .2 7.5-2.5 10.5a3.6 3.6 0 1 0 6.3 1.2c.6-4-.8-8-.6-11.7\"/><circle cx=\"12\" cy=\"10\" r=\".6\"/><circle cx=\"12.3\" cy=\"13\" r=\".6\"/></svg>",
-  "soul": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20.5S3.5 15.4 3.5 9.4A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 8.5 1.8c0 6-8.5 11.1-8.5 11.1z\"/></svg>",
-  "hiphop": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"6\" y=\"9\" width=\"2.6\" height=\"6\" rx=\"1.3\"/><rect x=\"10.7\" y=\"4.5\" width=\"2.6\" height=\"15\" rx=\"1.3\"/><rect x=\"15.4\" y=\"7\" width=\"2.6\" height=\"10\" rx=\"1.3\"/></svg>",
-  "electronic": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><rect x=\"3\" y=\"13\" width=\"3.4\" height=\"7\" rx=\"1.2\"/><rect x=\"7.9\" y=\"8\" width=\"3.4\" height=\"12\" rx=\"1.2\"/><rect x=\"12.8\" y=\"4\" width=\"3.4\" height=\"16\" rx=\"1.2\"/><rect x=\"17.6\" y=\"10\" width=\"3.4\" height=\"10\" rx=\"1.2\"/></svg>",
-  "house": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3a13 13 0 0 0 0 18M12 3a13 13 0 0 1 0 18M3.3 9.5h17.4M3.3 14.5h17.4\"/></svg>",
-  "synth": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 18.5h18\"/><path d=\"M6.5 18.5a5.5 5.5 0 0 1 11 0\"/><path d=\"M12 3.5v3M4.5 7l2 2M19.5 7l-2 2\"/></svg>",
-  "rock": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"8\" cy=\"16\" r=\"4.5\"/><path d=\"M11.2 12.8 19 5l1.5 1.5-1.3 1.3 1.3 1.3-2 2-1.3-1.3-2.8 2.8\"/><circle cx=\"8\" cy=\"16\" r=\"1\"/></svg>",
-  "folk": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"15\" r=\"5.5\"/><path d=\"M12 9.5V3M9.8 3h4.4\"/><circle cx=\"12\" cy=\"15\" r=\"1.6\"/></svg>",
-  "country": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 10.5c3 0 4.5-1.5 5-4 .3-1.5 1.5-2.5 4-2.5s3.7 1 4 2.5c.5 2.5 2 4 5 4-1.5 1.2-3.5 1.3-5 .8H8c-1.5.5-3.5.4-5-.8z\"/><path d=\"M7.5 11.2c0 2 2 3 4.5 3s4.5-1 4.5-3\"/></svg>",
-  "tropical": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21c0-6 .5-10 2-13\"/><path d=\"M14 8C11 5.5 7.5 6 5.5 8.5c2.5-.8 4.5-.3 6 .8M14 8c1-3.5 4-5 7-4.3-2.3 1-3.8 2.6-4.5 4.6M14 8c3-.8 6 .3 7.5 2.8-2.4-1-4.6-.8-6.3.3\"/></svg>",
-  "latin": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>",
-  "funk": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>",
-  "blues": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>",
-  "classical": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>",
-  "ambient": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 8.6 4.7 4.7 0 0 0 7 18z\"/></svg>",
-  "cinema": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2.5\"/><path d=\"M3 9.5h18M3 14.5h18M8 5v14M16 5v14\"/></svg>",
-  "metal": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6z\"/></svg>",
-  "tape": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"6\" width=\"19\" height=\"12\" rx=\"2\"/><circle cx=\"8.5\" cy=\"12\" r=\"2\"/><circle cx=\"15.5\" cy=\"12\" r=\"2\"/><path d=\"M8.5 12h7\"/></svg>",
-  "disc": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"2.2\"/></svg>",
-  "kids": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z\"/></svg>",
-  "piano": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M8 5v8M12 5v8M16 5v8\"/></svg>",
-  "drums": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><ellipse cx=\"12\" cy=\"7.5\" rx=\"8\" ry=\"3\"/><path d=\"M4 7.5v9c0 1.7 3.6 3 8 3s8-1.3 8-3v-9\"/></svg>"
+const GENRE_EMOJI = {
+  "pop": "🎤", "indie": "🌼", "lo-fi": "🎧", "lofi": "🎧", "jazz": "🎷", "soul": "🎙️", "soul & r&b": "🎙️",
+  "r&b": "🎙️", "rnb": "🎙️", "hip-hop": "🧢", "hip hop": "🧢", "rap": "🧢", "electronic": "🎛️", "edm": "🎛️",
+  "house": "🪩", "synthwave": "🌆", "synth": "🌆", "rock": "🎸", "folk": "🪕", "folk & acoustic": "🪕",
+  "acoustic": "🪕", "country": "🤠", "bossa nova": "🌴", "bossa": "🌴", "mpb": "🇧🇷", "latin": "💃",
+  "reggae": "🌴", "funk": "🕺", "blues": "🎺", "classical": "🎻", "ambient": "🌫️", "cinematic": "🎬",
+  "metal": "🤘", "80s": "📼", "90s": "💿", "kids": "🧸", "piano": "🎹", "drums": "🥁",
 };
-const GENRE_KIND = {
-  "pop": "pop", "indie": "indie", "lo-fi": "lofi", "lofi": "lofi", "jazz": "jazz", "soul": "soul", "soul & r&b": "soul",
-  "r&b": "soul", "rnb": "soul", "hip-hop": "hiphop", "hip hop": "hiphop", "rap": "hiphop", "electronic": "electronic", "edm": "electronic",
-  "house": "house", "synthwave": "synth", "synth": "synth", "rock": "rock", "folk": "folk", "folk & acoustic": "folk",
-  "acoustic": "folk", "country": "country", "bossa nova": "tropical", "bossa": "tropical", "mpb": "tropical", "latin": "latin",
-  "reggae": "drums", "funk": "funk", "blues": "blues", "classical": "classical", "ambient": "ambient", "cinematic": "cinema",
-  "metal": "metal", "80s": "tape", "90s": "disc", "kids": "kids", "piano": "piano", "drums": "drums",
-};
-const SURPRISE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/></svg>';
-function genreIcon(g) {
+function genreEmoji(g) {
   const k = g.trim().toLowerCase();
-  if (GENRE_KIND[k]) return GENRE_SVG[GENRE_KIND[k]];
-  for (const key of Object.keys(GENRE_KIND)) if (key.length > 2 && k.includes(key)) return GENRE_SVG[GENRE_KIND[key]];
-  return GENRE_SVG.electronic === undefined ? "" : "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>";
+  if (GENRE_EMOJI[k]) return GENRE_EMOJI[k];
+  for (const key of Object.keys(GENRE_EMOJI)) if (key.length > 2 && k.includes(key)) return GENRE_EMOJI[key];
+  return "🎵";
 }
+
 function renderGenres() {
   const box = $("#genres"); box.innerHTML = "";
   const presets = S.state?.genres || [];
@@ -288,24 +261,13 @@ function renderGenres() {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
     b.setAttribute("aria-pressed", g ? cur.some(x => sameGenre(x, g)) : !cur.length);
     b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
-    b.firstChild.innerHTML = g ? genreIcon(g) : SURPRISE_SVG;
+    b.firstChild.textContent = g ? genreEmoji(g) : "🎲";
     b.lastChild.textContent = g || "Surprise me";
     b.onclick = () => toggleGenre(g); box.append(b);
   }
 }
 
-const MOOD_SVG = {
-  "auto": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5l1.8 4.7 4.7 1.8-4.7 1.8L12 16.5l-1.8-4.7L5.5 10l4.7-1.8z\"/><path d=\"M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z\"/></svg>",
-  "chill": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 19C5 10 10 5 19.5 4.5 19 14 14 19 5 19z\"/><path d=\"M5 19c3-4 6.5-7.5 10.5-10\"/></svg>",
-  "focus": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\" fill=\"currentColor\"/></svg>",
-  "happy": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"4.2\"/><path d=\"M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6\"/></svg>",
-  "hype": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13.5 2.5 5 13.5h6l-1 8 8.5-11h-6z\"/></svg>",
-  "cozy": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.5 10h12v5.5a4.5 4.5 0 0 1-4.5 4.5H9a4.5 4.5 0 0 1-4.5-4.5z\"/><path d=\"M16.5 11.5H18a2.5 2.5 0 0 1 0 5h-1.7\"/><path d=\"M8 6.5c0-1 .8-1.3.8-2.3M12 6.5c0-1 .8-1.3.8-2.3\"/></svg>",
-  "melancholy": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 6.1a4.7 4.7 0 0 0 0 9.4z\"/><path d=\"M8.5 18.5l-.7 2M12 18.5l-.7 2M15.5 18.5l-.7 2\"/></svg>",
-  "romantic": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M12 20.5S3.5 15.4 3.5 9.4A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 8.5 1.8c0 6-8.5 11.1-8.5 11.1z\"/></svg>",
-  "dreamy": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z\"/></svg>",
-  "custom": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5.5l10-2V16\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"16\" r=\"2.5\"/></svg>"
-};
+const MOOD_ICONS = { Chill: "🌿", Focus: "🎯", Happy: "☀️", Hype: "🔥", Cozy: "☕", Melancholy: "🌧️", Romantic: "💗", Dreamy: "🌙" };
 function renderMoods() {
   const box = $("#moods"); box.innerHTML = "";
   const all = ["", ...(S.state?.moods || [])];
@@ -313,9 +275,9 @@ function renderMoods() {
   if (cur && !all.includes(cur)) all.splice(1, 0, cur);
   for (const m of all) {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
-    const icon = m ? (MOOD_SVG[m.toLowerCase()] || MOOD_SVG.custom) : MOOD_SVG.auto;
+    const icon = m ? (MOOD_ICONS[m] || "✨") : "🪄";
     b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
-    b.firstChild.innerHTML = icon; b.lastChild.textContent = m || "Read my mood";
+    b.firstChild.textContent = icon; b.lastChild.textContent = m || "Read my mood";
     b.setAttribute("aria-pressed", m === cur);
     b.onclick = () => setPref({ mood: m }); box.append(b);
   }
