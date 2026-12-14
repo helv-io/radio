@@ -12,12 +12,14 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 | --- | --- | --- |
 | **Orchestrator** (this image) | Docker on yolo, Komodo stack `radio` | Player UI (installable PWA), API, per-listener stations, scheduling, tagging, file storage |
 | **Maestro** (`app/maestro.py`) | runs on OpenBot (Qwen on Supremacy) | The station's music director: turns one listener's taste + mood into a fresh ACE prompt (caption, lyrics, title) per song, and re-reads their mood from what they play |
-| **GPU workers** (`worker/radio_worker.py`) | native on Supremacy (RTX 5070 Ti) and yolo (RTX 2080) | Run ACE Music V1 Flash. On Supremacy the worker also fronts OpenBot and hands the single GPU between the LLM and ACE |
+| **GPU worker** (`worker/radio_worker.py`) | native on Supremacy (RTX 5070 Ti); yolo's RTX 2080 worker is optional and out of the pool by default | Run ACE Music V1 Flash. On Supremacy the worker also fronts OpenBot and hands the single GPU between the LLM and ACE |
 
 - **Listeners** are whoever Authelia lets in. The orchestrator reads `Remote-User`; no header, no music (401).
   Each listener has independent state: likes, dislikes, skips, genre, steers and **mood**. Nothing crosses between listeners.
-- **The cluster**: each node renders one song at a time. Supremacy is preferred whenever its GPU is free
-  (and not busy serving someone else's OpenBot request); yolo is always there. Both work as one pool.
+- **Generation**: Supremacy is the only render node; it renders one song at a time whenever its GPU is free
+  (and not busy serving someone else's OpenBot request). yolo holds the files: while Supremacy is offline the
+  station keeps playing (replays from each listener's library) and says the studio is offline; new songs resume
+  when Supremacy is back.
 - **Playback** is continuous: one song plays, the next is ready, another is being made. Generation pauses
   when nobody is listening and the workers release their GPUs after a few idle minutes.
   If the buffer ever runs dry, the station replays from that listener's library instead of going silent.
@@ -30,7 +32,7 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 
 | Variable | Default | |
 | --- | --- | --- |
-| `RADIO_NODES` | `supremacy=http://supremacy.heart-of-gold:8765,yolo=http://host.docker.internal:8765` | GPU pool, in order of preference |
+| `RADIO_NODES` | `supremacy=http://supremacy.heart-of-gold:8765` | GPU pool, in order of preference |
 | `RADIO_COMPOSER_NODE` | `supremacy` | The node whose worker fronts OpenBot (Maestro's brain) |
 | `RADIO_WORKER_TOKEN` | | Shared bearer token for the workers |
 | `RADIO_BUFFER` | `1` | Songs ready ahead of the one playing (plus one being made) |

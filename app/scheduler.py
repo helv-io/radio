@@ -2,8 +2,9 @@
 
 Maestro (maestro.py) plans the songs; this module renders them across the GPU pool.
 
-Supremacy (OpenBot + ACE on one GPU) is preferred; yolo is always available. Each node runs one
-job at a time. Generation only happens for stations with an active listener.
+Supremacy (OpenBot + ACE on one GPU) is the only generation node by default; yolo is the file store and keeps
+serving the library while Supremacy is offline (no new songs then, replays only). Each node runs one job at a
+time. Generation only happens for stations with an active listener.
 """
 from __future__ import annotations
 
@@ -106,6 +107,11 @@ class Cluster:
     def kick(self):
         self.node_free.set()
 
+    OFFLINE = "The studio is offline right now; replaying your library until it's back."
+
+    def pool_online(self) -> bool:
+        return any(n.healthy for n in self.nodes)
+
     # ---------- nodes ----------
     def composer_node(self) -> Node | None:
         return next((n for n in self.nodes if n.name == settings.composer), None)
@@ -113,11 +119,14 @@ class Cluster:
     async def poll_health(self):
         while True:
             for n in self.nodes:
+                was = n.healthy
                 try:
                     r = await self.client.get(n.url + "/health", timeout=5)
                     n.health, n.healthy = r.json(), r.status_code == 200
                 except Exception as e:
                     n.healthy, n.health = False, {"error": str(e)[:200]}
+                if was != n.healthy:   # log transitions only, never every poll
+                    log.info("node %s %s", n.name, "online" if n.healthy else "offline")
                 if n.healthy:
                     await self.adopt(n)
             self.kick()
@@ -195,6 +204,14 @@ class Cluster:
                 pass
 
     def schedule(self):
+        online = self.pool_online()
+        for st in self.stations.values():   # say why nothing new is coming; clear it once the pool is back
+            if not online and st.active() and not st.error:
+                st.error = self.OFFLINE
+            elif online and st.error == self.OFFLINE:
+                st.error = ""
+        if not online:
+            return
         want = [st for st in self.stations.values()
                 if st.active() and st.ahead() < settings.buffer + 1 and time.time() > st.backoff_until]
         want.sort(key=lambda s: (s.ahead(), s.last_seen))

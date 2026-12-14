@@ -6,10 +6,10 @@ services:
     restart: always
     network_mode: web
     extra_hosts:
-      - host.docker.internal:host-gateway   # the yolo GPU worker runs on the host
+      - host.docker.internal:host-gateway   # optional: a GPU worker on the yolo host (not in the pool by default)
     environment:
       - TZ=America/New_York
-      - RADIO_NODES=supremacy=http://supremacy.heart-of-gold:8765,yolo=http://host.docker.internal:8765
+      - RADIO_NODES=supremacy=http://supremacy.heart-of-gold:8765
       - RADIO_COMPOSER_NODE=supremacy
       - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
     volumes:
