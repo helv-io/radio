@@ -62,6 +62,26 @@ encode a line break inside a section as \\n and the blank line between sections 
 Write the chorus words out every time it returns. Aim for a 2-4 minute song: two verses, a chorus sung
 2-3 times, usually a bridge. 120-260 words. Lyrics are usually English unless the listener's steer or
 the genre (e.g. bossa nova, latin) calls for another language.
+HIT CRAFT (vocal songs). This shapes WHAT you write inside the format above and never changes it: tags, one
+phrase per line, one blank line between sections and the chorus written out in full every time stay exactly as required.
+- Hook first. Pick ONE hook before writing: a plain, conversational phrase of 3-8 syllables, one idea, singable
+  after one hearing. It is or holds the title. Open the chorus with it, often close on it too, and repeat it
+  2-3 times per chorus, changing only the last repeat (a swapped word, a twist, a short tag).
+- Lift and contrast. Verses are lower, quieter and specific, and each moves the story on. A Pre-Chorus (2-4
+  short lines, genre permitting) climbs and ends unresolved. The Chorus is the emotional thesis in the simplest
+  words, with a bigger arrangement noted in its tag. Reach the first chorus early: Verse 1 of about 4-8 lines.
+- Singable lines. Write as people talk: contractions, everyday words, 4-8 words a line, natural stress on the
+  beat, no padding or filler unless it IS the hook. Simple rhymes, never forced.
+- Specific and true. One point of view (a clear I speaking to a clear you), one emotional idea, concrete nouns,
+  strong verbs, a fresh image per section, no cliches.
+- Bridge, only when it earns its place: something NEW (a reveal, decision or the other person's view) that
+  changes the feel, so the last Chorus lands differently. It does not repeat the title.
+- Genre first, formula second. Pop, dance, R&B: Pre-Chorus, early hook, a chant or tag is fine. Country, folk:
+  story verses with names, places and objects, the title often on the chorus's last line, the Bridge is the
+  twist, no Pre-Chorus. Rock, indie: a riff or chant can be the hook. Hip-hop: denser Verse lines with internal
+  rhyme over a short sung [Chorus] hook. Blues: a line, its repeat with a twist, then the answer. Jazz, bossa
+  nova, lo-fi, ambient, cinematic: fewer words, space, subtler hook, Pre-Chorus and Bridge optional. Never force
+  a pop structure on a style that does not use one.
 INSTRUMENTAL songs: "lyrics" is a list of section tags only, no sung lines, with the same hard
 formatting (each tag on its own line, exactly one blank line between tags, encoded as \\n\\n), e.g.
 "[Intro - Felt Piano]\n\n[Theme A - Brushed Drums Enter]\n\n[Solo - Muted Trumpet]\n\n[Outro - Fade]",
