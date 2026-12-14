@@ -231,10 +231,15 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .library-search .field input{font-size:16px}
 .history-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 #library-sentinel,#plays-sentinel{height:1px}
-.h-dl .remove{width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;flex:none;transition:background .2s,color .2s,transform .1s}
-.h-dl .remove svg{width:18px;height:18px;fill:currentColor;stroke:none}
-.h-dl .remove:hover{background:var(--soft);color:var(--ink)}
-.h-dl .remove:active{transform:scale(.94)}
+.h-dl .remove,.h-dl .share-btn{width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;flex:none;transition:background .2s,color .2s,transform .1s}
+.h-dl .remove svg,.h-dl .share-btn svg{width:18px;height:18px;fill:currentColor;stroke:none}
+.h-dl .remove:hover,.h-dl .share-btn:hover{background:var(--soft);color:var(--ink)}
+.h-dl .remove:active,.h-dl .share-btn:active{transform:scale(.94)}
+.h-dl .share-btn:focus-visible,.share-pill:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.share-pill{display:inline-flex;align-items:center;gap:4px;cursor:pointer;line-height:inherit}
+.share-pill svg{width:12px;height:12px;fill:currentColor;stroke:none}
+.share-copy{margin:0 0 12px;color:var(--muted);font-size:14px}
+#sheet-share .field{padding-right:18px}
 
 .sheet{border:0;padding:max(16px, var(--safe-t)) 12px max(16px, var(--safe-b));background:transparent;margin:0;width:100%;height:100%;max-width:none;max-height:none}
 .sheet[open]{display:flex;align-items:center;justify-content:center}

@@ -27,6 +27,8 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
   title, artist (= the listener), album, genre, date, BPM, key, mood, cover art, **embedded lyrics**
   (ID3 `USLT` / Vorbis `LYRICS` + `UNSYNCEDLYRICS`) and the **full prompt** (ID3 `TXXX:prompt` + `COMM`, Vorbis `DESCRIPTION` + `COMMENT`).
   The player's "Show the prompt" reads it straight back out of the file.
+- **Sharing**: the Share button on a song makes a public, read-only link (`/s/<token>`) to that one song.
+  It needs its own Authelia bypass rule; see [docs/SHARING.md](docs/SHARING.md).
 
 ## Configuration (orchestrator)
 
