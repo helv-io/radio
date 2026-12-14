@@ -60,7 +60,7 @@ def track_json(t: dict | None, source: str = "fresh") -> dict | None:
     return {"id": t["id"], "title": t["title"], "artist": t["user"], "genre": t["genre"], "mood": t["mood"],
             "instrumental": bool(t["instrumental"]), "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"],
             "node": t["node"], "composer": t["composer"], "gen_seconds": t["gen_seconds"], "hue": t["hue"],
-            "rating": t["rating"], "created": t["created"], "source": source,
+            "rating": t["rating"], "plays": t["plays"], "created": t["created"], "source": source,
             "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
 
 
@@ -150,7 +150,7 @@ def replay(b: Replay, request: Request):
     st.track_started = st.last_seen
     db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
     db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), "replay")
-    return track_json(t, "replay")
+    return track_json(db.track(t["id"]), "replay")
 
 
 @app.get("/api/peek")
@@ -328,11 +328,18 @@ def track_matches(q: str, title: str = "", artist: str = "", genre: str = "") ->
 
 @app.get("/api/history")
 def history(request: Request, limit: int = 24, offset: int = 0, q: str = ""):
-    """Play history, newest first. `q` filters title, artist and genre with a light fuzzy match."""
+    """The listener's whole library, newest activity first. A track with no plays sorts by when it was added.
+    `q` filters title, artist and genre with a light fuzzy match."""
     user = user_of(request)
     limit, offset = min(100, max(1, limit)), max(0, offset)
-    rows = db.q("""SELECT t.*, p.ts played_at, p.source FROM plays p JOIN tracks t ON t.id=p.track_id
-                   WHERE p.user=? ORDER BY p.ts DESC""", user)
+    rows = db.q("""SELECT t.*, p.ts played_at, p.source
+                   FROM tracks t
+                   LEFT JOIN plays p ON p.id = (
+                       SELECT p2.id FROM plays p2
+                       WHERE p2.track_id = t.id AND p2.user = t.user
+                       ORDER BY p2.ts DESC, p2.id DESC LIMIT 1)
+                   WHERE t.user=?
+                   ORDER BY COALESCE(p.ts, t.created) DESC""", user)
     q = q.strip()[:80]
     if q:
         rows = [r for r in rows if track_matches(q, r.get("title") or "", r.get("user") or "", r.get("genre") or "")]

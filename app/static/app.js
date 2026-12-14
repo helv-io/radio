@@ -14,7 +14,16 @@ async function api(path, body, method) {
   return { status: r.status, data: await r.json() };
 }
 
-const when = ts => { const d = new Date(ts * 1000), now = new Date(); const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); if (d.toDateString() === now.toDateString()) return time; const y = new Date(now - 864e5); if (d.toDateString() === y.toDateString()) return "Yesterday " + time; return d.toLocaleDateString([], { month: "short", day: "numeric" }); };
+const when = ts => {
+  if (ts == null || ts === "") return "";
+  const d = new Date(ts * 1000), now = new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const y = new Date(now - 864e5);
+  if (d.toDateString() === y.toDateString()) return "Yesterday " + time;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+};
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const first = n => (n || "").split(/[\s@._-]/)[0].replace(/^./, c => c.toUpperCase());
 
@@ -250,7 +259,9 @@ function paintLibrary() {
     const meta = $("span", li);
     meta.replaceChildren();
     if (t.rating > 0 || t.rating < 0) meta.append(rateMark(t.rating));
-    const rest = [t.genre, when(t.played_at), t.source === "replay" ? "Replay" : ""].filter(Boolean).join(" · ");
+    const n = Number(t.plays) || 0;
+    const plays = n === 1 ? "1 play" : n > 1 ? n + " plays" : "";
+    const rest = [t.genre, when(t.played_at), t.source === "replay" ? "Replay" : "", plays].filter(Boolean).join(" · ");
     if (rest) meta.append(document.createTextNode((meta.childNodes.length ? " · " : "") + rest));
     $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); a.onclick = e => e.stopPropagation(); });
     const rm = $(".remove", li);

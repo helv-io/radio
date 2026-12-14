@@ -113,6 +113,9 @@ def _ago(ts: float) -> str:
 
 def taste_brief(user: str, s: dict) -> str:
     likes = db.q("SELECT title, genre, caption FROM tracks WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 12", user)
+    replays = db.q("""SELECT title, genre, caption, plays FROM tracks
+                      WHERE user=? AND plays>=2 AND rating>=0
+                      ORDER BY plays DESC, created DESC LIMIT 8""", user)
     dislikes = db.q("SELECT title, genre, caption FROM tracks WHERE user=? AND rating<0 ORDER BY created DESC LIMIT 10", user)
     skips = db.q("""SELECT t.title, t.genre FROM events e JOIN tracks t ON t.id=e.track_id
                     WHERE e.user=? AND e.kind='skip' AND CAST(e.value AS REAL) < 40 ORDER BY e.ts DESC LIMIT 8""", user)
@@ -144,6 +147,10 @@ def taste_brief(user: str, s: dict) -> str:
     if likes:
         lines.append("Songs they LIKED (lean toward these qualities):")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in likes]
+    if replays:
+        lines.append("Favorites by repeat plays (they keep coming back to these — lean toward their genre, "
+                     "mood, instrumentation and overall feel; more plays = stronger pull):")
+        lines += [f"- {x['title']} [{x['genre']}] ({x['plays']} plays): {x['caption'][:180]}" for x in replays]
     if dislikes:
         lines.append("Songs they DISLIKED (avoid these qualities):")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in dislikes]
@@ -151,7 +158,7 @@ def taste_brief(user: str, s: dict) -> str:
         lines.append("Skipped within seconds (mild dislike): " + "; ".join(f"{x['title']} [{x['genre']}]" for x in skips))
     if recent:
         lines.append("Already played, do not reuse these titles: " + "; ".join(x["title"] for x in recent))
-    if not (likes or dislikes or steers):
+    if not (likes or dislikes or steers or replays):
         lines.append("New listener with no history yet: start warm, friendly and broadly appealing.")
     return "\n".join(lines)
 

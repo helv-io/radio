@@ -225,7 +225,7 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .library-search .field input{font-size:16px}
 .history-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 #history-sentinel{height:1px}
-button.pill{cursor:pointer;font:inherit}
+button.pill{cursor:pointer;font-family:inherit}
 .pill.remove:hover{color:var(--coral-ink);border-color:var(--coral)}
 
 .sheet{border:0;padding:max(16px, var(--safe-t)) 12px max(16px, var(--safe-b));background:transparent;margin:0;width:100%;height:100%;max-width:none;max-height:none}
