@@ -80,6 +80,7 @@
         <span class="ta-label">Download</span>
         <a id="dl-mp3" class="pill" download>MP3</a>
         <a id="dl-flac" class="pill" download>FLAC</a>
+        <button type="button" id="share" class="pill share-pill" aria-label="Share this song"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="18.5" r="3"/><path d="M6.43 12.79 18.43 6.29 17.57 4.71 5.57 11.21zM5.57 12.79l12 6.5.86-1.58-12-6.5z"/></svg>Share</button>
       </div>
       <button type="button" id="status" class="status" aria-disabled="true"></button>
     </div>
@@ -250,6 +251,7 @@
     </div>
     <div id="sheet-job" hidden></div>
     <div id="sheet-delete" hidden><p id="delete-copy"></p></div>
+    <div id="sheet-share" hidden><p class="share-copy">Anyone with this link can listen to this one song. Nothing else on your station opens with it.</p><div class="field"><input id="share-url" readonly aria-label="Share link"></div></div>
     <div class="sheet-actions">
       <button type="button" id="sheet-cancel">Keep it</button>
       <button type="button" id="sheet-go">Done</button>

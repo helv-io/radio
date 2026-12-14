@@ -1,0 +1,237 @@
+"""Public share links: one token, one track, read only.
+
+A share link is the only part of the station that answers without Authelia. Everything under /s/ is
+checked here against the token alone; Remote-User is never read, so a forged header buys nothing.
+Tokens are 256 random bits (secrets.token_urlsafe(32), 43 URL-safe characters) and are stored as-is
+as the primary key of share_links. The same table will carry 'genpass' (generation pass) links later.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import secrets
+import time
+import urllib.parse
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
+
+from . import audio, db
+from .config import settings
+
+STATIC = Path(__file__).parent / "static"
+KINDS = ("song", "genpass")           # 'genpass' is reserved; nothing serves it yet
+TOKEN_BYTES = 32                      # 256 bits
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+MAX_DAYS = 365
+
+# The share page's own files. Fixed names only: nothing from the request reaches the filesystem.
+ASSETS = {
+    "share.css": (STATIC / "share.css", "text/css; charset=utf-8"),
+    "share.js": (STATIC / "share.js", "text/javascript; charset=utf-8"),
+    "fraunces.woff2": (STATIC / "fonts" / "fraunces.woff2", "font/woff2"),
+    "jakarta.woff2": (STATIC / "fonts" / "jakarta.woff2", "font/woff2"),
+    "icon.svg": (STATIC / "icons" / "radio-icon.svg", "image/svg+xml"),
+    "placeholder.png": (STATIC / "icons" / "placeholder.png", "image/png"),
+}
+MEDIA = {"audio.mp3": "mp3", "audio.flac": "flac", "cover.png": "cover",
+         "download.mp3": "mp3", "download.flac": "flac", "lyrics.lrc": "lrc"}
+MIME = {"mp3": "audio/mpeg", "flac": "audio/flac", "cover": "image/png"}
+
+PUBLIC_HEADERS = {
+    "X-Robots-Tag": "noindex, nofollow",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; "
+            "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+router = APIRouter()
+
+
+# ---------- tokens ----------
+
+def new_token() -> str:
+    return secrets.token_urlsafe(TOKEN_BYTES)
+
+
+def url_for(token: str) -> str:
+    return f"/s/{token}"
+
+
+def mint_song(user: str, tid: str, days: int | None = None) -> dict:
+    """The caller's live share link for this track, made on first ask. The caller must own tid."""
+    now = time.time()
+    if days is None:
+        row = db.one("""SELECT * FROM share_links WHERE kind='song' AND track_id=? AND created_by=?
+                        AND (expires IS NULL OR expires>?) ORDER BY expires IS NOT NULL, created DESC LIMIT 1""",
+                     tid, user, now)
+        if row:
+            return row
+    expires = now + max(1, min(MAX_DAYS, int(days))) * 86400 if days else None
+    token = new_token()
+    db.ex("""INSERT INTO share_links(token, kind, track_id, created_by, created, expires, uses_left)
+             VALUES(?,?,?,?,?,?,NULL)""", token, "song", tid, user, now, expires)
+    return db.one("SELECT * FROM share_links WHERE token=?", token)
+
+
+def revoke_song(user: str, tid: str) -> int:
+    rows = db.q("SELECT token FROM share_links WHERE kind='song' AND track_id=? AND created_by=?", tid, user)
+    db.ex("DELETE FROM share_links WHERE kind='song' AND track_id=? AND created_by=?", tid, user)
+    return len(rows)
+
+
+def drop_track(tid: str) -> None:
+    """A deleted song takes its links with it."""
+    db.ex("DELETE FROM share_links WHERE track_id=?", tid)
+
+
+def link_json(row: dict) -> dict:
+    return {"token": row["token"], "url": url_for(row["token"]), "kind": row["kind"],
+            "created": row["created"], "expires": row["expires"]}
+
+
+class Gone(Exception):
+    pass
+
+
+def resolve(token: str) -> dict:
+    """token -> its track row. Raises KeyError (unknown) or Gone (expired)."""
+    if not isinstance(token, str) or not _TOKEN.match(token):
+        raise KeyError(token)
+    link = db.one("SELECT * FROM share_links WHERE token=?", token)
+    if not link or link["kind"] != "song" or not secrets.compare_digest(link["token"], token):
+        raise KeyError(token)
+    if link["expires"] is not None and link["expires"] <= time.time():
+        raise Gone(token)
+    t = db.track(link["track_id"])
+    if not t:
+        raise KeyError(token)
+    return t
+
+
+# ---------- public routes ----------
+
+def _page(status: int, title: str, body: str, data: dict | None = None, og: dict | None = None) -> HTMLResponse:
+    meta = ""
+    for k, v in (og or {}).items():
+        meta += f'<meta property="{k}" content="{html.escape(str(v), quote=True)}">\n'
+    blob = json.dumps(data or {}, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    doc = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f7efe6">
+<title>{html.escape(title)}</title>
+{meta}<link rel="icon" href="/s/-/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/s/-/share.css">
+<script src="/s/-/share.js"></script>
+</head>
+<body>
+<div class="glow"></div>
+<main class="share">
+<header class="brand"><img src="/s/-/icon.svg" alt="" width="30" height="30"><span>{html.escape(settings.station_name)}</span></header>
+{body}
+</main>
+<script type="application/json" id="share-data">{blob}</script>
+</body>
+</html>"""
+    headers = dict(PUBLIC_HEADERS, **{"Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP})
+    return HTMLResponse(doc, status_code=status, headers=headers)
+
+
+def _missing(status: int = 404) -> HTMLResponse:
+    if status == 410:
+        return _page(410, "This link has expired", '<section class="card note"><h1>This link has expired</h1>'
+                     '<p>Whoever shared this song set it to stop working after a while. Ask them for a fresh link.</p></section>')
+    return _page(404, "Nothing here", '<section class="card note"><h1>Nothing to play here</h1>'
+                 '<p>This share link doesn\'t exist, or the song was taken down.</p></section>')
+
+
+PLAYER = """<section class="card player" aria-label="Shared song">
+  <div class="art-wrap"><img class="art" id="art" src="/s/-/placeholder.png" alt=""></div>
+  <div class="now"><h1 id="title"></h1><p class="meta" id="meta"></p></div>
+  <div class="bar" id="bar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+  <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+  <div class="transport">
+    <button id="play" class="play" type="button" aria-label="Play">
+      <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>
+      <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.4"/><rect x="13.5" y="5" width="4" height="14" rx="1.4"/></svg>
+    </button>
+  </div>
+  <div class="track-actions"><span class="ta-label">Download</span>
+    <a class="pill" href="" id="dl-mp3" download>MP3</a><a class="pill" href="" id="dl-flac" download>FLAC</a></div>
+  <audio id="audio" preload="metadata"></audio>
+</section>
+<section class="card words" id="words" hidden>
+  <p class="caption" id="caption"></p>
+  <div id="lyrics"></div>
+</section>"""
+
+
+@router.get("/s/-/{name}")
+def share_asset(name: str):
+    hit = ASSETS.get(name)
+    if not hit or not hit[0].is_file():
+        raise HTTPException(404)
+    return FileResponse(hit[0], media_type=hit[1],
+                        headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "public, max-age=3600"}))
+
+
+@router.get("/s/{token}")
+def share_page(token: str, request: Request):
+    try:
+        t = resolve(token)
+    except Gone:
+        return _missing(410)
+    except KeyError:
+        return _missing(404)
+    base = f"/s/{token}"
+    data = {
+        "title": t["title"], "genre": t["genre"] or "", "mood": t["mood"] or "",
+        "caption": t["caption"] or "", "lyrics": t["lyrics"] or "", "instrumental": bool(t["instrumental"]),
+        "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"] or "", "hue": t["hue"],
+        "audio": base + "/audio.mp3", "cover": base + "/cover.png", "lrc": base + "/lyrics.lrc",
+        "mp3": base + "/download.mp3", "flac": base + "/download.flac",
+    }
+    host = request.headers.get("host") or ""
+    og = {"og:type": "music.song", "og:title": t["title"],
+          "og:description": " · ".join(x for x in (t["genre"], t["mood"]) if x) or settings.station_name,
+          "og:site_name": settings.station_name}
+    if re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", host):
+        og["og:image"] = f"https://{host}{base}/cover.png"
+    return _page(200, f"{t['title']} · {settings.station_name}", PLAYER, data, og)
+
+
+@router.get("/s/{token}/{name}")
+def share_media(token: str, name: str):
+    kind = MEDIA.get(name)
+    if not kind:
+        raise HTTPException(404)
+    try:
+        t = resolve(token)
+    except (KeyError, Gone):
+        raise HTTPException(404)
+    if kind == "lrc":
+        p = audio.lrc_path(t["user"], t["id"])
+        text = ""
+        if p.is_file():
+            try:
+                text = p.read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+        return Response(text, media_type="text/plain; charset=utf-8",
+                        headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "no-cache"}))
+    p = audio.track_paths(t["user"], t["id"])[kind]
+    if not p.is_file():
+        raise HTTPException(404)
+    headers = dict(PUBLIC_HEADERS, **{"Cache-Control": "private, max-age=300"})
+    if name.startswith("download."):
+        fname = f"{t['title']}.{kind}"
+        headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)
+    return FileResponse(p, media_type=MIME[kind], headers=headers)

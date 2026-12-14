@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, db, maestro, scheduler
+from . import __version__, audio, db, maestro, scheduler, share
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+app.include_router(share.router)   # /s/<token>: the only routes that answer without Authelia
 
 
 def user_of(request: Request) -> str:
@@ -581,12 +582,33 @@ def delete_track(tid: str, request: Request):
     db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM tracks WHERE id=? AND user=?", t["id"], user)
+    share.drop_track(t["id"])
     st = cl().station(user)
     st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != t["id"])
     if st.current == t["id"]:
         st.current = None
         st.track_started = None
     return {"ok": True}
+
+
+class ShareAsk(BaseModel):
+    days: int | None = None   # optional expiry; song shares never expire by default
+
+
+@app.post("/api/tracks/{tid}/share")
+def share_track(tid: str, request: Request, b: ShareAsk | None = None):
+    """The caller's public read-only link for one of their songs (the same link every time it is asked)."""
+    user = user_of(request)
+    t = owned(user, tid)
+    return share.link_json(share.mint_song(user, t["id"], (b.days if b else None)))
+
+
+@app.delete("/api/tracks/{tid}/share")
+def unshare_track(tid: str, request: Request):
+    """Turn off every share link the caller made for this song."""
+    user = user_of(request)
+    t = owned(user, tid)
+    return {"ok": True, "revoked": share.revoke_song(user, t["id"])}
 
 
 @app.get("/api/tracks/{tid}/lyrics.lrc")

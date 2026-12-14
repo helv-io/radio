@@ -1,0 +1,80 @@
+/* helv.io Radio: the public share page (/s/<token>). The app's stylesheet sits behind Authelia, so this
+   page carries its own copy of the theme variables. Keep them in step with the top of app.css. */
+@font-face{font-family:"Fraunces";src:url(/s/-/fraunces.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"Jakarta";src:url(/s/-/jakarta.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{
+  --hue:24;
+  --bg:#f8f1e9; --surface:#fffaf5; --line:#ecdccb; --ink:#2d221c; --muted:#86766a; --soft:#f2e6d9;
+  --coral:#e8735a; --coral-ink:#b5482f; --coral-soft:#fbe3d8;
+  --radius:22px; --shadow:0 1px 2px rgba(80,50,30,.05),0 12px 32px -12px rgba(120,70,40,.18);
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  --field:#fff; --hover-line:#dcc4ad; --placeholder:#b3a395; --seg-on:#fff;
+  --thumb:#fff; --sel-shadow:0 1px 3px rgba(80,50,30,.12); --toast-bg:#2d221c; --toast-ink:#fff;
+  color-scheme:light;
+}
+/* Dark: warm espresso and cocoa, same coral accent, soft cream text. */
+:root[data-theme=dark]{
+  --bg:#1d1613; --surface:#281f1b; --line:#43342c; --ink:#f4e9df; --muted:#b5a294; --soft:#342823;
+  --coral:#ee8168; --coral-ink:#ffb9a4; --coral-soft:#4a2e26;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 14px 36px -14px rgba(0,0,0,.6);
+  --field:#221a16; --hover-line:#5c483c; --placeholder:#8a766a; --seg-on:#473830;
+  --thumb:#f4e9df; --sel-shadow:0 1px 3px rgba(0,0,0,.4); --toast-bg:#f4e9df; --toast-ink:#2a1f1a;
+  color-scheme:dark;
+}
+:root[data-theme=dark] .glow{
+  background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 55% 42% / .38),transparent 70%),
+             radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 50% 38% / .32),transparent 70%)}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+svg{width:22px;height:22px;fill:currentColor}
+.glow{position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 80% 78% / .55),transparent 70%),
+             radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 75% 80% / .45),transparent 70%);
+  filter:blur(30px);transition:background 1.2s ease}
+.share{position:relative;z-index:1;max-width:1000px;margin:0 auto;padding:calc(20px + var(--safe-t)) 24px calc(40px + var(--safe-b));
+  display:grid;grid-template-columns:minmax(0,440px);gap:24px;justify-content:center;align-items:start}
+.share.two{grid-template-columns:minmax(0,440px) minmax(0,1fr)}
+.brand{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em}
+.brand img{border-radius:9px}
+.brand span{flex:1}
+.theme-btn{width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;transition:background .2s,color .2s}
+.theme-btn:hover{background:var(--soft);color:var(--ink)}
+.theme-btn svg{width:20px;height:20px}
+.card{background:var(--surface);border-radius:32px;box-shadow:var(--shadow);padding:24px}
+.player{display:flex;flex-direction:column;gap:18px}
+.art-wrap{aspect-ratio:1;width:100%;border-radius:24px;overflow:hidden;background:var(--soft)}
+.art{width:100%;height:100%;object-fit:cover;display:block;transition:transform 8s ease}
+body.playing .art{transform:scale(1.04)}
+.now h1{font-family:"Fraunces",serif;font-weight:600;font-size:34px;line-height:1.12;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}
+.meta{margin:6px 0 0;color:var(--muted);font-size:14px}
+.meta:empty{display:none}
+.bar{position:relative;height:6px;border-radius:6px;background:var(--line);margin:4px 0 0;cursor:pointer;touch-action:none}
+.bar::before{content:"";position:absolute;inset:-12px 0}
+.bar span{position:absolute;left:0;top:0;bottom:0;width:var(--p,0);border-radius:6px;background:var(--coral)}
+.bar span::after{content:"";position:absolute;right:-7px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--thumb);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:-8px}
+.transport{display:flex;justify-content:center}
+.play{width:76px;height:76px;border-radius:50%;border:0;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(145deg,#f08a6a,#e2654e);box-shadow:0 10px 24px -8px rgba(226,101,78,.7);transition:transform .1s}
+.play:active{transform:scale(.94)}
+.play svg{width:30px;height:30px}
+.play .i-pause{display:none}.play.is-playing .i-pause{display:block}.play.is-playing .i-play{display:none}
+.track-actions{display:flex;align-items:center;justify-content:center;gap:8px}
+.ta-label{font-size:12px;color:var(--muted);margin-right:2px}
+.pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);text-decoration:none;background:var(--field)}
+.pill:hover{color:var(--ink);border-color:var(--hover-line)}
+.play:focus-visible,.pill:focus-visible,.bar:focus-visible,.theme-btn:focus-visible,.lyrics-sync p:focus-visible{outline:2px solid var(--coral);outline-offset:3px}
+.caption{margin:0 0 18px;color:var(--muted);font-size:14px}
+.caption:empty{display:none}
+.lyrics-sync{max-height:min(60vh,520px);overflow:auto;scroll-behavior:smooth;display:flex;flex-direction:column;gap:12px;padding:4px 2px 28px}
+.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease;cursor:pointer}
+.lyrics-sync p.on{color:var(--ink);font-weight:600}
+.lyrics-text p{margin:0 0 18px;display:flex;flex-direction:column;font-size:17px;line-height:1.6}
+.lyrics-text small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+.note{text-align:center;padding:40px 28px}
+.note h1{font-family:"Fraunces",serif;font-weight:600;font-size:28px;margin:0 0 8px}
+.note p{margin:0;color:var(--muted)}
+@media (max-width:900px){.share.two{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:520px){.share{padding-left:14px;padding-right:14px}.card{padding:18px;border-radius:26px}.now h1{font-size:28px}}
+@media (prefers-reduced-motion:reduce){.art,.lyrics-sync p{transition:none}.lyrics-sync{scroll-behavior:auto}}
