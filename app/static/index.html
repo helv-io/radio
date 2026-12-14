@@ -89,6 +89,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="tune">Tune</button>
     <button role="tab" data-tab="lyrics">Lyrics</button>
+    <button role="tab" data-tab="library">Library</button>
     <button role="tab" data-tab="history">History</button>
   </nav>
 
@@ -130,16 +131,81 @@
   </section>
 
   <section id="p-lyrics" class="panel" hidden><div id="lyrics"></div></section>
-  <section id="p-history" class="panel" hidden>
+  <section id="p-library" class="panel" hidden>
     <form id="library-search" class="steer library-search" role="search">
       <label for="library-q">Your songs</label>
       <div class="field">
-        <input id="library-q" autocomplete="off" enterkeyhint="search" placeholder="Search title, artist, or style">
+        <input id="library-q" autocomplete="off" enterkeyhint="search" placeholder="Titles, lyrics, or a line you remember">
       </div>
     </form>
-    <ul id="history" class="history"></ul>
-    <p id="history-note" class="history-note" hidden></p>
-    <div id="history-sentinel" hidden></div>
+    <div class="lib-tools">
+      <button type="button" id="filters-toggle" aria-expanded="false" aria-controls="library-filters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 4.2h17.6L14 12.1V19.2l-4 1.7v-8.8z"/></svg>
+        Filters
+        <span id="filter-count" class="fcount" hidden></span>
+      </button>
+      <button type="button" id="filters-clear" hidden>Clear</button>
+      <label class="lib-sort">Sort
+        <select id="library-sort">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="plays">Most played</option>
+          <option value="longest">Longest</option>
+          <option value="shortest">Shortest</option>
+          <option value="az">A–Z</option>
+          <option value="bpm">BPM</option>
+        </select>
+      </label>
+    </div>
+    <div id="library-filters" hidden>
+      <div class="group" id="lib-genre-group" hidden>
+        <h2>Genre</h2>
+        <div id="lib-genres" class="chips"></div>
+      </div>
+      <div class="group" id="lib-mood-group" hidden>
+        <h2>Mood</h2>
+        <div id="lib-moods" class="chips"></div>
+      </div>
+      <div class="lib-pair">
+        <div class="group" id="lib-bpm-group" hidden>
+          <h2>BPM</h2>
+          <div id="lib-bpm" class="range"></div>
+        </div>
+        <div class="group" id="lib-dur-group" hidden>
+          <h2>Duration</h2>
+          <div id="lib-dur" class="range"></div>
+        </div>
+      </div>
+      <div class="lib-pair">
+        <div class="group">
+          <h2>Voice</h2>
+          <div class="chips" role="group" aria-label="Voice">
+            <button type="button" class="chip" data-voice="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-voice="vocals">Vocals</button>
+            <button type="button" class="chip" data-voice="instrumental">Instrumental</button>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Rating</h2>
+          <div class="chips" role="group" aria-label="Rating">
+            <button type="button" class="chip" data-rate="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-rate="liked">Liked</button>
+            <button type="button" class="chip" data-rate="disliked">Disliked</button>
+            <button type="button" class="chip" data-rate="unrated">Unrated</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p id="library-count" class="lib-count"></p>
+    <ul id="library" class="history"></ul>
+    <p id="library-note" class="history-note" hidden></p>
+    <div id="library-sentinel" hidden></div>
+  </section>
+  <section id="p-history" class="panel" hidden>
+    <p id="hist-stats" class="hist-stats"></p>
+    <div id="plays"></div>
+    <p id="plays-note" class="history-note" hidden></p>
+    <div id="plays-sentinel" hidden></div>
   </section>
   </aside>
 </main>
