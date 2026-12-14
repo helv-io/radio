@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import audio, db, maestro, scheduler  # noqa: E402
-from app.main import app, track_matches  # noqa: E402
+from app.main import app, listen_window, track_matches  # noqa: E402
 
 assert track_matches("bosa", "Saltwater", "ada", "Bossa nova")
 assert track_matches("lofi", "Lanterns", "ada", "Lo-fi")
@@ -24,6 +24,14 @@ assert not track_matches("salt jazz", "Saltwater Postcards", "ada", "Bossa nova"
 assert not track_matches("zzzz", "Saltwater", "ada", "Bossa nova")
 assert track_matches("ada", "Saltwater", "ada", "Jazz")
 assert track_matches("   ", "Saltwater", "ada", "Jazz")
+assert track_matches("silver", "Paper Boats", "ada", "Jazz", "dancing in the silver light", "")
+assert track_matches("sunday", "Paper Boats", "ada", "Jazz", "", "a slow sunday")
+assert not track_matches("sunday", "Paper Boats", "ada", "Jazz")
+assert track_matches("cozy", "Paper Boats", "ada", "Jazz", "", "", "Cozy evening")
+assert listen_window(0, 0) == (0.0, -3 * 86400)
+monday = 4 * 86400
+assert listen_window(monday, 0) == (monday, monday)
+assert listen_window(1800, 60)[0] == -3600
 
 s = {"vocals": True, "genres": ["Jazz"], "genre": "Jazz", "mood": "Cozy",
      "energy": "Soft and easy", "scene": "Sunday kitchen", "era": "The 70s",
@@ -61,16 +69,19 @@ with TestClient(app) as client:
     add("ada", "t5", "Evening Tide", "Ambient", 500)
     add("bob", "tb", "Bob's Song", "Pop", 600)
 
-    page = client.get("/api/history?limit=2&offset=0").json()
+    page = client.get("/api/library?limit=2&offset=0").json()
     assert page["total"] == 5 and page["limit"] == 2 and page["offset"] == 0
     assert [i["title"] for i in page["items"]] == ["Evening Tide", "Paper Lanterns"]
-    assert "prompt" not in page["items"][0]
-    older = client.get("/api/history?limit=2&offset=4").json()
+    assert "prompt" not in page["items"][0] and "lyrics" not in page["items"][0]
+    older = client.get("/api/library?limit=2&offset=4").json()
     assert older["total"] == 5 and [i["title"] for i in older["items"]] == ["Saltwater Postcards"]
-    found = client.get("/api/history", params={"q": "bosa"}).json()
+    found = client.get("/api/library", params={"q": "bosa"}).json()
     assert found["total"] == 1 and found["items"][0]["title"] == "Saltwater Postcards"
-    assert client.get("/api/history", params={"q": "zzzz"}).json()["total"] == 0
-    assert client.get("/api/history", headers={"Remote-User": "mallory"}).json()["total"] == 0
+    assert client.get("/api/library", params={"q": "zzzz"}).json()["total"] == 0
+    assert client.get("/api/library", headers={"Remote-User": "mallory"}).json()["total"] == 0
+    empty_facets = client.get("/api/library/facets", headers={"Remote-User": "mallory"}).json()
+    assert empty_facets["genres"] == [] and empty_facets["moods"] == []
+    assert empty_facets["bpm"] is None and empty_facets["seconds"] is None
 
     st = scheduler.cluster.station("ada")
     st.upcoming.append("t3")
@@ -86,28 +97,93 @@ with TestClient(app) as client:
     for p in audio.track_paths("ada", "t3").values():
         assert not p.exists()
     assert "t3" not in st.upcoming and st.current is None
-    assert client.get("/api/history").json()["total"] == 4
+    assert client.get("/api/library").json()["total"] == 4
 
     # Never-played tracks stay in the library; a song played twice shows up once, at its latest play.
+    # Newest means when the song was added, not when it last played (that's History).
     add("ada", "165184a11985", "Alexa Took Our Jobs", "Indie", 50, played=False)
     db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", "ada", "t1", 450, "replay")
     db.ex("UPDATE tracks SET plays=3 WHERE id=?", "t5")
-    lib = client.get("/api/history?limit=20").json()
+    lib = client.get("/api/library?limit=20").json()
     assert lib["total"] == 5
-    assert [i["id"] for i in lib["items"]] == ["t5", "t1", "t4", "t2", "165184a11985"]
+    assert [i["id"] for i in lib["items"]] == ["t5", "t4", "t2", "t1", "165184a11985"]
     alexa = lib["items"][-1]
     assert alexa["title"] == "Alexa Took Our Jobs" and alexa["played_at"] is None and not alexa["source"]
     assert alexa["plays"] == 0 and "mp3" in alexa and "flac" in alexa
     salt = next(i for i in lib["items"] if i["id"] == "t1")
     assert salt["played_at"] == 450 and salt["source"] == "replay"
     assert next(i for i in lib["items"] if i["id"] == "t5")["plays"] == 3
-    assert client.get("/api/history", params={"q": "alexa"}).json()["items"][0]["id"] == "165184a11985"
+    assert client.get("/api/library", params={"q": "alexa"}).json()["items"][0]["id"] == "165184a11985"
     assert client.get("/api/tracks/165184a11985/download?format=mp3").status_code == 200
     assert client.get("/api/tracks/165184a11985/download?format=flac").status_code == 200
     assert client.get("/api/tracks/165184a11985/lyrics.lrc").status_code == 200
     assert client.delete("/api/tracks/165184a11985").status_code == 200
-    assert client.get("/api/history", params={"q": "alexa"}).json()["total"] == 0
-    assert client.get("/api/history").json()["total"] == 4
+    assert client.get("/api/library", params={"q": "alexa"}).json()["total"] == 0
+    assert client.get("/api/library").json()["total"] == 4
+
+    az = client.get("/api/library", params={"sort": "az", "limit": 10}).json()
+    assert [i["title"] for i in az["items"]] == ["Evening Tide", "Kitchen Radio", "Paper Lanterns", "Saltwater Postcards"]
+    oldest = client.get("/api/library", params={"sort": "oldest", "limit": 10}).json()
+    assert [i["id"] for i in oldest["items"]] == ["t1", "t2", "t4", "t5"]
+    assert client.get("/api/library", params={"sort": "plays", "limit": 1}).json()["items"][0]["id"] == "t5"
+    assert client.get("/api/library", params={"sort": "nope"}).json()["items"][0]["id"] == "t5"
+
+    add("ada", "tf", "Paper Boats", "Soul + Jazz", 600, played=False)
+    db.ex("""UPDATE tracks SET lyrics=?, caption=?, bpm=?, seconds=?, mood=?, instrumental=?, rating=?
+             WHERE id=?""",
+          "dancing in the silver light", "a slow sunday rain", 128, 200, "Cozy", 1, 1, "tf")
+    assert client.get("/api/library", params={"q": "silver"}).json()["items"][0]["id"] == "tf"
+    assert client.get("/api/library", params={"q": "sunday rain"}).json()["items"][0]["id"] == "tf"
+    soul = client.get("/api/library", params={"genres": "Soul"}).json()
+    assert [i["id"] for i in soul["items"]] == ["tf"]
+    jazz = client.get("/api/library", params=[("genres", "Jazz"), ("genres", "Folk")]).json()
+    assert {i["id"] for i in jazz["items"]} == {"tf", "t2", "t4"}
+    assert client.get("/api/library", params={"moods": "Cozy"}).json()["items"][0]["id"] == "tf"
+    assert client.get("/api/library", params={"bpm_min": 124, "bpm_max": 124}).json()["items"][0]["id"] == "tf"
+    assert client.get("/api/library", params={"bpm_min": 100, "bpm_max": 110}).json()["total"] == 0
+    assert {i["id"] for i in client.get("/api/library", params={"bpm_min": 93, "bpm_max": 93}).json()["items"]} == {"t1", "t2", "t4", "t5"}
+    assert client.get("/api/library", params={"dur_min": 180, "dur_max": 220}).json()["items"][0]["id"] == "tf"
+    assert "tf" not in {i["id"] for i in client.get("/api/library", params={"dur_min": 0, "dur_max": 20}).json()["items"]}
+    assert client.get("/api/library", params={"voice": "instrumental"}).json()["items"][0]["id"] == "tf"
+    assert "tf" not in {i["id"] for i in client.get("/api/library", params={"voice": "vocals"}).json()["items"]}
+    assert client.get("/api/library", params={"rating": "liked"}).json()["items"][0]["id"] == "tf"
+    assert client.get("/api/library", params={"rating": "unrated"}).json()["total"] == 4
+    assert client.get("/api/library", params={"rating": "disliked"}).json()["total"] == 0
+    assert client.get("/api/library", params={"sort": "longest", "limit": 1}).json()["items"][0]["id"] == "tf"
+    assert client.get("/api/library", params={"sort": "bpm", "limit": 1}).json()["items"][0]["id"] == "tf"
+    facets = client.get("/api/library/facets").json()
+    assert "Soul" in facets["genres"] and "Jazz" in facets["genres"] and "Lo-fi" not in facets["genres"]
+    assert facets["genres"] == sorted(facets["genres"], key=str.lower)
+    assert "Cozy" in facets["moods"] and "warm" in facets["moods"]
+    assert facets["bpm"] == {"min": 90, "max": 128}
+    assert facets["seconds"]["min"] == 10 and facets["seconds"]["max"] == 200
+    db.ex("UPDATE tracks SET bpm=NULL WHERE id=?", "t1")
+    by_bpm = client.get("/api/library", params={"sort": "bpm", "limit": 10}).json()
+    assert by_bpm["items"][-1]["id"] == "t1"
+    assert "t1" not in {i["id"] for i in client.get("/api/library", params={"bpm_min": 80, "bpm_max": 140}).json()["items"]}
+    db.ex("UPDATE tracks SET bpm=90 WHERE id=?", "t1")
+    assert client.delete("/api/tracks/tf").status_code == 200
+    assert client.get("/api/library").json()["total"] == 4
+
+    hist = client.get("/api/history?limit=3&offset=0").json()
+    assert hist["total"] == 5 and hist["limit"] == 3
+    assert [(i["id"], i["source"]) for i in hist["items"]] == [("t5", "fresh"), ("t1", "replay"), ("t4", "fresh")]
+    assert all(i["play_id"] and i["played_at"] for i in hist["items"])
+    assert "lyrics" not in hist["items"][0]
+    older_plays = client.get("/api/history?limit=2&offset=3").json()
+    assert [(i["id"], i["source"]) for i in older_plays["items"]] == [("t2", "fresh"), ("t1", "fresh")]
+    assert client.get("/api/history", headers={"Remote-User": "mallory"}).json()["total"] == 0
+    now = time.time()
+    today_start, week_start = listen_window(now, 0)
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", "ada", "t4", today_start + 30, "fresh")
+    if today_start - 60 >= week_start:
+        db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", "ada", "t2", today_start - 60, "replay")
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", "ada", "t5", week_start - 3600, "fresh")
+    counted = client.get("/api/history", params={"tz": 0, "limit": 1}).json()
+    expect_today = 1
+    expect_week = 1 + (1 if today_start - 60 >= week_start else 0)
+    assert counted["today"] == expect_today and counted["week"] == expect_week
+    assert counted["week"] >= counted["today"]
 
     epoch = st.epoch
     saved = client.post("/api/settings", json={
