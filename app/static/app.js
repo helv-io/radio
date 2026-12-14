@@ -4,7 +4,8 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();
 audio.preload = "auto";
 const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, started: false, tab: "tune",
-  libFilters: { genres: [], moods: [], bpm: null, dur: null, voice: "all", rating: "all" }, libSort: "newest" };
+  libFilters: { genres: [], moods: [], bpm: null, dur: null, voice: "all", rating: "all" }, libSort: "newest",
+  libMore: { genres: null, moods: null } };
 
 async function api(path, body, method) {
   const opt = { method: method || (body === undefined ? "GET" : "POST") };
@@ -260,21 +261,101 @@ function toggleMulti(key, v) {
   restartLibrary();
 }
 
+function facetKey(s) {
+  return String(s || "").trim().toLowerCase().replace(/[^a-z0-9&]+/g, "");
+}
+
+function emojiFor(name, table) {
+  const raw = String(name || "").trim().toLowerCase();
+  if (table[raw]) return table[raw];
+  const key = facetKey(name);
+  if (!key) return "";
+  for (const [k, v] of Object.entries(table)) if (facetKey(k) === key) return v;
+  return "";
+}
+
+function commonRank(name, ordered) {
+  const key = facetKey(name);
+  if (!key) return -1;
+  for (let i = 0; i < ordered.length; i++) if (facetKey(ordered[i]) === key) return i;
+  return -1;
+}
+
+// Exact names only. "90s Electro-Pop Fusion" shares letters with Pop and 90s, but it is not either of them.
+function splitCurated(values, ordered, table) {
+  const common = [];
+  const rest = [];
+  for (const v of values || []) {
+    const rank = commonRank(v, ordered);
+    const emo = rank < 0 ? "" : emojiFor(ordered[rank], table);
+    if (emo) common.push({ v, rank, emo });
+    else rest.push(v);
+  }
+  common.sort((a, b) => a.rank - b.rank || a.v.localeCompare(b.v, undefined, { sensitivity: "base" }));
+  return { common, rest };
+}
+
+function choiceChip(v, attr, emo, on) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip";
+  b.dataset[attr] = v;
+  b.setAttribute("aria-pressed", String(!!on));
+  if (emo) {
+    b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
+    b.firstChild.textContent = emo;
+    b.lastChild.textContent = v;
+  } else {
+    b.textContent = v;
+  }
+  b.onclick = () => toggleMulti(attr === "genre" ? "genres" : "moods", v);
+  return b;
+}
+
 function fillChoiceChips(box, values, attr, selected) {
   if (!box) return;
   const group = box.closest(".group");
   box.replaceChildren();
   if (group) group.hidden = !values.length;
-  for (const v of values) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip";
-    b.dataset[attr] = v;
-    b.textContent = v;
-    b.setAttribute("aria-pressed", String(selected.some(x => x.toLowerCase() === v.toLowerCase())));
-    b.onclick = () => toggleMulti(attr === "genre" ? "genres" : "moods", v);
-    box.append(b);
-  }
+  if (!values.length) return;
+  const kind = attr === "genre" ? "genres" : "moods";
+  const ordered = attr === "genre" ? COMMON_GENRES : Object.keys(MOOD_ICONS);
+  const table = attr === "genre" ? GENRE_EMOJI : MOOD_ICONS;
+  const { common, rest } = splitCurated(values, ordered, table);
+  const pressed = v => selected.some(x => x.toLowerCase() === v.toLowerCase());
+  let expanded = S.libMore[kind];
+  if (expanded == null) expanded = common.length === 0 && rest.length > 0;
+  const pinned = expanded ? [] : rest.filter(pressed);
+  const hidden = expanded ? rest : rest.filter(v => !pressed(v));
+  for (const { v, emo } of common) box.append(choiceChip(v, attr, emo, pressed(v)));
+  for (const v of pinned) box.append(choiceChip(v, attr, "", pressed(v)));
+  if (!rest.length || (!expanded && !hidden.length)) return;
+  const noun = attr === "genre" ? "genre" : "mood";
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "chip chip-more";
+  more.setAttribute("aria-expanded", expanded ? "true" : "false");
+  more.setAttribute("aria-controls", box.id + "-more");
+  more.innerHTML = '<span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 8.8a1.2 1.2 0 0 1 1.7 0L12 12.3l3.5-3.5a1.2 1.2 0 1 1 1.7 1.7l-4.35 4.35a1.2 1.2 0 0 1-1.7 0L6.8 10.5a1.2 1.2 0 0 1 0-1.7z"/></svg>';
+  const n = expanded ? rest.length : hidden.length;
+  more.firstChild.textContent = expanded ? "Fewer" : n + " more";
+  more.setAttribute("aria-label", expanded
+    ? "Show fewer " + noun + "s"
+    : "Show " + n + " more " + (n === 1 ? noun : noun + "s"));
+  more.onclick = () => {
+    S.libMore[kind] = !expanded;
+    // toggleMulti replaces the filter array, so read the live one rather than the list from this render.
+    fillChoiceChips(box, values, attr, S.libFilters[kind]);
+    const again = $(".chip-more", box);
+    if (again) again.focus({ preventScroll: true, focusVisible: true });
+  };
+  box.append(more);
+  const tail = document.createElement("div");
+  tail.id = box.id + "-more";
+  tail.className = "chips chip-rest";
+  tail.hidden = !expanded;
+  for (const v of (expanded ? rest : hidden)) tail.append(choiceChip(v, attr, "", pressed(v)));
+  box.append(tail);
 }
 
 function bindRange(root, spec) {
@@ -971,6 +1052,14 @@ const GENRE_EMOJI = {
   "reggae": "🌴", "funk": "🕺", "blues": "🎺", "classical": "🎻", "ambient": "🌫️", "cinematic": "🎬",
   "metal": "🤘", "80s": "📼", "90s": "💿", "kids": "🧸", "piano": "🎹", "drums": "🥁",
 };
+// Library filter chips. Well-known names only; emoji is looked up in GENRE_EMOJI, not copied.
+// Spelling variants ("Hip Hop", "lofi") match. Freeform blends stay plain, under More.
+const COMMON_GENRES = [
+  "Pop", "Rock", "Hip-hop", "Rap", "Electronic", "EDM", "House", "Synthwave",
+  "Jazz", "Classical", "Country", "R&B", "RnB", "Soul", "Soul & R&B", "Metal",
+  "Folk", "Folk & Acoustic", "Acoustic", "Indie", "Lo-fi", "Blues", "Funk",
+  "Latin", "Reggae", "Bossa nova", "Bossa", "Ambient", "Cinematic", "80s", "90s", "Kids",
+];
 function genreEmoji(g) {
   const k = g.trim().toLowerCase();
   if (GENRE_EMOJI[k]) return GENRE_EMOJI[k];
@@ -994,7 +1083,14 @@ function renderGenres() {
   }
 }
 
-const MOOD_ICONS = { Chill: "🌿", Focus: "🎯", Happy: "☀️", Hype: "🔥", Cozy: "☕", Melancholy: "🌧️", Romantic: "💗", Dreamy: "🌙" };
+const MOOD_ICONS = {
+  Happy: "☀️", Sad: "😢", Chill: "🌿", Energetic: "⚡", Romantic: "💗", Dark: "🌑", Dreamy: "🌙",
+  Cozy: "☕", Hype: "🔥", Focus: "🎯", Melancholy: "🌧️", Melancholic: "🌧️", Calm: "🌊", Upbeat: "🔆",
+  Mellow: "🍵", Warm: "🕯️", Tender: "🌸", Peaceful: "🕊️", Hopeful: "🌤️", Nostalgic: "📼", Groovy: "🕺",
+  Bright: "🌞", Soft: "🪶", Playful: "🎈", Lonely: "🥀", Relaxed: "😌", Angry: "😠", Mysterious: "🔮",
+  Epic: "🏔️", Bittersweet: "🍂", Uplifting: "🌈",
+};
+function moodIcon(m) { return emojiFor(m, MOOD_ICONS); }
 function renderMoods() {
   const box = $("#moods"); box.innerHTML = "";
   const all = ["", ...(S.state?.moods || [])];
@@ -1002,7 +1098,7 @@ function renderMoods() {
   if (cur && !all.includes(cur)) all.splice(1, 0, cur);
   for (const m of all) {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip";
-    const icon = m ? (MOOD_ICONS[m] || "✨") : "🪄";
+    const icon = m ? (moodIcon(m) || "✨") : "🪄";
     b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
     b.firstChild.textContent = icon; b.lastChild.textContent = m || "Read my mood";
     b.setAttribute("aria-pressed", m === cur);
