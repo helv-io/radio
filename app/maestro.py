@@ -2,7 +2,7 @@
 
 Maestro is a persona on the existing OpenBot LLM (Qwen on gpu, via the inkling-guard proxy).
 It is multi-listener aware: every call is built from ONE listener's own state (keyed on their
-Authelia Remote-User) — taste history (likes, dislikes, skips, genre, steers) plus a current mood —
+Authelia Remote-User) — taste history (likes, dislikes, plays, skips, genre, steers) plus a current mood —
 so there is no crosstalk between listeners. It writes a fresh ACE prompt per track and also
 re-reads the listener's mood from their recent behaviour.
 """
@@ -79,8 +79,14 @@ are putting the music on, an era they love, and instruments they love hearing. T
 checklist to recite and not technical directions. Honor each one in the sound of every song, the way you
 honor a mood they set. Weave them into the caption, the arrangement and the lyric images.
 
-Make consecutive songs feel like a well-programmed radio show: coherent with the listener's taste and
-mood but varied in tempo, voice and instrumentation, never repeating an earlier title.
+PROGRAMMING: run the station like a well-curated radio show. Across a session, deliberately rotate
+genre, mood, tempo and voice. Variety matters as much as fit. Never serve the same genre or the same
+mood back-to-back unless that genre or mood is pinned, and never repeat an earlier title. Likes,
+dislikes, plays and skips in the brief are WEIGHTS — a pull toward or a push away by magnitude — not
+an instruction to clone the last song that landed. When you plan several songs at once, make each one
+a distinct genre and a distinct mood. If a genre is pinned, honor it and vary mood, tempo, voice and
+instrumentation within it. If a mood is set, every song still serves that mood and the other axes vary.
+Cluster on one style only when a genre or a mood is pinned, or a recent steer asks for that style.
 
 Reply with JSON only: {"mood_read": str (1-3 words), "mood_reason": str (one short sentence, addressed
 to the listener, warm, no technical words), "tracks": [{"title": str, "genre": str (2-4 words),
@@ -117,16 +123,87 @@ def _ago(ts: float) -> str:
     return f"{m} min ago" if m < 120 else f"{m // 60} h ago" if m < 2880 else f"{m // 1440} days ago"
 
 
+LIKE_W, DISLIKE_W = 5, -5
+PLAY_W, PLAY_CAP = 1, 3
+SKIP_W, SKIP_UNDER_S = -1, 40
+SERVED_N, SHOW_N = 8, 8
+
+_GENRE_CANON = {g.lower(): g for g in GENRES}
+_MOOD_CANON = {m.lower(): m for m in MOODS}
+
+
+def _genre_parts(genre: str) -> list[str]:
+    """'Lo-fi + Jazz' -> ['Lo-fi', 'Jazz'], via norm_genres, de-duplicated, known names canonical."""
+    out, seen = [], set()
+    for piece in re.split(r"\s*\+\s*", genre or ""):
+        for g in db.norm_genres(piece):
+            name = _GENRE_CANON.get(g.lower(), g)
+            if name.lower() not in seen:
+                seen.add(name.lower())
+                out.append(name)
+    return out
+
+
+def _weight_line(pairs: list[tuple[str, int]]) -> str:
+    return ", ".join(f"{name} {score:+d}" for name, score in pairs)
+
+
+def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """Net pull per normalized genre and per mood. Returns (landing, avoid), strongest first.
+
+    Like +5, dislike -5. Each replay after the first play is +1, and only PLAY_CAP of those
+    count, so one song on repeat tops out at +3 and stays below a like. The first play is the
+    station serving the song, so it adds nothing; replays of a disliked track add nothing too.
+    A skip under 40 seconds is -1. A blend credits each genre with the track's full score.
+    Moods use the same numbers and are labeled "mood ...". The strongest SHOW_N of each side.
+    """
+    scores: dict[str, int] = {}
+    labels: dict[str, str] = {}
+
+    def add(kind: str, name: str, delta: int) -> None:
+        name = " ".join((name or "").split())
+        if not name or not delta:
+            return
+        canon = (_MOOD_CANON if kind == "mood" else _GENRE_CANON).get(name.lower(), name)
+        key = kind + ":" + canon.lower()
+        labels.setdefault(key, f"mood {canon}" if kind == "mood" else canon)
+        scores[key] = scores.get(key, 0) + delta
+
+    def credit(genre: str | None, mood: str | None, delta: int) -> None:
+        if not delta:
+            return
+        for g in _genre_parts(genre or ""):
+            add("genre", g, delta)
+        add("mood", mood or "", delta)
+
+    for t in db.q("SELECT genre, mood, rating, plays FROM tracks WHERE user=?", user):
+        rating, plays = int(t["rating"] or 0), int(t["plays"] or 0)
+        delta = LIKE_W if rating > 0 else DISLIKE_W if rating < 0 else 0
+        if rating >= 0 and plays > 1:
+            delta += PLAY_W * min(plays - 1, PLAY_CAP)
+        credit(t["genre"], t["mood"], delta)
+    for t in db.q("""SELECT t.genre, t.mood FROM events e JOIN tracks t ON t.id=e.track_id
+                     WHERE e.user=? AND e.kind='skip' AND CAST(e.value AS REAL) < ?""",
+                  user, SKIP_UNDER_S):
+        credit(t["genre"], t["mood"], SKIP_W)
+    landing = sorted(((labels[k], v) for k, v in scores.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))
+    avoid = sorted(((labels[k], v) for k, v in scores.items() if v < 0), key=lambda it: (it[1], it[0].lower()))
+    return landing[:SHOW_N], avoid[:SHOW_N]
+
+
+def _served_bit(genre: str, mood: str) -> str:
+    g, m = " ".join((genre or "").split()), " ".join((mood or "").split())
+    if g and m:
+        return f"{g} / {m}"
+    return g or (f"mood {m}" if m else "")
+
+
 def taste_brief(user: str, s: dict) -> str:
-    likes = db.q("SELECT title, genre, caption FROM tracks WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 12", user)
-    replays = db.q("""SELECT title, genre, caption, plays FROM tracks
-                      WHERE user=? AND plays>=2 AND rating>=0
-                      ORDER BY plays DESC, created DESC LIMIT 8""", user)
-    dislikes = db.q("SELECT title, genre, caption FROM tracks WHERE user=? AND rating<0 ORDER BY created DESC LIMIT 10", user)
-    skips = db.q("""SELECT t.title, t.genre FROM events e JOIN tracks t ON t.id=e.track_id
-                    WHERE e.user=? AND e.kind='skip' AND CAST(e.value AS REAL) < 40 ORDER BY e.ts DESC LIMIT 8""", user)
+    likes = db.q("""SELECT title, genre, caption FROM tracks
+                    WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 2""", user)
     steers = db.q("SELECT value, ts FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 6", user)
     recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 30", user)
+    served = db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, SERVED_N)
     now = datetime.now(ZoneInfo(settings.tz))
     lines = [f"Listener: {user}. Local time: {now:%A %-I:%M %p}."]
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
@@ -150,29 +227,63 @@ def taste_brief(user: str, s: dict) -> str:
     if steers:
         lines.append("What the listener asked for, newest first (the newest one matters most; follow it closely):")
         lines += [f"- \"{x['value']}\" ({_ago(x['ts'])})" for x in steers]
+    landing, avoid = taste_weights(user)
+    if landing:
+        lines.append("Styles landing well (reach for these more — bigger number = stronger pull): "
+                     + _weight_line(landing) + ".")
+    if avoid:
+        lines.append("Styles NOT landing (pull back / avoid — bigger = stronger push-away): "
+                     + _weight_line(avoid) + ".")
     if likes:
-        lines.append("Songs they LIKED (lean toward these qualities):")
+        lines.append("A couple of songs they liked, for flavor only — do not clone them:")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in likes]
-    if replays:
-        lines.append("Favorites by repeat plays (they keep coming back to these — lean toward their genre, "
-                     "mood, instrumentation and overall feel; more plays = stronger pull):")
-        lines += [f"- {x['title']} [{x['genre']}] ({x['plays']} plays): {x['caption'][:180]}" for x in replays]
-    if dislikes:
-        lines.append("Songs they DISLIKED (avoid these qualities):")
-        lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in dislikes]
-    if skips:
-        lines.append("Skipped within seconds (mild dislike): " + "; ".join(f"{x['title']} [{x['genre']}]" for x in skips))
+    served_bits = []
+    for t in served:
+        bit = _served_bit(t["genre"], t["mood"])
+        if bit:
+            served_bits.append(bit)
+    if served_bits:
+        lines.append("Just served, back-to-back (do NOT serve these same genres/moods again right now — "
+                     "rotate to a different corner of their taste): " + "; ".join(served_bits) + ".")
     if recent:
         lines.append("Already played, do not reuse these titles: " + "; ".join(x["title"] for x in recent))
-    if not (likes or dislikes or steers or replays):
+    if gs and s.get("mood"):
+        lines.append("Genre and mood are both pinned: honor both in every song, and vary tempo, voice "
+                     "and instrumentation from song to song.")
+    elif gs:
+        lines.append("The genre above is pinned: honor it, and vary mood, tempo, voice and instrumentation "
+                     "within it. Do not repeat the same mood back-to-back unless a recent steer asks for it.")
+    elif s.get("mood"):
+        lines.append("No genre is pinned. Rotate genre, tempo, voice and instrumentation, and keep serving "
+                     "the mood they set. The weights are a pull toward or a push away by magnitude, not an "
+                     "instruction to clone the last song that landed.")
+    else:
+        lines.append("No genre or mood is pinned. Go sideways: rotate genre, mood, tempo and voice. "
+                     "The weights are a pull toward or a push away by magnitude, not an instruction to clone "
+                     "the last song that landed. Variety matters as much as fit.")
+    if not (landing or avoid or steers):
         lines.append("New listener with no history yet: start warm, friendly and broadly appealing.")
     return "\n".join(lines)
 
 
 def messages(user: str, s: dict, n: int) -> list[dict]:
+    gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+    mood = (s.get("mood") or "").strip()
+    if gs and mood:
+        ask = (f"\n\nPlan the next {n} songs. Genre and mood are pinned: stay inside both, and give each "
+               f"of the {n} its own tempo, voice and instrumentation.")
+    elif gs:
+        ask = (f"\n\nPlan the next {n} songs. The genre is pinned, so stay inside it, but make each of "
+               f"the {n} a distinct mood with its own tempo, voice and instrumentation.")
+    elif mood:
+        ask = (f"\n\nPlan the next {n} songs. The mood is set, so every song serves it, but make each of "
+               f"the {n} a distinct genre with its own tempo, voice and instrumentation.")
+    else:
+        ask = (f"\n\nPlan the next {n} songs. Make each of the {n} a distinct genre and a distinct mood. "
+               f"Do not cluster on one style unless the newest steer asks for it.")
     return [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": taste_brief(user, s) + f"\n\nPlan the next {n} songs."},
+        {"role": "user", "content": taste_brief(user, s) + ask},
     ]
 
 
