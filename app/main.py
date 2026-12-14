@@ -1,0 +1,274 @@
+"""radio.helv.io orchestrator: player UI, API, media, and the generation cluster."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import urllib.parse
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import __version__, audio, db, maestro, scheduler
+from .config import settings
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("radio")
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.conn()
+    scheduler.cluster = scheduler.Cluster()
+    task = asyncio.create_task(scheduler.cluster.run())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+def user_of(request: Request) -> str:
+    u = request.headers.get(settings.user_header) or settings.dev_user
+    if not u:
+        raise HTTPException(401, "Sign in through Authelia")
+    db.ensure_user(u, request.headers.get(settings.name_header))
+    return u
+
+
+def cl() -> scheduler.Cluster:
+    assert scheduler.cluster
+    return scheduler.cluster
+
+
+def owned(user: str, tid: str) -> dict:
+    t = db.track(tid)
+    if not t or t["user"] != user:
+        raise HTTPException(404, "No such track")
+    return t
+
+
+def track_json(t: dict | None, source: str = "fresh") -> dict | None:
+    if not t:
+        return None
+    return {"id": t["id"], "title": t["title"], "artist": t["user"], "genre": t["genre"], "mood": t["mood"],
+            "instrumental": bool(t["instrumental"]), "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"],
+            "node": t["node"], "composer": t["composer"], "gen_seconds": t["gen_seconds"], "hue": t["hue"],
+            "rating": t["rating"], "created": t["created"], "source": source,
+            "cover": f"/media/{t['id']}.png", "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
+
+
+@app.get("/healthz")
+def healthz():
+    c = scheduler.cluster
+    return {"ok": True, "version": __version__,
+            "nodes": {n.name: n.healthy for n in c.nodes} if c else {}}
+
+
+@app.get("/api/state")
+def state(request: Request):
+    user = user_of(request)
+    st = cl().station(user)
+    u = db.one("SELECT display FROM users WHERE name=?", user)
+    lib = db.one("SELECT COUNT(*) n FROM tracks WHERE user=?", user)["n"]
+    return {
+        "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
+        "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
+        "upcoming": len(st.upcoming), "library": lib, "error": st.error, "active": st.active(),
+        "making": [{"title": j["title"], "node": j["node"], "stage": j["stage"],
+                    "elapsed": round(time.time() - j["started"])} for j in st.inflight if j["epoch"] == st.epoch],
+        "nodes": [{"name": n.name, "online": n.healthy, "phase": n.phase if n.busy else "idle",
+                   "gpu": (n.health.get("gpu") or {}).get("name"), "jobs": n.jobs,
+                   "lent": bool((n.health.get("llm") or {}).get("external_client"))} for n in cl().nodes],
+        "version": __version__,
+    }
+
+
+class Beat(BaseModel):
+    playing: bool = True
+    track_id: str | None = None
+    position: float | None = None
+
+
+@app.post("/api/heartbeat")
+def heartbeat(b: Beat, request: Request):
+    user = user_of(request)
+    st = cl().station(user)
+    was = st.active()
+    st.playing, st.last_seen = b.playing, time.time()
+    if b.playing and not was:
+        cl().kick()
+    return {"ok": True, "upcoming": len(st.upcoming)}
+
+
+@app.post("/api/next")
+def next_track(request: Request):
+    user = user_of(request)
+    c = cl()
+    st = c.station(user)
+    st.playing, st.last_seen = True, time.time()
+    t, source = c.next_track(st)
+    if not t:
+        c.kick()
+        return JSONResponse({"waiting": True, "making": len(st.inflight)}, status_code=202)
+    st.current = t["id"]
+    db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), source)
+    c.kick()
+    return track_json(db.track(t["id"]), source)
+
+
+class Skip(BaseModel):
+    track_id: str
+    position: float = 0
+
+
+@app.post("/api/skip")
+def skip(b: Skip, request: Request):
+    user = user_of(request)
+    owned(user, b.track_id)
+    db.event(user, "skip", f"{b.position:.0f}", b.track_id)
+    return {"ok": True}
+
+
+class Rate(BaseModel):
+    track_id: str
+    value: int  # 1 like, -1 dislike, 0 clear
+
+
+@app.post("/api/rate")
+def rate(b: Rate, request: Request):
+    user = user_of(request)
+    owned(user, b.track_id)
+    v = max(-1, min(1, b.value))
+    db.ex("UPDATE tracks SET rating=? WHERE id=?", v, b.track_id)
+    db.event(user, {1: "like", -1: "dislike", 0: "unrate"}[v], None, b.track_id)
+    st = cl().station(user)
+    st.prompts.clear()  # re-plan with the new taste; keep what's already rendered unless disliked
+    if v < 0:
+        st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != b.track_id)
+    cl().kick()
+    return {"ok": True, "rating": v}
+
+
+class Prefs(BaseModel):
+    genre: str | None = None
+    mood: str | None = None
+    vocals: bool | None = None
+    format: str | None = None
+
+
+@app.post("/api/settings")
+def save_settings(b: Prefs, request: Request):
+    user = user_of(request)
+    s = db.user_settings(user)
+    retune = False
+    if b.genre is not None:
+        g = " ".join(b.genre.split())[:40]
+        retune |= g != s.get("genre")
+        s["genre"] = g
+        db.event(user, "genre", g)
+    if b.mood is not None:
+        md = " ".join(b.mood.split())[:40]
+        retune |= md != s.get("mood")
+        s["mood"] = md
+        db.event(user, "mood", md)
+    if b.vocals is not None:
+        retune |= b.vocals != s.get("vocals")
+        s["vocals"] = b.vocals
+        db.event(user, "vocals", "on" if b.vocals else "off")
+    if b.format in ("mp3", "flac"):
+        s["format"] = b.format
+    db.save_settings(user, s)
+    if retune:
+        cl().retune(cl().station(user))
+    return {"ok": True, "settings": s}
+
+
+class Steer(BaseModel):
+    text: str
+
+
+@app.post("/api/steer")
+def steer(b: Steer, request: Request):
+    user = user_of(request)
+    text = " ".join(b.text.split())[:300]
+    if not text:
+        raise HTTPException(400, "Say something about what you'd like to hear")
+    db.event(user, "steer", text)
+    cl().retune(cl().station(user))
+    return {"ok": True}
+
+
+@app.get("/api/history")
+def history(request: Request, limit: int = 60):
+    user = user_of(request)
+    rows = db.q("""SELECT t.*, p.ts played_at, p.source FROM plays p JOIN tracks t ON t.id=p.track_id
+                   WHERE p.user=? ORDER BY p.ts DESC LIMIT ?""", user, min(limit, 200))
+    return [dict(track_json(r, r["source"]), played_at=r["played_at"]) for r in rows]
+
+
+@app.get("/api/steers")
+def steers(request: Request):
+    user = user_of(request)
+    return [r["value"] for r in db.q("""SELECT value, MAX(ts) ts FROM events WHERE user=? AND kind='steer'
+                                         GROUP BY value ORDER BY ts DESC LIMIT 8""", user)]
+
+
+@app.get("/api/tracks/{tid}/tags")
+def tags(tid: str, request: Request, format: str = "mp3"):
+    user = user_of(request)
+    owned(user, tid)
+    p = audio.track_paths(user, tid)["flac" if format == "flac" else "mp3"]
+    if not p.exists():
+        raise HTTPException(404, "File missing")
+    return audio.read_tags(p)
+
+
+@app.get("/api/tracks/{tid}/download")
+def download(tid: str, request: Request, format: str = "mp3"):
+    user = user_of(request)
+    t = owned(user, tid)
+    fmt = "flac" if format == "flac" else "mp3"
+    p = audio.track_paths(user, tid)[fmt]
+    name = f"{t['title']} - {t['user']}.{fmt}"
+    return FileResponse(p, media_type="audio/flac" if fmt == "flac" else "audio/mpeg",
+                        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
+
+
+@app.get("/media/{name}")
+def media(name: str, request: Request):
+    user = user_of(request)
+    tid, _, ext = name.partition(".")
+    owned(user, tid)
+    if ext not in ("mp3", "flac", "png"):
+        raise HTTPException(404)
+    p = audio.track_paths(user, tid)["cover" if ext == "png" else ext]
+    if not p.exists():
+        raise HTTPException(404)
+    mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
+    return FileResponse(p, media_type=mt, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@app.get("/sw.js")
+def sw():
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/")
+def index(request: Request):
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
