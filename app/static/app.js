@@ -448,7 +448,20 @@ async function loadLyrics() {
   const rawd = document.createElement("details"); const rs = document.createElement("summary"); rs.textContent = "Raw, as stored in the " + data.source; rawd.append(rs, raw); det.append(rawd);
 }
 
+function tabNames() {
+  return new Set($$(".tabs button").map(b => b.dataset.tab).filter(Boolean));
+}
+
+function tabFromHash() {
+  const name = decodeURIComponent(location.hash.replace(/^#/, ""));
+  return tabNames().has(name) ? name : "tune";
+}
+
 function showTab(tab) {
+  if (!tabNames().has(tab)) tab = "tune";
+  const next = "#" + tab;
+  if (location.hash !== next) history.replaceState(null, "", next);
+  if (S.tab === tab && $$(".tabs button").some(b => b.dataset.tab === tab && b.getAttribute("aria-selected") === "true")) return;
   S.tab = tab;
   $$(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
   $$(".panel").forEach(p => p.hidden = p.id !== "p-" + tab);
@@ -504,7 +517,7 @@ const GENRE_EMOJI = {
   "pop": "🎤", "indie": "🌼", "lo-fi": "🎧", "lofi": "🎧", "jazz": "🎷", "soul": "🎙️", "soul & r&b": "🎙️",
   "r&b": "🎙️", "rnb": "🎙️", "hip-hop": "🧢", "hip hop": "🧢", "rap": "🧢", "electronic": "🎛️", "edm": "🎛️",
   "house": "🪩", "synthwave": "🌆", "synth": "🌆", "rock": "🎸", "folk": "🪕", "folk & acoustic": "🪕",
-  "acoustic": "🪕", "country": "🤠", "bossa nova": "🌴", "bossa": "🌴", "mpb": "🇧🇷", "latin": "💃",
+  "acoustic": "🪕", "country": "🤠", "bossa nova": "🌴", "bossa": "🌴", "latin": "💃",
   "reggae": "🌴", "funk": "🕺", "blues": "🎺", "classical": "🎻", "ambient": "🌫️", "cinematic": "🎬",
   "metal": "🤘", "80s": "📼", "90s": "💿", "kids": "🧸", "piano": "🎹", "drums": "🥁",
 };
@@ -866,7 +879,8 @@ function init() {
   setupMediaSession();
   refresh(); loadSteers();
   setInterval(refresh, 5000);
-  showTab(["lyrics", "history"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "tune");
+  showTab(tabFromHash());
+  window.addEventListener("hashchange", () => showTab(tabFromHash()));
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 init();

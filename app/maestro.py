@@ -25,14 +25,14 @@ log = logging.getLogger("radio.maestro")
 
 GENRES = [
     "Pop", "Indie", "Lo-fi", "Jazz", "Soul & R&B", "Hip-hop", "Electronic", "House", "Synthwave",
-    "Rock", "Folk & Acoustic", "Country", "Bossa nova", "MPB", "Latin", "Reggae", "Funk", "Blues",
+    "Rock", "Folk & Acoustic", "Country", "Bossa nova", "Latin", "Reggae", "Funk", "Blues",
     "Classical", "Ambient", "Cinematic", "Metal", "80s", "90s", "Kids",
 ]
 
 GENRE_HUES = {
     "pop": 330, "indie": 18, "lo-fi": 265, "jazz": 30, "soul": 345, "r&b": 345, "hip-hop": 280,
     "electronic": 200, "house": 190, "synthwave": 300, "rock": 8, "folk": 95, "acoustic": 95,
-    "country": 38, "bossa": 160, "mpb": 140, "latin": 20, "reggae": 120, "funk": 45, "blues": 220,
+    "country": 38, "bossa": 160, "latin": 20, "reggae": 120, "funk": 45, "blues": 220,
     "classical": 42, "ambient": 185, "cinematic": 230, "metal": 0, "80s": 310, "90s": 270, "kids": 55,
 }
 
@@ -56,7 +56,7 @@ per line. Use section tags with short arrangement notes, e.g. [Verse 1 - Soft Fe
 [Pre-Chorus], [Chorus - Full Band, Stacked Harmonies], [Bridge], [Final Chorus], [Outro]. Write the
 chorus words out every time it returns. Aim for a 2-4 minute song: two verses, a chorus sung 2-3
 times, usually a bridge. 120-260 words. Lyrics are usually English unless the listener's steer or the
-genre (e.g. MPB, bossa nova, latin) calls for another language.
+genre (e.g. bossa nova, latin) calls for another language.
 INSTRUMENTAL songs: "lyrics" is a list of section tags only, no sung lines, e.g.
 "[Intro - Felt Piano]\n\n[Theme A - Brushed Drums Enter]\n\n[Solo - Muted Trumpet]\n\n[Outro - Fade]",
 and the caption must contain "instrumental, no vocals".
