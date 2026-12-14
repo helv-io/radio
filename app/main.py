@@ -60,7 +60,16 @@ def track_json(t: dict | None, source: str = "fresh") -> dict | None:
             "instrumental": bool(t["instrumental"]), "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"],
             "node": t["node"], "composer": t["composer"], "gen_seconds": t["gen_seconds"], "hue": t["hue"],
             "rating": t["rating"], "created": t["created"], "source": source,
-            "cover": f"/media/{t['id']}.png", "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
+            "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
+
+
+def cover_url(t: dict) -> str:
+    """Versioned by the file's mtime, so a repainted cover is a new URL (covers are cached as immutable)."""
+    try:
+        v = int(audio.track_paths(t["user"], t["id"])["cover"].stat().st_mtime)
+        return f"/media/{t['id']}~{v}.png"
+    except OSError:
+        return f"/media/{t['id']}.png"
 
 
 @app.get("/healthz")
@@ -280,6 +289,7 @@ def download(tid: str, request: Request, format: str = "mp3"):
 def media(name: str, request: Request):
     user = user_of(request)
     tid, _, ext = name.partition(".")
+    tid = tid.split("~", 1)[0]   # covers carry a ~version
     owned(user, tid)
     if ext not in ("mp3", "flac", "png"):
         raise HTTPException(404)

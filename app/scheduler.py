@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import audio, db, maestro
+from . import art, audio, db, maestro
 from .config import settings
 
 log = logging.getLogger("radio")
@@ -150,7 +150,7 @@ class Cluster:
                         spec["epoch"] = st.epoch
                         res = rec["result"]
                         raw = (await self.client.get(node.url + res["file"])).content
-                        await self.finish(st, spec, res, raw, node)
+                        await self.finish(st, spec, res, raw, node, await self.fetch_cover(node, res))
                         await self.client.request("DELETE", node.url + res["file"])
                         log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
                     finally:
@@ -331,10 +331,12 @@ class Cluster:
             spec = await self.spec_for(st, node)
             job.update(title=spec["title"], stage="generating", started=time.time())
             node.phase = "generating"
-            r = await self.client.post(node.url + "/generate", json={
-                "caption": spec["caption"], "lyrics": spec["lyrics"],
-                "seed": random.randint(0, 2**31 - 1), "async": True,
-                "meta": {"user": st.user, "spec": spec}}, timeout=30)
+            body = {"caption": spec["caption"], "lyrics": spec["lyrics"],
+                    "seed": random.randint(0, 2**31 - 1), "async": True,
+                    "meta": {"user": st.user, "spec": spec}}
+            if settings.art:
+                body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}
+            r = await self.client.post(node.url + "/generate", json=body, timeout=30)
             if r.status_code == 409:
                 node.cooldown_until = time.time() + 90
                 st.prompts.appendleft(spec)
@@ -346,7 +348,7 @@ class Cluster:
             try:
                 res = await self.wait_job(node, job_id)
                 raw = (await self.client.get(node.url + res["file"])).content
-                await self.finish(st, spec, res, raw, node)
+                await self.finish(st, spec, res, raw, node, await self.fetch_cover(node, res))
                 await self.client.request("DELETE", node.url + res["file"])
             finally:
                 self.watching.discard(job_id)
@@ -371,7 +373,22 @@ class Cluster:
                 st.inflight.remove(job)
             self.kick()
 
-    async def finish(self, st: Station, spec: dict, res: dict, raw: bytes, node: Node):
+    async def fetch_cover(self, node: Node, res: dict) -> dict | None:
+        """The worker's AI cover for a finished render, if it made one. Never fails the song."""
+        c = res.get("cover")
+        if not c or not c.get("file"):
+            return None
+        try:
+            r = await self.client.get(node.url + c["file"], timeout=30)
+            r.raise_for_status()
+            png = await asyncio.to_thread(art.normalize, r.content)
+            await self.client.request("DELETE", node.url + c["file"])
+            return {**c, "png": png}
+        except Exception as e:
+            log.warning("cover from %s unusable, using the gradient: %s", node.name, e)
+            return None
+
+    async def finish(self, st: Station, spec: dict, res: dict, raw: bytes, node: Node, cover: dict | None = None):
         tid = uuid.uuid4().hex[:12]
         plan = res.get("plan") or {}
         prompt = {
@@ -381,6 +398,9 @@ class Cluster:
             "ace": {"engine": "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
                     "plan": plan, "ace_title": res.get("title"), "gen_seconds": res.get("gen_seconds")},
         }
+        if cover:
+            prompt["art"] = {"engine": art.ENGINE, "idea": spec.get("art", ""), "prompt": cover.get("prompt"),
+                             "seed": cover.get("seed"), "backend": cover.get("backend"), "seconds": cover.get("seconds")}
         title = spec["title"] or maestro.clean_title(res.get("title") or "")
         t = {
             "id": tid, "user": st.user, "artist": st.user, "title": title, "genre": spec["genre"],
@@ -389,8 +409,9 @@ class Cluster:
             "node": node.name, "composer": spec["composer"], "seconds": res.get("seconds"),
             "gen_seconds": res.get("gen_seconds"), "bpm": plan.get("bpm"), "keyscale": plan.get("keyscale"),
             "seed": res.get("seed"), "hue": spec["hue"], "created": time.time(),
+            "cover_prompt": (cover or {}).get("prompt") or "", "cover_engine": art.ENGINE if cover else "",
         }
-        await asyncio.to_thread(audio.finish, raw, t)
+        await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"))
         db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
                  seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               tid, st.user, title, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
