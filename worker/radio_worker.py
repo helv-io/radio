@@ -42,10 +42,12 @@ ACE_PORT = 23765
 # means the GPU is not free: the node reports itself busy and gives the card back.
 FOREIGN_LIMIT = int(os.environ.get("RADIO_FOREIGN_GPU_MIB", "1000"))
 OURS = ("acemusic", "llama-server", "VLLM", "EngineCore")
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 OUT.mkdir(parents=True, exist_ok=True)
 gpu_lock = threading.Lock()
+JOBS: dict[str, dict] = {}     # async jobs: id -> {status, meta, result, error, created}
+jobs_lock = threading.Lock()
 state = {
     "phase": "idle",          # idle | loading | generating | composing | unloading
     "last_use": 0.0,
@@ -204,14 +206,77 @@ def unload_ace():
     state["phase"] = "idle"
 
 
-def generate(body: dict) -> dict:
+def check_body(body: dict):
     caption = (body.get("caption") or "").strip()
     if not caption or caption.startswith("-"):
         raise ValueError("caption required (cannot start with '-')")
-    lyrics = (body.get("lyrics") or "").strip()
-    job = uuid.uuid4().hex
-    out = OUT / f"{job}.flac"
+
+
+def submit(body: dict) -> dict:
+    """Queue a render and return at once. The result (and the caller's meta) is kept on disk, so a
+    finished song survives an orchestrator redeploy and can be adopted later via GET /jobs."""
+    check_body(body)
     if contended() and not gpu_lock.locked():
+        raise Busy(f"GPU in use by something else ({foreign_gpu_mib()} MiB)")
+    job = uuid.uuid4().hex
+    rec = {"job": job, "status": "queued", "meta": body.get("meta"), "created": time.time(), "node": NODE}
+    with jobs_lock:
+        JOBS[job] = rec
+
+    def work():
+        try:
+            rec["status"] = "running"
+            rec["result"] = generate(body, job)
+            rec["status"] = "done"
+        except Exception as e:
+            rec["status"], rec["error"] = "error", str(e)[:1500]
+            state["last_error"] = f"{time.strftime('%H:%M:%S')} {e}"[:600]
+            log("job", job, "failed:", e)
+        rec["finished"] = time.time()
+        try:
+            (OUT / f"{job}.json").write_text(json.dumps(rec))
+        except Exception as e:
+            log("could not persist job", job, e)
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"job": job, "status": "queued"}
+
+
+def job_info(job: str) -> dict | None:
+    with jobs_lock:
+        rec = JOBS.get(job)
+    if rec:
+        return rec
+    p = OUT / f"{job}.json"
+    if p.exists():
+        try:
+            return json.loads(p.read_text())
+        except Exception:
+            return None
+    return None
+
+
+def list_jobs() -> list[dict]:
+    seen = {}
+    for p in OUT.glob("*.json"):
+        try:
+            rec = json.loads(p.read_text())
+            seen[rec["job"]] = rec
+        except Exception:
+            pass
+    with jobs_lock:
+        for k, v in JOBS.items():
+            seen[k] = v
+    return sorted(seen.values(), key=lambda r: r.get("created", 0))
+
+
+def generate(body: dict, job: str | None = None) -> dict:
+    check_body(body)
+    caption = (body.get("caption") or "").strip()
+    lyrics = (body.get("lyrics") or "").strip()
+    job = job or uuid.uuid4().hex
+    out = OUT / f"{job}.flac"
+    if not job_is_async(job) and contended() and not gpu_lock.locked():
         raise Busy(f"GPU in use by something else ({foreign_gpu_mib()} MiB)")
     with gpu_lock:
         state["last_use"] = time.time()
@@ -252,6 +317,11 @@ def generate(body: dict) -> dict:
         return {"job": job, "node": NODE, "file": f"/files/{job}.flac", "gen_seconds": round(took, 1),
                 "title": info.get("title"), "seconds": secs, "plan": info.get("plan"),
                 "seed": info.get("seed"), "ace_id": info.get("id")}
+
+
+def job_is_async(job: str) -> bool:
+    with jobs_lock:
+        return job in JOBS
 
 
 def parse_json(text: str) -> dict:
@@ -327,8 +397,11 @@ def idle_loop():
         time.sleep(10)
         try:
             for f in OUT.glob("*"):
-                if time.time() - f.stat().st_mtime > 3600:
+                if time.time() - f.stat().st_mtime > 6 * 3600:
                     f.unlink(missing_ok=True)
+            with jobs_lock:
+                for k in [k for k, v in JOBS.items() if v.get("finished") and time.time() - v["finished"] > 6 * 3600]:
+                    JOBS.pop(k, None)
             if gpu_lock.locked():
                 continue
             if ace_loaded() and contended():
@@ -358,7 +431,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            log("client went away before the reply")
 
     def _authed(self):
         if TOKEN and self.headers.get("Authorization") != f"Bearer {TOKEN}":
@@ -378,6 +454,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, health())
         if not self._authed():
             return
+        if self.path == "/jobs":
+            return self._send(200, {"jobs": list_jobs()})
+        if self.path.startswith("/jobs/"):
+            rec = job_info(self.path.rsplit("/", 1)[-1])
+            return self._send(200, rec) if rec else self._send(404, {"error": "no such job"})
         if self.path.startswith("/files/"):
             p = self._file()
             if not p:
@@ -391,6 +472,9 @@ class Handler(BaseHTTPRequestHandler):
         p = self._file()
         if p:
             p.unlink(missing_ok=True)
+            (OUT / (p.stem + ".json")).unlink(missing_ok=True)
+            with jobs_lock:
+                JOBS.pop(p.stem, None)
         self._send(200, {"ok": True})
 
     def do_POST(self):
@@ -401,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/generate":
                 if SHARED and gpu_lock.locked() and body.get("nowait"):
                     raise Busy("node busy")
+                if body.get("async"):
+                    return self._send(202, submit(body))
                 return self._send(200, generate(body))
             if self.path == "/compose":
                 return self._send(200, compose(body))
