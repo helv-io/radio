@@ -1,4 +1,4 @@
-"""API checks for the library, delete, settings wishes, and the in-progress song panel."""
+"""API checks for the library, delete, settings wishes, the in-progress song panel, and the /dev dials."""
 import os
 import pathlib
 import sys
@@ -47,6 +47,11 @@ cap = maestro.fallback(s, 1)[0]["caption"]
 assert "Soft and easy" in cap and "Sunday kitchen" in cap and "Piano" in cap
 cap_plain = maestro.fallback({"vocals": True, "genres": [], "genre": ""}, 1)[0]["caption"]
 assert "Soft and easy" not in cap_plain
+
+
+def asyncio_run(coro):
+    import asyncio
+    return asyncio.run(coro)
 
 
 def add(user, tid, title, genre, ts, played=True):
@@ -364,5 +369,169 @@ with TestClient(app) as client:
     assert busy.status_code == 409, busy.text
     assert not db.q("SELECT title FROM tracks WHERE title=?", "Bench Only")
     assert db.one("SELECT COUNT(*) n FROM tracks")["n"] == n_tracks
+
+    # ---- Maestro's control panel (/dev dials): defaults, persistence, forgiving input, and the override taking effect.
+    from app import tuning  # noqa: E402
+    import subprocess  # noqa: E402
+    HV = {"Remote-User": "helvio"}
+
+    def put(values, code=200):
+        r = client.put("/api/dev/tuning", headers=HV, json={"values": values})
+        assert r.status_code == code, (values, r.status_code, r.text)
+        return r.json()
+
+    def dry(**kw):
+        r = client.post("/api/dev/compose", headers=HV, json={"user": "ada", "n": 2, **kw})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert client.get("/api/dev/tuning").status_code == 404                       # owner only
+    assert client.put("/api/dev/tuning", json={"values": {"like_weight": 9}}).status_code == 404
+    assert client.post("/api/dev/tuning/reset", json={}).status_code == 404
+    assert client.put("/api/dev/tuning/prompt", json={"text": "x"}).status_code == 404
+    fresh = client.get("/api/dev/tuning", headers=HV).json()
+    dials = {k["key"]: k for g in fresh["groups"] for k in g["knobs"]}
+    expect = {"compose_temperature": 0.95, "title_temperature": 1.0, "compose_batch": 3, "tokens_per_song": 900,
+              "like_weight": 5, "dislike_weight": -5, "replay_weight": 1, "replay_cap": 3, "skip_weight": -1,
+              "skip_under_s": 40, "served_n": 8, "show_n": 8, "embed": True, "song_seconds": 0, "bpm_range": [40, 200],
+              "song_key": "", "genre_limit": 4, "hit_recipe": True, "art": True, "align": True, "seed": 0, "hue": -1,
+              "buffer": 1, "idle_seconds": 45, "art_size": 768, "art_steps": 4, "cover_px": 1000}
+    for key, want in expect.items():
+        assert dials[key]["default"] == want and dials[key]["value"] == want and not dials[key]["changed"], key
+    assert all(k["help"] for k in dials.values()) and fresh["changed"] == []
+    assert [g["id"] for g in fresh["groups"]] == ["creativity", "taste", "shape", "sound", "station"]
+    assert fresh["system"]["value"] == maestro.SYSTEM and not fresh["system"]["changed"] and fresh["system"]["problems"] == []
+
+    # The table is created on demand: an older database without it migrates itself.
+    db.ex("DROP TABLE maestro_settings")
+    tuning.forget_cache()
+    assert client.get("/api/dev/tuning", headers=HV).status_code == 200
+    assert put({"compose_temperature": 0.6})["groups"][0]["knobs"][0]["value"] == 0.6
+    assert db.one("SELECT value FROM maestro_settings WHERE key='compose_temperature'")["value"] == "0.6"
+
+    # Persistence: a different process reading the same database sees it, and nothing else is stored.
+    seen = subprocess.run([sys.executable, "-c", "from app import tuning; print(tuning.get('compose_temperature'), tuning.get('like_weight'))"],
+                          cwd=str(pathlib.Path(__file__).resolve().parent.parent), capture_output=True, text=True,
+                          env={**os.environ, "RADIO_DATA": str(tmp)})
+    assert seen.stdout.split() == ["0.6", "5"], (seen.stdout, seen.stderr[-300:])
+    assert [r["key"] for r in db.q("SELECT key FROM maestro_settings")] == ["compose_temperature"]
+
+    # Takes effect with no restart: the very next dry run is built from it.
+    p1 = dry()
+    assert p1["request"]["temperature"] == 0.6 and p1["request"]["max_tokens"] == 1800
+    assert [c["key"] for c in p1["tuning"]["changed"]] == ["compose_temperature"]
+    put({"tokens_per_song": 1200, "compose_batch": 2})
+    p2 = dry(n=0)
+    assert p2["n"] == 2 and p2["request"]["max_tokens"] == 2400
+    assert client.get("/api/dev/bench", headers=HV).json()["batch"] == 2
+
+    # Taste dials change the weights the brief shows.
+    before_landing, before_avoid = maestro.taste_weights("ada")
+    assert "Bossa nova -5" in [f"{n} {s:+d}" for n, s in before_avoid]
+    put({"dislike_weight": "\u22129"})                           # typed with a real minus sign
+    assert "Bossa nova -9" in [f"{n} {s:+d}" for n, s in maestro.taste_weights("ada")[1]]
+    assert "Bossa nova -9" in dry()["messages"][1]["content"]
+    put({"show_n": 1})
+    assert len(maestro.taste_weights("ada")[1]) == 1
+    put({"served_n": 1})
+    assert len(maestro.served_rotation("ada")) == 1
+    assert "Ambient" in [n for n, _ in before_landing]                           # earned by replays
+    put({"like_weight": 12, "show_n": 8, "replay_weight": 0})
+    assert "Ambient" not in [n for n, _ in maestro.taste_weights("ada")[0]]       # replays now worth nothing
+    assert dials["like_weight"]["max"] == 20
+
+    # Forgiving input: commas, unicode minus, m:ss, out-of-range values clamp, unknown or unreadable values change nothing.
+    assert put({"compose_temperature": "0,7"})["groups"][0]["knobs"][0]["value"] == 0.7
+    assert put({"compose_temperature": 99})["groups"][0]["knobs"][0]["value"] == 1.5
+    assert put({"song_seconds": "3:30"}) and tuning.get("song_seconds") == 210
+    assert put({"skip_under_s": "42"}) and tuning.get("skip_under_s") == 40      # snaps to the 5 s step
+    put({"like_weight": 3, "compose_temperature": "loud"}, 400)
+    assert tuning.get("like_weight") == 12                                         # all or nothing
+    put({"warp_drive": 9}, 400)
+
+    # Song shape: tempo window, key and length reach the brief, the caption and the render request.
+    put({"bpm_range": [80, 100], "song_key": "a min"})
+    assert tuning.get("song_key") == "A minor" and tuning.get("bpm_range") == [80, 100]
+    brief = dry()["messages"][1]["content"]
+    assert "between 80 and 100 BPM" in brief and "A minor" in brief and "about 3:30" in brief
+    assert maestro.enforce_shape("Warm trio, brushed drums, 140 BPM, instrumental") == "Warm trio, brushed drums, 100 BPM, instrumental, in A minor"
+    got = maestro.normalize({"title": "T", "caption": "Dusty lo-fi beat with felt piano and soft tape hiss, 60 BPM", "lyrics": "[Verse 1]\nhello there"},
+                            {"vocals": True, "genres": []})
+    assert "80 BPM" in got["caption"] and "A minor" in got["caption"]
+    rb = scheduler.cluster.render_body("ada", {"caption": "c", "lyrics": "", "art": ""}, 7)
+    assert rb["duration"] == 210
+    put({"song_seconds": 0, "bpm_range": [40, 200], "song_key": ""})
+    assert "duration" not in scheduler.cluster.render_body("ada", {"caption": "c", "lyrics": "", "art": ""}, 7)
+    assert not any(x in dry()["messages"][1]["content"] for x in ("BPM.", "Key:", "Length:"))
+
+    # Genre limit, mood length, hue and seed.
+    put({"genre_limit": 2})
+    assert db.norm_genres(["Pop", "Jazz", "Rock"]) == ["Jazz", "Rock"]
+    assert client.get("/api/dev/bench", headers=HV).json()["limits"]["genres"] == 2
+    put({"mood_chars": 10})
+    assert dry(mood="a very long poetic mood")["state"]["mood"] == "a very lon"
+    put({"hue": 200, "seed": 4242})
+    assert maestro.hue_for("Jazz", "Any") == 200 and tuning.pick_seed() == 4242
+    assert scheduler.cluster.art_body("a lighthouse")["seed"] == 4242
+    put({"hue": -1, "seed": 0})
+    assert maestro.hue_for("Metal", "Any") == 0 and 0 <= tuning.pick_seed() < 2**31
+
+    # Sound: the art request carries size and effort only when they moved, and the saved cover size is a dial.
+    assert set(scheduler.cluster.art_body("x")) == {"prompt", "seed"}
+    put({"art_size": 512, "art_steps": 2})
+    assert {k: v for k, v in scheduler.cluster.art_body("x").items() if k in ("size", "steps")} == {"size": 512, "steps": 2}
+    import io  # noqa: E402
+    from PIL import Image  # noqa: E402
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), "#c86").save(buf, "PNG")
+    put({"cover_px": 300})
+    from app import art  # noqa: E402
+    assert Image.open(io.BytesIO(art.normalize(buf.getvalue()))).size == (300, 300)
+
+    # Toggles and worker hints reach the running station without a restart.
+    put({"embed": False, "art": False, "align": False})
+    assert (tuning.get("embed"), tuning.get("art"), tuning.get("align")) == (False, False, False)
+    assert asyncio_run(scheduler.cluster.semantic("ada", {})) is None
+    put({"affinity": {"compose": ["yolo"], "render_audio": ["supremacy", "yolo"], "embed": []}})
+    assert scheduler.cluster.registry.affinity == {"compose": ["yolo"], "render_audio": ["supremacy", "yolo"]}
+    put({"affinity": {"nap": ["yolo"]}}, 400)
+
+    # Hit recipe off removes only the craft block; the section-format and JSON rules always stay.
+    assert "HIT CRAFT" in dry()["messages"][0]["content"]
+    put({"hit_recipe": False})
+    sysmsg = dry()["messages"][0]["content"]
+    assert "HIT CRAFT" not in sysmsg and "Genre first, formula second" not in sysmsg
+    for rule in ("[Verse 1 - Soft Female Vocal, Piano Only]", "exactly one blank line between consecutive", "Reply with JSON only"):
+        assert rule in sysmsg
+    assert maestro.prompt_problems(sysmsg) == []
+
+    # The raw prompt: an edit that keeps the rules saves; one that drops them is refused until forced, and warns in plain words.
+    edited = maestro.SYSTEM + "\nAlways name the song after a fruit."
+    assert client.put("/api/dev/tuning/prompt", headers=HV, json={"text": edited}).json()["saved"] is True
+    assert dry()["messages"][0]["content"].endswith("fruit.") and tuning.system_override() == edited
+    assert [c["key"] for c in client.get("/api/dev/tuning", headers=HV).json()["changed"]][-1] == "system_prompt"
+    bad = "You are Maestro. Write songs. Reply in a friendly paragraph."
+    chk = client.post("/api/dev/tuning/prompt/check", headers=HV, json={"text": bad}).json()["problems"]
+    assert len(chk) == 4 and any("[Verse 1]" in c for c in chk) and any("JSON" in c for c in chk)
+    refused = client.put("/api/dev/tuning/prompt", headers=HV, json={"text": bad})
+    assert refused.status_code == 409 and refused.json()["saved"] is False and len(refused.json()["problems"]) == 4
+    assert tuning.system_override() == edited                                      # nothing was written
+    forced = client.put("/api/dev/tuning/prompt", headers=HV, json={"text": bad, "force": True}).json()
+    assert forced["saved"] is True and forced["state"]["system"]["problems"] and dry()["messages"][0]["content"] == bad
+    one = client.post("/api/dev/tuning/reset", headers=HV, json={"key": "system_prompt"}).json()
+    assert one["system"]["value"] == maestro.SYSTEM and not one["system"]["changed"]
+    assert tuning.get("hit_recipe") is False                                       # resetting the prompt left the other dials alone
+
+    # One dial back to its default, then everything.
+    assert client.post("/api/dev/tuning/reset", headers=HV, json={"key": "hit_recipe"}).json()["groups"][2]["knobs"][-1]["value"] is True
+    assert client.post("/api/dev/tuning/reset", headers=HV, json={"key": "warp_drive"}).status_code == 400
+    assert client.get("/api/dev/tuning", headers=HV).json()["changed"]
+    allback = client.post("/api/dev/tuning/reset", headers=HV, json={}).json()
+    assert allback["changed"] == [] and db.one("SELECT COUNT(*) n FROM maestro_settings")["n"] == 0
+    assert all(k["value"] == expect[k["key"]] for g in allback["groups"] for k in g["knobs"] if k["key"] in expect)
+    assert scheduler.cluster.registry.affinity == {}
+    p3 = dry()
+    assert p3["request"]["temperature"] == 0.95 and p3["messages"][0]["content"] == maestro.SYSTEM and p3["tuning"]["changed"] == []
+    assert p3["state"]["mood"] == ""
 
 print("api ok")

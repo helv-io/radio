@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS share_links (
   uses_left INTEGER
 );
 CREATE INDEX IF NOT EXISTS share_links_track ON share_links(track_id, kind);
+-- Maestro's control panel (/dev): one row per dial that differs from its default. See app/tuning.py.
+CREATE TABLE IF NOT EXISTS maestro_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated REAL NOT NULL
+);
 """
 
 MAX_GENRES = 4
@@ -174,7 +180,8 @@ def norm_list(v, limit: int = MAX_GENRES, length: int = 40) -> list[str]:
 
 
 def norm_genres(v) -> list[str]:
-    return norm_list(v, MAX_GENRES, 40)
+    from . import tuning   # the genre limit is a dial on /dev
+    return norm_list(v, int(tuning.get("genre_limit")), 40)
 
 
 def genre_label(gs: list[str]) -> str:

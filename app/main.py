@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, db, maestro, scheduler, share
+from . import __version__, audio, db, maestro, scheduler, share, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -231,7 +231,7 @@ def save_settings(b: Prefs, request: Request):
         s["genre"] = db.genre_label(gs)
         db.event(user, "genre", s["genre"])
     if b.mood is not None:
-        md = " ".join(b.mood.split())[:40]
+        md = " ".join(b.mood.split())[:int(tuning.get("mood_chars"))]
         retune |= md != s.get("mood")
         s["mood"] = md
         db.event(user, "mood", md)
@@ -686,7 +686,7 @@ def clean_user(name: str) -> str:
 
 
 def batch_cap() -> int:
-    return max(6, settings.compose_batch)
+    return max(6, int(tuning.get("compose_batch")))
 
 
 def listener_state(target: str, b: "Bench") -> dict:
@@ -695,7 +695,7 @@ def listener_state(target: str, b: "Bench") -> dict:
     if b.genres is not None:
         s["genres"] = db.norm_genres(b.genres)
         s["genre"] = db.genre_label(s["genres"])
-    s["mood"] = " ".join((b.mood or "").split())[:40]
+    s["mood"] = " ".join((b.mood or "").split())[:int(tuning.get("mood_chars"))]
     s["vocals"] = bool(b.vocals)
     s["energy"] = db.clip_text(b.energy or "", 120)
     s["scene"] = db.clip_text(b.scene or "", 120)
@@ -802,8 +802,8 @@ def dev_bench(request: Request, user: str = OWNER):
             "mood_read": s.get("mood_read") or "", "mood_reason": s.get("mood_reason") or "",
         },
         "genres": maestro.GENRES, "moods": maestro.MOODS,
-        "batch": settings.compose_batch, "batch_max": batch_cap(),
-        "limits": {"genres": db.MAX_GENRES, "instruments": INSTRUMENT_CAP},
+        "batch": int(tuning.get("compose_batch")), "batch_max": batch_cap(),
+        "limits": {"genres": int(tuning.get("genre_limit")), "instruments": INSTRUMENT_CAP},
         "composer": composer_public(c.composer_node()),
         "nodes": [{"name": n.name, "online": n.healthy, "available": n.available("render_audio"),
                    "capabilities": sorted(n.caps) if n.healthy else [],
@@ -818,7 +818,7 @@ async def dev_compose(b: Bench, request: Request):
     No audio, no settings write, nothing queued."""
     owner_only(request)
     target = clean_user(b.user)
-    n = max(1, min(batch_cap(), int(b.n or settings.compose_batch)))
+    n = max(1, min(batch_cap(), int(b.n or tuning.get("compose_batch"))))
     steer = " ".join((b.steer or "").split())[:300]
     s = listener_state(target, b)
     now = datetime.now(ZoneInfo(settings.tz))
@@ -869,7 +869,87 @@ async def dev_compose(b: Bench, request: Request):
         "tracks": [spec_card(sp, hints.get((sp.get("title") or "").lower())) for sp in specs],
         "error": error, "stand_in": stand_in,
         "plan": c.stash_plan(target, specs) if specs else None,
+        "tuning": {"changed": tuning.changed_list(), "hit_recipe": bool(tuning.get("hit_recipe"))},
     }
+
+
+def worker_rows() -> list[dict]:
+    return [{"name": n.name, "online": bool(n.healthy), "capabilities": sorted(n.caps) if n.healthy else []}
+            for n in cl().nodes]
+
+
+def apply_tuning() -> None:
+    """Dials that live inside running objects: tell them now. Everything else is read at the moment it is used."""
+    cl().registry.affinity = tuning.affinity()
+    cl().kick()
+
+
+def tuning_state() -> dict:
+    return tuning.state(worker_rows())
+
+
+class TuneSet(BaseModel):
+    values: dict
+
+
+class TuneReset(BaseModel):
+    key: str | None = None   # a dial, "system_prompt", or nothing for everything
+
+
+class TunePrompt(BaseModel):
+    text: str = ""
+    force: bool = False      # save even though the section-format or JSON rules are missing
+
+
+@app.get("/api/dev/tuning")
+def dev_tuning(request: Request):
+    owner_only(request)
+    return tuning_state()
+
+
+@app.put("/api/dev/tuning")
+def dev_tuning_set(b: TuneSet, request: Request):
+    """Save one or more dials. Takes effect on the next plan or song; nothing restarts."""
+    owner_only(request)
+    try:
+        tuning.set_many(b.values)
+    except KeyError as e:
+        raise HTTPException(400, f"No such dial: {e.args[0]}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    apply_tuning()
+    return tuning_state()
+
+
+@app.post("/api/dev/tuning/reset")
+def dev_tuning_reset(b: TuneReset, request: Request):
+    owner_only(request)
+    try:
+        tuning.reset(b.key)
+    except KeyError as e:
+        raise HTTPException(400, f"No such dial: {e.args[0]}")
+    apply_tuning()
+    return tuning_state()
+
+
+@app.post("/api/dev/tuning/prompt/check")
+def dev_tuning_check(b: TunePrompt, request: Request):
+    owner_only(request)
+    return {"problems": maestro.prompt_problems(b.text)}
+
+
+@app.put("/api/dev/tuning/prompt")
+def dev_tuning_prompt(b: TunePrompt, request: Request):
+    """Save Maestro's raw instructions. If the [Section] lyric format or the JSON-only reply rules are missing, nothing
+    is saved until the caller sends force=true (the page asks first)."""
+    owner_only(request)
+    if len(b.text) > 20000:
+        raise HTTPException(400, "That is longer than 20,000 characters.")
+    problems = maestro.prompt_problems(b.text) if b.text.strip() else []
+    if problems and not b.force:
+        return JSONResponse({"saved": False, "problems": problems}, status_code=409)
+    tuning.set_system(b.text)
+    return {"saved": True, "problems": problems, "state": tuning_state()}
 
 
 @app.post("/api/dev/render")
