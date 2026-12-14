@@ -46,11 +46,15 @@ Stdlib-only Python, one per GPU host, listening on `:8765` with a bearer token.
 
 ```
 GET  /health              node state, GPU memory, whether OpenBot is busy for someone else
-POST /generate            {caption, lyrics, seed} -> renders with acemusic, returns plan + file
+POST /generate            {caption, lyrics, seed, async, meta} -> async: 202 {job}; sync: renders and returns plan + file
+GET  /jobs/<job>          queued | running | done (result) | error
+GET  /jobs                every job still on the node, with the caller's meta (finished ones kept 6 h on disk)
 GET  /files/<job>.flac    fetch the render (DELETE to clean up)
 POST /compose             (shared-GPU node only) OpenAI-style chat request to OpenBot
 POST /release             unload ACE now
 ```
+
+Renders are durable: the orchestrator submits async jobs carrying the listener and Maestro's spec as `meta`, polls them, and on every health pass adopts any finished job nobody is waiting on. A redeploy of the orchestrator mid-render loses nothing; the song lands in the listener's queue when it finishes.
 
 - **cpu** (`worker/radio-worker.service`, system unit running as helvio): ACE with `--precision int8`.
   The RTX 2080 has no bf16, so the worker re-applies the fp16 language-model patch before every ACE start
