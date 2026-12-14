@@ -281,7 +281,14 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .lib-sort select{border:0;background:var(--soft);color:var(--ink);border-radius:999px;padding:8px 12px;font:600 14px/1.2 "Jakarta",system-ui,sans-serif;cursor:pointer;max-width:100%}
 #library-filters:not([hidden]){display:flex;flex-direction:column;gap:16px;margin:0 0 6px}
 #library-filters .group{margin-top:0}
-#library-filters .chips{flex-wrap:wrap}
+#library-filters .chips{flex-wrap:wrap;min-width:0}
+#library-filters .chip{max-width:100%;white-space:normal;text-align:left;overflow-wrap:anywhere}
+#library-filters .chip-rest{flex:1 0 100%;width:100%;max-width:100%;min-width:0}
+#library-filters .chip-rest[hidden]{display:none}
+#library-filters .chip-more{border-style:dashed;background:transparent;color:var(--muted);font-weight:600;gap:2px}
+#library-filters .chip-more svg{width:14px;height:14px;fill:currentColor;flex:none}
+#library-filters .chip-more[aria-expanded=true] svg{transform:rotate(180deg)}
+#library-filters .chip-more:hover{color:var(--ink)}
 .lib-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px 22px}
 .lib-count{margin:2px 0 8px;font-size:13px;font-weight:600;color:var(--muted)}
 .lib-count:empty{display:none}
@@ -294,7 +301,7 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .range-thumb[data-end=hi]{left:calc(16px + (100% - 32px) * var(--b))}
 .range-thumb::before{content:"";position:absolute;inset:-12px}
 .range-read,.range-note{margin:0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.range-thumb:focus-visible,#filters-toggle:focus-visible,#filters-clear:focus-visible,.lib-sort select:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.range-thumb:focus-visible,#filters-toggle:focus-visible,#filters-clear:focus-visible,.lib-sort select:focus-visible,#library-filters .chip:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 .hist-stats{margin:0 0 12px;font-size:14px;color:var(--muted)}
 .hist-stats:empty{display:none}
 .panel .day h2{font-family:"Fraunces",serif;font-size:20px;font-weight:600;color:var(--ink);letter-spacing:-.02em;margin:18px 0 6px}
