@@ -9,7 +9,7 @@ import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -307,9 +307,10 @@ def _one_edit(a: str, b: str) -> bool:
     return True
 
 
-def track_matches(q: str, title: str = "", artist: str = "", genre: str = "") -> bool:
+def track_matches(q: str, title: str = "", artist: str = "", genre: str = "",
+                  lyrics: str = "", caption: str = "", mood: str = "") -> bool:
     """Slightly fuzzy: case-insensitive tokens, substring, hyphen-insensitive, one typo per word."""
-    hay = " ".join(x for x in (title, artist, genre) if x).lower()
+    hay = " ".join(x for x in (title, artist, genre, lyrics, caption, mood) if x).lower()
     tokens = [t for t in (q or "").lower().split() if t][:8]
     if not tokens:
         return True
@@ -326,26 +327,201 @@ def track_matches(q: str, title: str = "", artist: str = "", genre: str = "") ->
     return True
 
 
-@app.get("/api/history")
-def history(request: Request, limit: int = 24, offset: int = 0, q: str = ""):
-    """The listener's whole library, newest activity first. A track with no plays sorts by when it was added.
-    `q` filters title, artist and genre with a light fuzzy match."""
+def split_genre(genre: str) -> list[str]:
+    """'lo-fi + Jazz' -> ['lo-fi', 'Jazz']. Blends are stored joined with ' + '."""
+    out = []
+    for part in re.split(r"\s*\+\s*", genre or ""):
+        part = " ".join(part.split())[:40]
+        if part:
+            out.append(part)
+    return out
+
+
+def _multi(values: list[str], limit: int = 12) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values or []:
+        g = " ".join(str(raw).split())[:40]
+        key = g.lower()
+        if g and key not in seen:
+            seen.add(key)
+            out.append(g)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _clamp_num(v: float | None, lo: float, hi: float) -> float | None:
+    if v is None:
+        return None
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    if n != n:  # NaN
+        return None
+    return max(lo, min(hi, n))
+
+
+# A few bpm / seconds of slack so a near miss still counts. The open ends of the
+# slider are omitted by the client, which is what keeps songs with no bpm in the list.
+BPM_SLACK = 4
+DUR_SLACK = 15
+
+_LIBRARY_SORTS = {
+    "newest": "t.created DESC, t.id DESC",
+    "oldest": "t.created ASC, t.id ASC",
+    "plays": "t.plays DESC, t.created DESC, t.id DESC",
+    "longest": "COALESCE(t.seconds, 0) DESC, t.created DESC",
+    "shortest": "CASE WHEN t.seconds IS NULL OR t.seconds <= 0 THEN 1 ELSE 0 END, t.seconds ASC, t.created DESC",
+    "az": "t.title COLLATE NOCASE ASC, t.id ASC",
+    "bpm": "t.bpm IS NULL OR t.bpm <= 0, t.bpm DESC, t.created DESC",
+}
+
+
+def listen_window(now: float, tz_min: int) -> tuple[float, float]:
+    """UTC timestamps for local midnight and the Monday that opens this local week."""
+    tz_min = max(-14 * 60, min(14 * 60, int(tz_min)))
+    shift = tz_min * 60
+    local = now + shift
+    today_local = local - (local % 86400)
+    weekday = (int(today_local // 86400) + 3) % 7  # Monday = 0; epoch was a Thursday
+    week_local = today_local - weekday * 86400
+    return today_local - shift, week_local - shift
+
+
+def _library_item(r: dict) -> dict:
+    return dict(track_json(r, r.get("source")), played_at=r.get("played_at"))
+
+
+@app.get("/api/library/facets")
+def library_facets(request: Request):
+    """Distinct genres and moods, plus the bpm and duration span, from this listener's songs."""
+    user = user_of(request)
+    rows = db.q("SELECT genre, mood, bpm, seconds FROM tracks WHERE user=?", user)
+    genres: dict[str, str] = {}
+    moods: dict[str, str] = {}
+    bpms: list[int] = []
+    secs: list[float] = []
+    for r in rows:
+        for part in split_genre(r.get("genre") or ""):
+            genres.setdefault(part.lower(), part)
+        mood = " ".join((r.get("mood") or "").split())
+        if mood:
+            moods.setdefault(mood.lower(), mood)
+        if r.get("bpm"):
+            bpms.append(int(r["bpm"]))
+        if r.get("seconds"):
+            secs.append(float(r["seconds"]))
+    return {
+        "genres": [genres[k] for k in sorted(genres)],
+        "moods": [moods[k] for k in sorted(moods)],
+        "bpm": {"min": min(bpms), "max": max(bpms)} if bpms else None,
+        "seconds": {"min": int(min(secs)), "max": int(max(secs) + 0.999)} if secs else None,
+    }
+
+
+@app.get("/api/library")
+def library(
+    request: Request,
+    limit: int = 24,
+    offset: int = 0,
+    q: str = "",
+    genres: list[str] = Query(default=[]),
+    moods: list[str] = Query(default=[]),
+    bpm_min: float | None = None,
+    bpm_max: float | None = None,
+    dur_min: float | None = None,
+    dur_max: float | None = None,
+    voice: str = "all",
+    rating: str = "all",
+    sort: str = "newest",
+):
+    """The listener's songs, one row each, filterable and sortable. Newest added is the default order.
+    `q` matches title, artist, genre, lyrics, caption and mood, with the same light fuzzy match as before.
+    Genre chips match a blend if any part of it ('lo-fi + Jazz') is selected. Narrowing BPM or duration
+    drops songs that have no value there; leaving the slider at its ends does not send those params."""
     user = user_of(request)
     limit, offset = min(100, max(1, limit)), max(0, offset)
-    rows = db.q("""SELECT t.*, p.ts played_at, p.source
+    where = ["t.user=?"]
+    args: list = [user]
+    picked_genres = _multi(genres)
+    bpm_lo, bpm_hi = _clamp_num(bpm_min, 0, 400), _clamp_num(bpm_max, 0, 400)
+    if bpm_lo is not None and bpm_hi is not None and bpm_lo > bpm_hi:
+        bpm_lo, bpm_hi = bpm_hi, bpm_lo
+    if bpm_lo is not None or bpm_hi is not None:
+        where.append("t.bpm IS NOT NULL AND t.bpm > 0 AND t.bpm BETWEEN ? AND ?")
+        args.extend([(0 if bpm_lo is None else bpm_lo) - BPM_SLACK, (400 if bpm_hi is None else bpm_hi) + BPM_SLACK])
+    dur_lo, dur_hi = _clamp_num(dur_min, 0, 36000), _clamp_num(dur_max, 0, 36000)
+    if dur_lo is not None and dur_hi is not None and dur_lo > dur_hi:
+        dur_lo, dur_hi = dur_hi, dur_lo
+    if dur_lo is not None or dur_hi is not None:
+        where.append("t.seconds IS NOT NULL AND t.seconds > 0 AND t.seconds BETWEEN ? AND ?")
+        args.extend([(0 if dur_lo is None else dur_lo) - DUR_SLACK, (36000 if dur_hi is None else dur_hi) + DUR_SLACK])
+    if voice == "vocals":
+        where.append("t.instrumental=0")
+    elif voice == "instrumental":
+        where.append("t.instrumental=1")
+    if rating == "liked":
+        where.append("t.rating>0")
+    elif rating == "disliked":
+        where.append("t.rating<0")
+    elif rating == "unrated":
+        where.append("t.rating=0")
+    order = _LIBRARY_SORTS.get(sort, _LIBRARY_SORTS["newest"])
+    rows = db.q(f"""SELECT t.*, p.ts played_at, p.source
                    FROM tracks t
                    LEFT JOIN plays p ON p.id = (
                        SELECT p2.id FROM plays p2
                        WHERE p2.track_id = t.id AND p2.user = t.user
                        ORDER BY p2.ts DESC, p2.id DESC LIMIT 1)
-                   WHERE t.user=?
-                   ORDER BY COALESCE(p.ts, t.created) DESC""", user)
-    q = q.strip()[:80]
+                   WHERE {' AND '.join(where)}
+                   ORDER BY {order}""", *args)
+    want_genres = {g.lower() for g in picked_genres}
+    want_moods = {m.lower() for m in _multi(moods)}
+    if want_genres or want_moods:
+        kept = []
+        for r in rows:
+            if want_genres and not ({p.lower() for p in split_genre(r.get("genre") or "")} & want_genres):
+                continue
+            if want_moods and (r.get("mood") or "").strip().lower() not in want_moods:
+                continue
+            kept.append(r)
+        rows = kept
+    q = q.strip()[:120]
     if q:
-        rows = [r for r in rows if track_matches(q, r.get("title") or "", r.get("user") or "", r.get("genre") or "")]
+        rows = [r for r in rows if track_matches(
+            q, r.get("title") or "", r.get("user") or "", r.get("genre") or "",
+            r.get("lyrics") or "", r.get("caption") or "", r.get("mood") or "")]
     page = rows[offset:offset + limit]
-    return {"total": len(rows), "offset": offset, "limit": limit,
-            "items": [dict(track_json(r, r["source"]), played_at=r["played_at"]) for r in page]}
+    return {"total": len(rows), "offset": offset, "limit": limit, "items": [_library_item(r) for r in page]}
+
+
+@app.get("/api/history")
+def history(request: Request, limit: int = 40, offset: int = 0, tz: int = 0):
+    """The listen log: one row per play, newest first, joined to the song.
+    `tz` is minutes east of UTC (the same sign as Date#getTimezoneOffset negated) so today/week
+    follow the listener's calendar. `today` and `week` count plays, including replays."""
+    user = user_of(request)
+    limit, offset = min(100, max(1, limit)), max(0, offset)
+    today_start, week_start = listen_window(time.time(), tz)
+    total = db.one("""SELECT COUNT(*) n FROM plays p
+                      JOIN tracks t ON t.id=p.track_id AND t.user=p.user
+                      WHERE p.user=?""", user)["n"]
+    today_n = db.one("""SELECT COUNT(*) n FROM plays p
+                        JOIN tracks t ON t.id=p.track_id AND t.user=p.user
+                        WHERE p.user=? AND p.ts>=?""", user, today_start)["n"]
+    week_n = db.one("""SELECT COUNT(*) n FROM plays p
+                       JOIN tracks t ON t.id=p.track_id AND t.user=p.user
+                       WHERE p.user=? AND p.ts>=?""", user, week_start)["n"]
+    rows = db.q("""SELECT p.id AS play_id, p.ts AS played_at, p.source AS play_source, t.*
+                   FROM plays p
+                   JOIN tracks t ON t.id=p.track_id AND t.user=p.user
+                   WHERE p.user=?
+                   ORDER BY p.ts DESC, p.id DESC
+                   LIMIT ? OFFSET ?""", user, limit, offset)
+    items = [dict(track_json(r, r["play_source"]), played_at=r["played_at"], play_id=r["play_id"]) for r in rows]
+    return {"total": total, "offset": offset, "limit": limit, "today": today_n, "week": week_n, "items": items}
 
 
 @app.get("/api/steers")
