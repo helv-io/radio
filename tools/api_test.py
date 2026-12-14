@@ -126,16 +126,53 @@ with TestClient(app) as client:
     assert state["settings"]["scene"] == "Sunday kitchen"
     assert state["mp3_bitrate"] == "320k"
     text = maestro.taste_brief("ada", state["settings"])
-    assert "Favorites by repeat plays" in text
-    fav = text.split("Favorites by repeat plays", 1)[1].split("Songs they DISLIKED", 1)[0]
-    assert "Evening Tide [Ambient] (3 plays): cap" in fav
+    assert "Styles landing well" in text and "Ambient +2" in text and "mood warm +2" in text
+    assert "Styles NOT landing" not in text and "Favorites by repeat plays" not in text
+    assert "Songs they LIKED" not in text and "The genre above is pinned" in text
+    served = text.split("Just served, back-to-back", 1)[1].split("Already played", 1)[0]
+    assert served.index("Ambient") < served.index("Folk") < served.index("Jazz") < served.index("Bossa nova")
     db.ex("UPDATE tracks SET plays=9, rating=-1 WHERE id=?", "t1")
     db.ex("UPDATE tracks SET plays=1 WHERE id=?", "t2")
     weighed = maestro.taste_brief("ada", state["settings"])
-    fav = weighed.split("Favorites by repeat plays", 1)[1].split("Songs they DISLIKED", 1)[0]
-    assert "Evening Tide [Ambient] (3 plays): cap" in fav
-    assert "Saltwater" not in fav and "Kitchen Radio" not in fav
-    assert "Favorites by repeat plays" not in maestro.taste_brief("bob", {})
+    landing = weighed.split("Styles landing well", 1)[1].split("Styles NOT landing", 1)[0]
+    avoid = weighed.split("Styles NOT landing", 1)[1].split("Just served", 1)[0]
+    assert "Ambient +2" in landing and "Jazz" not in landing
+    assert "Saltwater" not in landing and "Kitchen Radio" not in landing
+    assert "Bossa nova -5" in avoid and "mood warm -3" in avoid
+    bob = maestro.taste_brief("bob", {})
+    assert "Favorites by repeat plays" not in bob and "Styles landing well" not in bob
+    assert "New listener with no history yet" in bob and "Pop / warm" in bob
+    assert "The genre is pinned" in maestro.messages("ada", state["settings"], 3)[1]["content"]
+    assert "distinct genre and a distinct mood" in maestro.messages("bob", {}, 3)[1]["content"]
+    assert "[Verse 1 - Soft Female Vocal, Piano Only]" in maestro.SYSTEM
+    assert "exactly one blank line between consecutive" in maestro.SYSTEM
+
+    add("cara", "c1", "Harbor", "Sea Shanty", 1)
+    add("cara", "c2", "Dust", "Lo-fi + Jazz", 2)
+    add("cara", "c3", "Noon", "Pop", 3)
+    add("cara", "c4", "Lantern", "Folk", 4)
+    db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Hype", -1, 9, "c1")
+    db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Cozy", 1, 5, "c2")
+    db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Happy", 0, 4, "c3")
+    db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Melancholy", 0, 1, "c4")
+    db.event("cara", "skip", "90", "c1")
+    db.event("cara", "skip", "10", "c3")
+    db.event("cara", "skip", "8", "c4")
+    assert maestro.taste_weights("cara") == (
+        [("Jazz", 8), ("Lo-fi", 8), ("mood Cozy", 8), ("mood Happy", 2), ("Pop", 2)],
+        [("mood Hype", -5), ("Sea Shanty", -5), ("Folk", -1), ("mood Melancholy", -1)],
+    )
+    cara = maestro.taste_brief("cara", {})
+    assert "Jazz +8, Lo-fi +8, mood Cozy +8, mood Happy +2, Pop +2" in cara
+    assert "mood Hype -5, Sea Shanty -5, Folk -1, mood Melancholy -1" in cara
+    flavor = cara.split("for flavor only", 1)[1].split("Just served", 1)[0]
+    assert "Dust [Lo-fi + Jazz]" in flavor and "Harbor" not in flavor and "Noon" not in flavor
+    just = cara.split("Just served, back-to-back", 1)[1].split("Already played", 1)[0]
+    assert just.index("Folk / Melancholy") < just.index("Pop / Happy")
+    assert just.index("Lo-fi + Jazz / Cozy") < just.index("Sea Shanty / Hype")
+    assert "Go sideways" in cara
+    both = maestro.messages("cara", {"genres": ["Jazz"], "mood": "Cozy"}, 2)[1]["content"]
+    assert "Genre and mood are pinned" in both
     replayed = client.post("/api/replay", json={"track_id": "t5"}).json()
     assert replayed["plays"] == 4 and replayed["source"] == "replay"
     assert "Soft and easy" in text and "Sunday kitchen" in text and "The 70s" in text
