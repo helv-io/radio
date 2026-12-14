@@ -117,6 +117,20 @@ playing keeps streaming.
 Push a `vX.Y.Z` tag. GitHub Actions builds `ghcr.io/helv-io/radio` (`vX.Y.Z`, `X.Y.Z`, `latest`), and the Komodo
 stack on cpu auto-updates from `latest`.
 
+## Maestro's control panel (/dev)
+
+`/dev` (owner only, behind Authelia) is where every tunable lives: creativity (temperatures, batch size, room per song), the
+taste engine (like, dislike, replay and skip weights, how many styles Maestro is shown, look-alike hints), song shape (length,
+tempo window, key, genre blend limit, mood length, the hit-song recipe), sound and placement (cover art on/off and size,
+fixed seed, cover colour, which worker you prefer for each job) and station rhythm (buffer, rest time). Each dial has a plain
+note on what turning it up or down does. Maestro's raw SYSTEM prompt is editable too, with reset-to-default; it warns (and asks)
+before saving a prompt that drops the bracketed `[Section]` lyric format or the JSON-only reply.
+
+Dials save as you move them into the `maestro_settings` table in `radio.db` (created on first start, so an existing database
+migrates itself) and override the env/config defaults on the very next plan or song: no restart. A dial set back to its default
+deletes its row, so env changes flow through again. The "Try it" form on the same page runs the production compose path with the
+dials as they are. Code: `app/tuning.py` (dials, defaults, plain-English notes, validation), `app/static/tune.js` (the panel).
+
 ## Local development
 
 ```sh

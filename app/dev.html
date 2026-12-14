@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Maestro's bench · helv.io Radio</title>
+<title>Maestro's control panel · helv.io Radio</title>
 <meta name="theme-color" content="#f7efe6">
 <script>
 (function () {
@@ -16,7 +16,7 @@
   document.querySelector('meta[name="theme-color"]').content = dark ? "#1d1613" : "#f7efe6";
 })();
 </script>
-<meta name="description" content="Try a listener's state and see the plan Maestro would write.">
+<meta name="description" content="Every dial on Maestro, and a live preview of the plan it would write.">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
@@ -47,10 +47,31 @@
     </div>
   </header>
 
-  <h1>Maestro's bench</h1>
-  <p class="bench-lead">Type a listener's state and run the same plan the station runs. You get the brief, the reply, and every song Maestro handed back. Nothing is written down unless you ask to record one.</p>
+  <h1>Maestro's control panel</h1>
+  <p class="bench-lead">Every dial the station has, each with a plain note on what it does and what happens when you turn it up or down. A change saves the moment you make it and applies to the very next song, with no restart. The small arrow beside a dial puts it back.</p>
   <p id="studio" class="studio"></p>
 
+  <nav class="jump" aria-label="Jump to a section">
+    <a class="btn" href="#sec-creativity">Creativity</a>
+    <a class="btn" href="#sec-taste">Taste</a>
+    <a class="btn" href="#sec-shape">Song shape</a>
+    <a class="btn" href="#sec-sound">Sound</a>
+    <a class="btn" href="#sec-station">Station</a>
+    <a class="btn" href="#sec-raw">Instructions</a>
+    <a class="btn" href="#sec-try">Try it</a>
+  </nav>
+  <div class="bench-card tune-bar">
+    <p id="tune-count" class="tune-count" role="status">Loading the dials…</p>
+    <button type="button" id="reset-all" class="btn" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+      Reset all to defaults
+    </button>
+  </div>
+
+  <div id="tune"></div>
+
+  <h2 id="sec-try" class="try-head">Try it with these dials</h2>
+  <p class="bench-note try-note">Pick a listener's state and run the same plan the station would run, using the dials above exactly as they are now. You get the brief, the reply, and every song Maestro handed back. Nothing is written down unless you ask to record one.</p>
   <form id="bench-form" class="bench-card">
     <div class="group">
       <h2><label for="user">Listener</label></h2>
@@ -143,7 +164,19 @@
     </div>
   </div>
 </dialog>
+<dialog id="ask" class="sheet" aria-labelledby="ask-title">
+  <div class="sheet-card">
+    <h2 id="ask-title">Are you sure?</h2>
+    <p id="ask-copy"></p>
+    <ul id="ask-list" class="ask-list" hidden></ul>
+    <div class="sheet-actions">
+      <button type="button" id="ask-cancel" class="sheet-cancel">Cancel</button>
+      <button type="button" id="ask-go" class="sheet-go">Yes</button>
+    </div>
+  </div>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/static/dev.js" defer></script>
+<script src="/static/tune.js" defer></script>
 </body>
 </html>

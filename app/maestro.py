@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import logging
 
-from . import db
+from . import db, tuning
 from .config import settings
 
 log = logging.getLogger("radio.maestro")
@@ -117,6 +117,45 @@ animals or small distant figures, no close-up faces; never text, letters, titles
 "caption": str, "lyrics": str}]}"""
 
 
+HIT_START = "HIT CRAFT (vocal songs)."
+HIT_END = "INSTRUMENTAL songs:"
+
+
+def strip_hit_recipe(text: str) -> str:
+    """The prompt without the HIT CRAFT block (the hit-recipe dial). Text without those markers is returned as is."""
+    i = text.find(HIT_START)
+    j = text.find(HIT_END, i) if i >= 0 else -1
+    return text if i < 0 or j < 0 else text[:i] + text[j:]
+
+
+def system_text() -> str:
+    """The instructions as saved: the edited prompt from /dev, or the built-in SYSTEM. Before the hit-recipe dial."""
+    return tuning.system_override() or SYSTEM
+
+
+def system_prompt() -> str:
+    """What Maestro is actually sent: system_text(), minus the hit recipe when that dial is off."""
+    text = system_text()
+    return text if tuning.get("hit_recipe") else strip_hit_recipe(text)
+
+
+def prompt_problems(text: str) -> list[str]:
+    """Plain-English warnings when a prompt would lose the bracketed [Section] lyric format or the JSON-only reply."""
+    out = []
+    if not re.search(r"\[(?:Verse|Chorus|Intro)[^\]\n]*\]", text):
+        out.append("It no longer shows the bracketed section tags, such as [Verse 1] and [Chorus]. "
+                   "Songs may come back without them, and the lyric syncing relies on them.")
+    if not re.search(r"own line", text, re.I):
+        out.append("It no longer says each section tag must sit on its own line.")
+    if not re.search(r"blank line", text, re.I):
+        out.append("It no longer asks for exactly one blank line between sections.")
+    if not re.search(r"JSON only", text, re.I):
+        out.append("It no longer says to reply with JSON only. The station cannot read a reply with chatter around it.")
+    elif '"tracks"' not in text or '"lyrics"' not in text or '"caption"' not in text:
+        out.append("The JSON shape is incomplete: the reply needs a tracks list in which each song has a title, caption and lyrics.")
+    return out
+
+
 def listener_wishes(s: dict) -> list[str]:
     """Turn the personal answers into lines for the song brief. Empty answers add nothing."""
     lines = []
@@ -138,15 +177,38 @@ def listener_wishes(s: dict) -> list[str]:
     return lines
 
 
+def shape_lines() -> list[str]:
+    """Brief lines for the Song shape dials. At their defaults they add nothing, so the brief is unchanged."""
+    lines = []
+    lo, hi = tuning.get("bpm_range")
+    if (lo, hi) != (tuning.BPM_MIN, tuning.BPM_MAX):
+        lines.append(f"Tempo: every song must sit between {lo} and {hi} BPM. Say the BPM in the caption.")
+    if tuning.get("song_key"):
+        lines.append(f"Key: write every song in {tuning.get('song_key')} and name the key in the caption.")
+    secs = int(tuning.get("song_seconds"))
+    if secs:
+        lines.append(f"Length: aim for songs of about {secs // 60}:{secs % 60:02d}. Size the lyrics to fit "
+                     f"(about {max(40, round(secs * 1.1))} words if sung) and plan the sections for that length.")
+    return lines
+
+
+def enforce_shape(caption: str) -> str:
+    """Hold the caption to the tempo window and key dial: a BPM outside the window moves to the nearest edge."""
+    lo, hi = tuning.get("bpm_range")
+    if (lo, hi) != (tuning.BPM_MIN, tuning.BPM_MAX):
+        caption = re.sub(r"(\d{2,3})(\s*BPM)", lambda m: f"{min(hi, max(lo, int(m.group(1))))}{m.group(2)}", caption, flags=re.I)
+        if not re.search(r"\d{2,3}\s*BPM", caption, re.I):
+            caption = f"{caption.rstrip('. ')}, {(lo + hi) // 2} BPM"
+    key = tuning.get("song_key")
+    if key and key.lower() not in caption.lower():
+        caption = f"{caption.rstrip('. ')}, in {key}"
+    return caption
+
+
 def _ago(ts: float) -> str:
     m = int((time.time() - ts) / 60)
     return f"{m} min ago" if m < 120 else f"{m // 60} h ago" if m < 2880 else f"{m // 1440} days ago"
 
-
-LIKE_W, DISLIKE_W = 5, -5
-PLAY_W, PLAY_CAP = 1, 3
-SKIP_W, SKIP_UNDER_S = -1, 40
-SERVED_N, SHOW_N = 8, 8
 
 _GENRE_CANON = {g.lower(): g for g in GENRES}
 _MOOD_CANON = {m.lower(): m for m in MOODS}
@@ -171,12 +233,17 @@ def _weight_line(pairs: list[tuple[str, int]]) -> str:
 def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
     """Net pull per normalized genre and per mood. Returns (landing, avoid), strongest first.
 
-    Like +5, dislike -5. Each replay after the first play is +1, and only PLAY_CAP of those
+    Defaults: like +5, dislike -5. Each replay after the first play is +1, and only 3 of those
     count, so one song on repeat tops out at +3 and stays below a like. The first play is the
     station serving the song, so it adds nothing; replays of a disliked track add nothing too.
     A skip under 40 seconds is -1. A blend credits each genre with the track's full score.
-    Moods use the same numbers and are labeled "mood ...". The strongest SHOW_N of each side.
+    Moods use the same numbers and are labeled "mood ...". The strongest 8 of each side.
+    Every number is a dial on /dev (tuning.py) and is read here on each call.
     """
+    like_w, dislike_w = int(tuning.get("like_weight")), int(tuning.get("dislike_weight"))
+    play_w, play_cap = int(tuning.get("replay_weight")), int(tuning.get("replay_cap"))
+    skip_w, skip_under = int(tuning.get("skip_weight")), float(tuning.get("skip_under_s"))
+    show_n = int(tuning.get("show_n"))
     scores: dict[str, int] = {}
     labels: dict[str, str] = {}
 
@@ -198,17 +265,17 @@ def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int
 
     for t in db.q("SELECT genre, mood, rating, plays FROM tracks WHERE user=?", user):
         rating, plays = int(t["rating"] or 0), int(t["plays"] or 0)
-        delta = LIKE_W if rating > 0 else DISLIKE_W if rating < 0 else 0
+        delta = like_w if rating > 0 else dislike_w if rating < 0 else 0
         if rating >= 0 and plays > 1:
-            delta += PLAY_W * min(plays - 1, PLAY_CAP)
+            delta += play_w * min(plays - 1, play_cap)
         credit(t["genre"], t["mood"], delta)
     for t in db.q("""SELECT t.genre, t.mood FROM events e JOIN tracks t ON t.id=e.track_id
                      WHERE e.user=? AND e.kind='skip' AND CAST(e.value AS REAL) < ?""",
-                  user, SKIP_UNDER_S):
-        credit(t["genre"], t["mood"], SKIP_W)
+                  user, skip_under):
+        credit(t["genre"], t["mood"], skip_w)
     landing = sorted(((labels[k], v) for k, v in scores.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))
     avoid = sorted(((labels[k], v) for k, v in scores.items() if v < 0), key=lambda it: (it[1], it[0].lower()))
-    return landing[:SHOW_N], avoid[:SHOW_N]
+    return landing[:show_n], avoid[:show_n]
 
 
 def _served_bit(genre: str, mood: str) -> str:
@@ -224,9 +291,9 @@ def clock_line(user: str, now: datetime) -> str:
 
 
 def served_rotation(user: str) -> list[str]:
-    """Newest SERVED_N genre/mood pairs, in the order the brief tells Maestro not to repeat."""
+    """Newest few genre/mood pairs (8 by default), in the order the brief tells Maestro not to repeat."""
     bits = []
-    for t in db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, SERVED_N):
+    for t in db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, int(tuning.get("served_n"))):
         bit = _served_bit(t["genre"], t["mood"])
         if bit:
             bits.append(bit)
@@ -276,6 +343,7 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
     else:
         lines.append("Mood: not set; infer it.")
     lines += listener_wishes(s)
+    lines += shape_lines()
     if s.get("mood_read"):
         lines.append(f"Your last read of their mood: {s['mood_read']}.")
     if steers:
@@ -334,7 +402,7 @@ def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datet
         ask = (f"\n\nPlan the next {n} songs. Make each of the {n} a distinct genre and a distinct mood. "
                f"Do not cluster on one style unless the newest steer asks for it.")
     return [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": system_prompt()},
         {"role": "user", "content": taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask},
     ]
 
@@ -348,6 +416,9 @@ def clean_title(t: str) -> str:
 
 
 def hue_for(genre: str, title: str, hue=None, mood: str = "") -> int:
+    fixed = int(tuning.get("hue"))   # the cover-colour dial: -1 lets Maestro pick
+    if fixed >= 0:
+        return fixed
     if isinstance(hue, (int, float)) and 0 <= hue < 360:
         return int(hue)
     for k, v in MOOD_HUES.items():
@@ -496,6 +567,7 @@ def normalize(raw: dict, s: dict) -> dict | None:
             caption += " Instrumental, no vocals."
     elif not re.search(r"^[^\[\n].+", lyrics, re.M):
         return None  # vocal song without any sung line
+    caption = enforce_shape(caption)
     title = clean_title(str(raw.get("title") or ""))
     picked = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     genre = str(raw.get("genre") or db.genre_label(picked)).strip()[:40]

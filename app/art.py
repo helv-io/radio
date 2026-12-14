@@ -13,8 +13,10 @@ import re
 
 from PIL import Image, ImageFilter
 
+from . import tuning
+
 ENGINE = "SDXL-Turbo (stable-diffusion.cpp)"
-SIZE = 1000          # what audio.py embeds and serves
+SIZE = 1000          # default of the saved-cover dial on /dev (tuning.py): what audio.py embeds and serves
 
 # Words that make SDXL paint lettering onto the image: never put them in a prompt.
 _TEXTY = ("album cover", "cover art", "poster", "title", "logo", "typography", "lettering", "text", "words",
@@ -114,10 +116,11 @@ instruments-on-a-plain-background clichés. No artist or brand names."""
 
 
 def normalize(png: bytes) -> bytes:
-    """Worker output (768 px) -> the 1000 px PNG audio.py embeds and serves."""
+    """Worker output (768 px) -> the PNG (1000 px by default) audio.py embeds and serves."""
     img = Image.open(io.BytesIO(png)).convert("RGB")
-    if img.size != (SIZE, SIZE):
-        img = img.resize((SIZE, SIZE), Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=1.2, percent=40, threshold=2))
+    size = int(tuning.get("cover_px"))
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=1.2, percent=40, threshold=2))
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     return buf.getvalue()

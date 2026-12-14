@@ -389,3 +389,66 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
   .range input[type=range]::-webkit-slider-thumb{width:28px;height:28px;margin-top:-11px}
   .range input[type=range]::-moz-range-thumb{width:28px;height:28px}
 }
+
+/* Maestro's control panel (/dev): dials, each with a plain note. Surfaces, chips and sliders are the station's own. */
+.jump{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}
+.jump .btn{padding:6px 14px;font-weight:500}
+.tune-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px}
+.tune-count{margin:0;font-size:15px;color:var(--ink)}
+.bench .btn:disabled{opacity:.5;cursor:default}
+.bench-card[id],.try-head{scroll-margin-top:16px}
+.try-head{font-family:"Fraunces",serif;font-weight:600;font-size:26px;letter-spacing:-.02em;margin:36px 0 4px;color:var(--ink)}
+.try-note{max-width:62ch;margin:0 0 4px}
+.knob{padding:18px 0 4px;border-top:1.5px solid var(--line)}
+.knob:first-of-type{border-top:0;padding-top:10px}
+.knob-head{display:flex;align-items:center;gap:10px}
+.knob-label{margin:0;font:600 16px/1.3 "Jakarta",system-ui,sans-serif;color:var(--ink)}
+.knob-read{margin-left:auto;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em;color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.knob-reset{flex:none;width:32px;height:32px;border:0;border-radius:50%;background:var(--soft);color:var(--ink);display:grid;place-items:center;padding:0}
+.knob-reset:hover{background:var(--coral-soft);color:var(--coral-ink)}
+.knob-reset[hidden]{display:none}
+.knob-reset svg{width:18px;height:18px}
+.knob-help{margin:4px 0 12px;font-size:15px;color:var(--ink);max-width:68ch}
+.knob-effect,.knob-default{margin:10px 0 0;font-size:13px;color:var(--muted);max-width:68ch}
+.knob-default{margin-top:4px}
+.knob-effect b{font-weight:600;color:var(--ink)}
+.knob-ctl{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.knob-ctl[hidden]{display:none}
+.knob-ctl .range{flex:1 1 220px;min-width:0;margin:0}
+.knob-auto{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.knob-auto .knob-ctl{width:100%}
+.num-in{width:96px;border:1.5px solid var(--line);border-radius:999px;background:var(--field);padding:8px 14px;font-size:16px;text-align:right;font-variant-numeric:tabular-nums;outline:0;transition:border-color .2s,box-shadow .2s}
+.num-in:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.range-wrap .range-track{flex:1 1 260px;min-width:0}
+.knob-key{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.knob-key .seg[hidden]{display:none}
+.knob-jobs{display:flex;flex-direction:column;gap:14px}
+.job-name{margin:0 0 6px;font-size:14px;font-weight:600;color:var(--ink)}
+.hue-dot{width:28px;height:28px;border-radius:50%;flex:none;display:inline-block;box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.12)}
+.sys{display:block;width:100%;min-height:320px;resize:vertical;border:1.5px solid var(--line);border-radius:20px;background:var(--field);color:var(--ink);padding:14px 16px;font:12.5px/1.55 ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;outline:0;transition:border-color .2s,box-shadow .2s}
+.sys:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.sys-state{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--ink)}
+.warn{margin-top:12px;border-radius:18px;background:var(--coral-soft);color:var(--ink);padding:14px 16px}
+.warn[hidden]{display:none}
+.warn-head{margin:0 0 6px;display:flex;align-items:center;gap:8px;font-weight:600;color:var(--coral-ink)}
+.warn-head svg{width:20px;height:20px;flex:none}
+.warn ul{margin:0;padding-left:20px;font-size:14px}
+.warn li{margin:2px 0}
+.warn-foot{margin:8px 0 0;font-size:13px;color:var(--muted)}
+.ask-list{margin:0 0 6px;padding-left:20px;font-size:14px;color:var(--ink)}
+.ask-list[hidden]{display:none}
+.dials-used{margin:0;padding-left:20px;font-size:14px}
+.dials-used li{margin:3px 0}
+.knob-reset:focus-visible,.num-in:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+@media (max-width:520px){
+  .knob-head{flex-wrap:wrap}
+  .knob-label{flex:1 1 60%}
+  .knob-read{margin-left:0;font-size:18px}
+  .knob-ctl{gap:10px}
+  .knob-ctl .range{flex:1 1 100%}
+  .num-in{flex:0 0 auto;width:132px;text-align:left}
+  .tune-bar .btn{width:100%;justify-content:center}
+  .jump .btn{flex:1 1 auto;justify-content:center}
+  .try-head{font-size:22px}
+  .sys{min-height:280px}
+}
