@@ -105,6 +105,9 @@ body.playing .art{transform:scale(1.04)}
 .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 body:not(.has-track) #dl{opacity:.45;pointer-events:none}
 
+.lyrics-sync{position:relative;max-height:min(52vh,440px);overflow:auto;scroll-behavior:smooth;display:flex;flex-direction:column;gap:12px;padding:4px 2px 28px}
+.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease}
+.lyrics-sync p.on{color:var(--ink);font-weight:600}
 .lyrics-text p{margin:0 0 18px;display:flex;flex-direction:column;font-size:17px;line-height:1.6}
 .lyrics-text small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
 .empty{color:var(--muted)}
@@ -126,8 +129,10 @@ pre{background:var(--soft);border-radius:14px;padding:14px;font-size:12px;overfl
 .h-main{min-width:0;display:flex;flex-direction:column}
 .h-main b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .h-main span{font-size:13px;color:var(--muted)}
-.h-rate{color:var(--coral)}
-.h-dl{display:flex;gap:6px}
+.h-main span .h-rate{display:inline-flex;align-items:center;color:var(--coral);vertical-align:-2px;margin-right:1px}
+.h-main span .h-rate svg{width:13px;height:13px;fill:currentColor;stroke:none}
+.h-main span .h-rate.broke{color:var(--ink)}
+.h-dl{display:flex;flex-wrap:wrap;gap:6px}
 .pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);text-decoration:none;background:var(--field)}
 .pill:hover{color:var(--ink);border-color:var(--hover-line)}
 
@@ -172,7 +177,7 @@ body:not(.has-track) .track-actions{display:none}
 body.waiting .eq{display:flex}
 body:not(.has-track) .player .bar,body:not(.has-track) .player .times{opacity:.5}
 body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #skip{opacity:.35;pointer-events:none}
-@media (prefers-reduced-motion:reduce){.eq i,.node::before,.status::before{animation:none}.art{transition:none}}
+@media (prefers-reduced-motion:reduce){.eq i,.node::before,.status::before{animation:none}.art,.lyrics-sync p{transition:none}.lyrics-sync{scroll-behavior:auto}}
 
 .chips-label{font-size:13px;color:var(--muted);align-self:center;margin-right:2px}
 @media (max-width:520px){
@@ -197,3 +202,56 @@ h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--mu
 @media (max-width:340px){.brand{font-size:18px}}
 .chip .emo{display:inline-flex;align-items:center}.chip .emo svg{width:16px;height:16px;flex:none;opacity:.9}
 .chip{display:inline-flex;align-items:center}
+
+/* Settings sits with the theme switch: a real control, same soft pill. */
+.theme-gear{flex:none;width:36px;height:32px;border:0;border-radius:999px;background:var(--soft);color:var(--muted);display:grid;place-items:center;padding:0}
+.theme-gear:hover{color:var(--ink)}
+.theme-gear svg{width:18px;height:18px;fill:currentColor;stroke:none}
+@media (max-width:900px){.theme-gear{width:38px;height:34px}}
+
+/* The status line is a button only while a song is actually being made. */
+button.status{display:block;width:100%;border:0;background:transparent;font:inherit;color:var(--muted);padding:6px 10px;cursor:default}
+button.status.is-openable{cursor:pointer;background:var(--soft);border-radius:999px}
+button.status.is-openable:hover{color:var(--ink)}
+button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.pill.remove:focus-visible,.sheet-go:focus-visible,.sheet-cancel:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+
+/* Again / Ideas: the words still ask for that song, the × only dismisses it. */
+.suggest{display:inline-flex;align-items:center;max-width:100%;border:1.5px dashed var(--line);border-radius:999px;background:transparent}
+.suggest .chip.ghost{border:0;background:transparent;white-space:normal;text-align:left;height:auto;min-width:0}
+.suggest-x{flex:none;width:32px;height:32px;margin-right:2px;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:16px;line-height:1}
+.suggest-x:hover{color:var(--ink);background:var(--soft)}
+
+.library-search{margin:0 0 14px}
+.library-search .field input{font-size:16px}
+.history-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
+#history-sentinel{height:1px}
+button.pill{cursor:pointer;font:inherit}
+.pill.remove:hover{color:var(--coral-ink);border-color:var(--coral)}
+
+.sheet{border:0;padding:max(16px, var(--safe-t)) 12px max(16px, var(--safe-b));background:transparent;margin:0;width:100%;height:100%;max-width:none;max-height:none}
+.sheet[open]{display:flex;align-items:center;justify-content:center}
+.sheet::backdrop{background:rgba(45,34,28,.42)}
+:root[data-theme=dark] .sheet::backdrop{background:rgba(0,0,0,.55)}
+.sheet-card{background:var(--surface);color:var(--ink);border-radius:28px;box-shadow:var(--shadow);width:min(520px, 100%);max-height:min(86vh, 760px);max-height:min(86dvh, 760px);overflow:auto;padding:22px 22px 16px;-webkit-overflow-scrolling:touch}
+.sheet-card h2{font-family:"Fraunces",serif;font-weight:600;font-size:28px;line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
+.sheet-lead{margin:0 0 4px;color:var(--muted);font-size:15px}
+.ask{margin-top:22px}
+.ask h3{font-size:15px;font-weight:600;margin:0 0 4px}
+.ask > p{margin:0 0 10px;color:var(--muted);font-size:14px}
+.ask > p.format-now{font-weight:600;color:var(--ink);font-size:16px}
+.sheet .chips{flex-wrap:wrap}
+.sheet .genre-custom input{max-width:none;font-size:16px}
+.job-label{font-size:13px;font-weight:700;color:var(--muted);margin:16px 0 6px}
+.job-prompt{margin:0;white-space:pre-wrap;font-size:15px}
+.job-gap{height:8px}
+.sheet-actions{display:flex;justify-content:flex-end;gap:8px;position:sticky;bottom:0;background:var(--surface);padding:14px 0 4px}
+.sheet-go,.sheet-cancel{border-radius:999px;padding:10px 18px;font-weight:600;font-size:15px}
+.sheet-go{border:0;background:var(--coral);color:#fff}
+.sheet-cancel{border:1.5px solid var(--line);background:var(--field);color:var(--ink)}
+#delete-copy{margin:8px 0 0;font-size:16px}
+@media (max-width:520px){
+  .sheet-card{padding:18px 16px 12px;border-radius:24px}
+  .sheet-card h2{font-size:24px}
+  .sheet-actions{flex-wrap:wrap}
+  .sheet-go,.sheet-cancel{flex:1}
+}

@@ -12,25 +12,30 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.x"
+          python-version: "3.15"
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt
       - name: Compile
         run: python -m compileall -q app worker tools
       - name: Smoke test (tag a generated track, read the tags back)
         run: python tools/smoke_test.py
+      - name: API test (library, delete, settings, song brief)
+        run: python tools/api_test.py
       - name: JavaScript syntax
         run: node --check app/static/app.js && node --check app/static/sw.js
 
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
         with:
           context: .
           push: false

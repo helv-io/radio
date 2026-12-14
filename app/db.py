@@ -60,7 +60,11 @@ CREATE INDEX IF NOT EXISTS plays_user ON plays(user, ts);
 """
 
 MAX_GENRES = 4
-DEFAULT_SETTINGS = {"vocals": True, "genre": "", "genres": [], "format": "mp3", "mood": "", "mood_read": "", "mood_reason": ""}
+DEFAULT_SETTINGS = {
+    "vocals": True, "genre": "", "genres": [], "format": "mp3", "mood": "", "mood_read": "", "mood_reason": "",
+    # Personal answers. Friendly labels, stored as the listener wrote them. Maestro reads them as wishes.
+    "energy": "", "scene": "", "era": "", "instruments": [], "hidden_ideas": [],
+}
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
@@ -106,7 +110,9 @@ def ensure_user(name: str, display: str | None = None) -> dict:
 def user_settings(name: str) -> dict:
     u = one("SELECT settings FROM users WHERE name=?", name)
     s = dict(DEFAULT_SETTINGS)
-    s["genres"] = []   # own list: never share the default's
+    s["genres"] = []          # own lists: never share the default's
+    s["instruments"] = []
+    s["hidden_ideas"] = []
     stored = json.loads(u["settings"] or "{}") if u else {}
     s.update(stored)
     # Genres are a list (multi-select). Older rows stored one string in "genre": coerce it.
@@ -115,20 +121,40 @@ def user_settings(name: str) -> dict:
     else:
         s["genres"] = norm_genres(s.get("genre"))
     s["genre"] = genre_label(s["genres"])
+    s["energy"] = clip_text(s.get("energy") or "", 120)
+    s["scene"] = clip_text(s.get("scene") or "", 120)
+    s["era"] = clip_text(s.get("era") or "", 120)
+    s["instruments"] = norm_list(s.get("instruments") or [], 4, 40)
+    s["hidden_ideas"] = norm_list(s.get("hidden_ideas") or [], 16, 120)
+    if s.get("format") not in ("mp3", "flac"):
+        s["format"] = "mp3"
+    if not isinstance(s.get("vocals"), bool):
+        s["vocals"] = bool(s.get("vocals", True))
     return s
 
 
-def norm_genres(v) -> list[str]:
+def clip_text(v, n: int = 120) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def norm_list(v, limit: int = MAX_GENRES, length: int = 40) -> list[str]:
     if v is None:
         return []
     if isinstance(v, str):
         v = [v]
     out: list[str] = []
+    seen: set[str] = set()
     for g in v if isinstance(v, (list, tuple)) else []:
-        g = " ".join(str(g).split())[:40]
-        if g and g.lower() not in {x.lower() for x in out}:
+        g = " ".join(str(g).split())[:length]
+        key = g.lower()
+        if g and key not in seen:
+            seen.add(key)
             out.append(g)
-    return out[-MAX_GENRES:]
+    return out[-limit:] if limit else out
+
+
+def norm_genres(v) -> list[str]:
+    return norm_list(v, MAX_GENRES, 40)
 
 
 def genre_label(gs: list[str]) -> str:

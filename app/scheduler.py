@@ -60,6 +60,7 @@ class Station:
     prompts: deque = field(default_factory=deque)        # composed specs not yet rendered
     inflight: list = field(default_factory=list)         # [{epoch, node, title, started}]
     current: str | None = None
+    track_started: float | None = None   # epoch seconds when `current` began on this station
     playing: bool = False
     last_seen: float = 0.0
     epoch: int = 0
@@ -328,11 +329,24 @@ class Cluster:
     async def produce(self, st: Station, node: Node, job: dict):
         try:
             node.phase = "composing" if node.name == settings.composer else "waiting"
+            s = db.user_settings(st.user)
+            job["wishes"] = {
+                "genres": list(s.get("genres") or []), "mood": s.get("mood") or "",
+                "vocals": bool(s.get("vocals", True)), "energy": s.get("energy") or "",
+                "scene": s.get("scene") or "", "era": s.get("era") or "",
+                "instruments": list(s.get("instruments") or []),
+            }
+            job["vocals"] = bool(s.get("vocals", True))
             spec = await self.spec_for(st, node)
-            job.update(title=spec["title"], stage="generating", started=time.time())
+            seed = random.randint(0, 2**31 - 1)
+            job.update(title=spec["title"], stage="generating", started=time.time(),
+                       genre=spec.get("genre") or "", mood=spec.get("mood") or "",
+                       prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
+                       vocals=not bool(spec.get("instrumental")), seed=seed,
+                       composer=spec.get("composer") or "", bpm=None, key="")
             node.phase = "generating"
             body = {"caption": spec["caption"], "lyrics": spec["lyrics"],
-                    "seed": random.randint(0, 2**31 - 1), "async": True,
+                    "seed": seed, "async": True,
                     "meta": {"user": st.user, "spec": spec}}
             if settings.art:
                 body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}
@@ -373,6 +387,31 @@ class Cluster:
                 st.inflight.remove(job)
             self.kick()
 
+    async def fetch_lrc(self, node: Node, spec: dict, res: dict) -> str | None:
+        """The worker's line-level LRC, if this vocal render has one. Never fails the song."""
+        if spec.get("instrumental"):
+            return None
+        blob = res.get("lrc")
+        if not blob:
+            return None
+        text = blob.get("text") if isinstance(blob, dict) else None
+        path = blob.get("file") if isinstance(blob, dict) else None
+        if not (text and str(text).strip()) and path:
+            try:
+                r = await self.client.get(node.url + path, timeout=30)
+                r.raise_for_status()
+                text = r.text
+            except Exception as e:
+                log.warning("lrc from %s unusable, leaving the song unsynced: %s", node.name, e)
+                return None
+        if path:
+            try:
+                await self.client.request("DELETE", node.url + path)
+            except Exception:
+                pass
+        text = text if isinstance(text, str) and text.strip() else None
+        return text
+
     async def fetch_cover(self, node: Node, res: dict) -> dict | None:
         """The worker's AI cover for a finished render, if it made one. Never fails the song."""
         c = res.get("cover")
@@ -411,7 +450,8 @@ class Cluster:
             "seed": res.get("seed"), "hue": spec["hue"], "created": time.time(),
             "cover_prompt": (cover or {}).get("prompt") or "", "cover_engine": art.ENGINE if cover else "",
         }
-        await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"))
+        lrc_text = await self.fetch_lrc(node, spec, res)
+        await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"), lrc_text)
         db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
                  seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               tid, st.user, title, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
@@ -420,8 +460,8 @@ class Cluster:
         node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
         if spec["epoch"] == st.epoch:
             st.upcoming.append(tid)
-        log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen)", tid, title, st.user, node.name,
-                 t["seconds"] or 0, t["gen_seconds"] or 0)
+        log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen%s)", tid, title, st.user, node.name,
+                 t["seconds"] or 0, t["gen_seconds"] or 0, ", synced" if lrc_text else "")
 
     # ---------- playback ----------
     def next_track(self, st: Station) -> tuple[dict | None, str]:

@@ -1,6 +1,7 @@
 # radio.helv.io orchestrator: player UI + API + Maestro scheduling + media files.
 # GPU workers (worker/radio_worker.py) run natively on the GPU hosts, not in this image.
-FROM python:3-slim
+# Python 3.15 is the current stable line. CPython has no separate LTS; 3.16 is still alpha.
+FROM python:3.15.3-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     RADIO_DATA=/data TZ=America/New_York

@@ -35,7 +35,6 @@ _STYLES = {  # genre keyword -> rendering style
     "lofi": "cozy anime-inspired painted illustration, soft grain",
     "jazz": "moody painterly illustration, smoky warm light",
     "bossa": "sun-washed gouache illustration, mid-century travel art",
-    "mpb": "sun-washed gouache illustration, tropical modernism",
     "folk": "soft watercolor and gouache illustration, natural textures",
     "acoustic": "soft watercolor and gouache illustration, natural textures",
     "dream pop": "dreamy analog film photograph, soft bloom, pastel haze",
