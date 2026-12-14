@@ -52,12 +52,18 @@ mood and energy arc, production/mix, and a tempo hint like "96 BPM". No artist o
 contradictions.
 
 LYRICS rules (vocal songs): original, singable, vivid and specific (not generic filler), one phrase
-per line. Use section tags with short arrangement notes, e.g. [Verse 1 - Soft Female Vocal, Piano Only],
-[Pre-Chorus], [Chorus - Full Band, Stacked Harmonies], [Bridge], [Final Chorus], [Outro]. Write the
-chorus words out every time it returns. Aim for a 2-4 minute song: two verses, a chorus sung 2-3
-times, usually a bridge. 120-260 words. Lyrics are usually English unless the listener's steer or the
-genre (e.g. bossa nova, latin) calls for another language.
-INSTRUMENTAL songs: "lyrics" is a list of section tags only, no sung lines, e.g.
+per line. FORMATTING is a hard requirement, never plain run-together text. Every section MUST start
+with its bracketed tag on its OWN line. Short arrangement notes after the section name are allowed and
+encouraged, e.g. [Verse 1 - Soft Female Vocal, Piano Only], [Pre-Chorus], [Chorus - Full Band, Stacked
+Harmonies], [Bridge], [Final Chorus], [Outro]. There MUST be exactly one blank line between consecutive
+sections, and NO blank lines within a section (one phrase per line). Because "lyrics" is a JSON string,
+encode a line break inside a section as \\n and the blank line between sections as \\n\\n. Example:
+"[Verse 1]\nline one\nline two\nline three\n\n[Pre-Chorus]\nline one\nline two\n\n[Chorus - Full Band]\nhook line one\nhook line two\n\n[Verse 2]\nline one\nline two\n\n[Outro]\nline one".
+Write the chorus words out every time it returns. Aim for a 2-4 minute song: two verses, a chorus sung
+2-3 times, usually a bridge. 120-260 words. Lyrics are usually English unless the listener's steer or
+the genre (e.g. bossa nova, latin) calls for another language.
+INSTRUMENTAL songs: "lyrics" is a list of section tags only, no sung lines, with the same hard
+formatting (each tag on its own line, exactly one blank line between tags, encoded as \\n\\n), e.g.
 "[Intro - Felt Piano]\n\n[Theme A - Brushed Drums Enter]\n\n[Solo - Muted Trumpet]\n\n[Outro - Fade]",
 and the caption must contain "instrumental, no vocals".
 
