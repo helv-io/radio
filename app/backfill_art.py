@@ -1,8 +1,8 @@
 """Give existing tracks AI album art (idempotent): python -m app.backfill_art [--ids a,b] [--limit N]
 [--force] [--out DIR]
 
-For each track without art yet (its prompt JSON has no "art"): Maestro writes the image idea, the GPU worker
-paints it, and the cover is re-embedded in the FLAC + MP3 and rewritten as {tid}.png. Files are replaced
+For each track without art yet (its prompt JSON has no "art"): Maestro writes the image idea (a compose worker),
+a render_art worker paints it, and the cover is re-embedded in the FLAC + MP3 and rewritten as {tid}.png. Files are replaced
 atomically (tag a copy, then rename), so a track that is playing keeps streaming the old inode.
 --out DIR is a dry run: covers are written to DIR as PNGs and nothing in the library is touched.
 Ideas are all composed first, then all images painted, so the GPU changes hands once.
@@ -20,17 +20,15 @@ import time
 
 import httpx
 
-from . import art, audio, db
+from . import art, audio, db, workers
 from .config import settings
 
 
-def node_url(name: str) -> str:
-    return next(u for n, u in settings.nodes if n == name)
-
-
-def idea(client: httpx.Client, comp: str, t: dict) -> str:
+def idea(client: httpx.Client, comp: workers.Worker | None, t: dict) -> str:
+    if not comp:
+        return ""
     try:
-        r = client.post(comp + "/compose", json={"messages": art.scene_messages(t), "temperature": 0.9,
+        r = client.post(comp.url + "/compose", headers=comp.headers, json={"messages": art.scene_messages(t), "temperature": 0.9,
                                                  "max_tokens": 200, "response_format": {"type": "json_object"}}, timeout=600)
         r.raise_for_status()
         txt = r.json()["choices"][0]["message"]["content"]
@@ -45,7 +43,7 @@ def retag(t: dict, cover: bytes, info: dict) -> None:
     prompt = json.loads(t["prompt"] or "{}")
     prompt["art"] = info
     tt = dict(t, artist=t["user"], prompt=json.dumps(prompt, ensure_ascii=False, indent=1),
-              instrumental=bool(t["instrumental"]), cover_prompt=info["prompt"], cover_engine=art.ENGINE)
+              instrumental=bool(t["instrumental"]), cover_prompt=info["prompt"], cover_engine=info["engine"])
     tmp = {k: v.with_name(v.stem + ".art-tmp" + v.suffix) for k, v in p.items()}
     try:
         for k in ("flac", "mp3"):
@@ -67,7 +65,7 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--force", action="store_true", help="redo tracks that already have art")
     ap.add_argument("--out", default="", help="dry run: write covers here, leave the library alone")
-    ap.add_argument("--node", default=settings.composer)
+    ap.add_argument("--node", default="", help="prefer this worker for compose and render_art")
     a = ap.parse_args(argv)
     ids = [i for i in a.ids.split(",") if i]
     rows = db.q("SELECT * FROM tracks ORDER BY created")
@@ -79,12 +77,17 @@ def main(argv=None) -> int:
     print(f"{len(rows)} track(s) to paint", flush=True)
     if not rows:
         return 0
-    url = node_url(a.node)
+    conf, aff = list(settings.workers), dict(settings.affinity)
+    comp = workers.discover_sync(conf, "compose", settings.worker_token, aff, a.node)
+    painter = workers.discover_sync(conf, "render_art", settings.worker_token, aff, a.node)
+    if not painter:
+        print("no render_art worker is online", flush=True)
+        return 1
     out = pathlib.Path(a.out) if a.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(headers={"Authorization": f"Bearer {settings.worker_token}"}, timeout=httpx.Timeout(10, read=900)) as c:
-        ideas = {r["id"]: idea(c, url, r) for r in rows}
+    with httpx.Client(timeout=httpx.Timeout(10, read=900)) as c:
+        ideas = {r["id"]: idea(c, comp, r) for r in rows}
         done = 0
         for r in rows:
             t0 = time.time()
@@ -92,14 +95,15 @@ def main(argv=None) -> int:
             prompt = art.prompt(r, scene)
             seed = random.Random(r["id"]).randint(0, 2**31 - 1)
             try:
-                res = c.post(url + "/art", json={"prompt": prompt, "seed": seed}).raise_for_status().json()
-                png = c.get(url + res["file"]).raise_for_status().content
-                c.delete(url + res["file"])
+                h = painter.headers
+                res = c.post(painter.url + "/art", headers=h, json={"prompt": prompt, "seed": seed}).raise_for_status().json()
+                png = c.get(painter.url + res["file"], headers=h).raise_for_status().content
+                c.delete(painter.url + res["file"], headers=h)
                 cover = art.normalize(png)
             except Exception as e:
                 print(f"  {r['id']} '{r['title']}': no art ({e}); left as is", flush=True)
                 continue
-            info = {"engine": art.ENGINE, "idea": scene, "prompt": prompt, "seed": seed,
+            info = {"engine": res.get("engine") or art.ENGINE, "idea": scene, "prompt": prompt, "seed": seed,
                     "backend": res.get("backend"), "seconds": res.get("seconds"), "backfilled": time.time()}
             if out:
                 (out / f"{r['id']}.png").write_bytes(cover)
