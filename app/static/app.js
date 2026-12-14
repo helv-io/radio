@@ -236,6 +236,21 @@ function toggleGenre(g) {
   return setPref({ genres: next });
 }
 
+const GENRE_EMOJI = {
+  "pop": "🎤", "indie": "🌼", "lo-fi": "🎧", "lofi": "🎧", "jazz": "🎷", "soul": "🎙️", "soul & r&b": "🎙️",
+  "r&b": "🎙️", "rnb": "🎙️", "hip-hop": "🧢", "hip hop": "🧢", "rap": "🧢", "electronic": "🎛️", "edm": "🎛️",
+  "house": "🪩", "synthwave": "🌆", "synth": "🌆", "rock": "🎸", "folk": "🪕", "folk & acoustic": "🪕",
+  "acoustic": "🪕", "country": "🤠", "bossa nova": "🌴", "bossa": "🌴", "mpb": "🇧🇷", "latin": "💃",
+  "reggae": "🌴", "funk": "🕺", "blues": "🎺", "classical": "🎻", "ambient": "🌫️", "cinematic": "🎬",
+  "metal": "🤘", "80s": "📼", "90s": "💿", "kids": "🧸", "piano": "🎹", "drums": "🥁",
+};
+function genreEmoji(g) {
+  const k = g.trim().toLowerCase();
+  if (GENRE_EMOJI[k]) return GENRE_EMOJI[k];
+  for (const key of Object.keys(GENRE_EMOJI)) if (key.length > 2 && k.includes(key)) return GENRE_EMOJI[key];
+  return "🎵";
+}
+
 function renderGenres() {
   const box = $("#genres"); box.innerHTML = "";
   const presets = S.state?.genres || [];
@@ -243,8 +258,11 @@ function renderGenres() {
   const custom = cur.filter(c => !presets.some(p => sameGenre(p, c)));   // typed styles show as their own chips
   const all = ["", ...custom, ...presets];
   for (const g of all) {
-    const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = g || "Surprise me";
+    const b = document.createElement("button"); b.type = "button"; b.className = "chip";
     b.setAttribute("aria-pressed", g ? cur.some(x => sameGenre(x, g)) : !cur.length);
+    b.innerHTML = '<span class="emo" aria-hidden="true"></span><span></span>';
+    b.firstChild.textContent = g ? genreEmoji(g) : "🎲";
+    b.lastChild.textContent = g || "Surprise me";
     b.onclick = () => toggleGenre(g); box.append(b);
   }
 }
@@ -355,3 +373,22 @@ function init() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 init();
+
+// ---------- theme: light / dark / system (default), remembered per browser ----------
+const THEME_COLORS = { light: "#f7efe6", dark: "#1d1613" };
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(pref) {
+  if (!["light", "dark", "system"].includes(pref)) pref = "system";
+  const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
+  const root = document.documentElement;
+  root.dataset.theme = dark ? "dark" : "light";
+  root.dataset.themePref = pref;
+  document.querySelector('meta[name="theme-color"]').content = dark ? THEME_COLORS.dark : THEME_COLORS.light;
+  $$("[data-theme-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themePick === pref)));
+}
+$$("[data-theme-pick]").forEach(b => b.onclick = () => {
+  try { localStorage.setItem("radio-theme", b.dataset.themePick); } catch (e) {}
+  applyTheme(b.dataset.themePick);
+});
+darkQuery.addEventListener("change", () => applyTheme(document.documentElement.dataset.themePref || "system"));
+applyTheme(document.documentElement.dataset.themePref || "system");
