@@ -7,11 +7,12 @@ import json
 import math
 import pathlib
 import random
+import re
 import subprocess
 import time
 
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import (APIC, COMM, ID3, TALB, TBPM, TCON, TDRC, TENC, TIT2, TKEY, TPE1, TPE2, TPUB, TXXX,
+from mutagen.id3 import (APIC, COMM, ID3, SYLT, TALB, TBPM, TCON, TDRC, TENC, TIT2, TKEY, TPE1, TPE2, TPUB, TXXX,
                          USLT, WOAS)
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -70,6 +71,39 @@ def track_paths(user: str, tid: str) -> dict[str, pathlib.Path]:
     return {"flac": d / f"{tid}.flac", "mp3": d / f"{tid}.mp3", "cover": d / f"{tid}.png"}
 
 
+def lrc_path(user: str, tid: str) -> pathlib.Path:
+    """Line-level LRC sidecar. Reading must not create directories; the writer mkdirs."""
+    return settings.data / "tracks" / safe(user) / f"{tid}.lrc"
+
+
+_LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)\]")
+_LRC_OFFSET = re.compile(r"^\[offset:([+-]?\d+)\]\s*$", re.I)
+
+
+def parse_lrc(text: str) -> list[tuple[int, str]]:
+    """Line-level LRC to (milliseconds, text). Header tags such as [ti:]/[ar:]/[length:]/[by:] are ignored."""
+    offset = 0
+    out: list[tuple[int, str]] = []
+    for raw in (text or "").splitlines():
+        off = _LRC_OFFSET.match(raw.strip())
+        if off:
+            offset = int(off.group(1))
+            continue
+        stamps = list(_LRC_STAMP.finditer(raw))
+        if not stamps:
+            continue
+        words = _LRC_STAMP.sub(" ", raw)
+        words = re.sub(r"<\d+:\d+(?:\.\d+)?>", " ", words)
+        words = " ".join(words.split())
+        if not words:
+            continue
+        for stamp in stamps:
+            ms = int(round((int(stamp.group(1)) * 60 + float(stamp.group(2))) * 1000)) + offset
+            out.append((max(0, ms), words))
+    out.sort(key=lambda row: row[0])
+    return out
+
+
 def safe(s: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in s)[:64] or "_"
 
@@ -82,8 +116,12 @@ def readable_prompt(t: dict) -> str:
     return "\n".join(parts)
 
 
-def finish(raw_flac: bytes, t: dict, cover: bytes | None = None) -> dict[str, pathlib.Path]:
-    """Write FLAC (re-muxed) + MP3, embed every tag, verify, return paths."""
+def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str | None = None) -> dict[str, pathlib.Path]:
+    """Write FLAC (re-muxed) + MP3, embed every tag, verify, return paths.
+
+    `lrc_text` is the worker's line-level LRC. Vocal tracks with it get a sidecar and synced tags.
+    Instrumentals, and vocals the worker did not time, are left unsynced.
+    """
     p = track_paths(t["user"], t["id"])
     tmp = p["flac"].with_suffix(".raw.flac")
     tmp.write_bytes(raw_flac)
@@ -95,12 +133,17 @@ def finish(raw_flac: bytes, t: dict, cover: bytes | None = None) -> dict[str, pa
     if not cover:   # no AI art (worker without it, or it failed): the procedural gradient
         cover = cover_png(t["hue"], int(t["seed"] or 0) ^ hash(t["id"]) & 0xFFFF)
     p["cover"].write_bytes(cover)
-    tag(p, t, cover)
-    verify(p, t)
+    synced = lrc_text if lrc_text and str(lrc_text).strip() and not t.get("instrumental") else None
+    if synced:
+        side = lrc_path(t["user"], t["id"])
+        side.parent.mkdir(parents=True, exist_ok=True)
+        side.write_text(synced, encoding="utf-8")
+    tag(p, t, cover, synced)
+    verify(p, t, synced)
     return p
 
 
-def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes) -> None:
+def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes, lrc_text: str | None = None) -> None:
     created = time.localtime(t["created"])
     date = time.strftime("%Y-%m-%d", created)
     album = f"{settings.station_name} · {t['artist']}"
@@ -140,8 +183,8 @@ def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes) -> None:
     if t.get("mood"):
         f["MOOD"] = t["mood"]
     if lyrics:
-        f["LYRICS"] = lyrics
         f["UNSYNCEDLYRICS"] = lyrics
+        f["LYRICS"] = lrc_text if lrc_text else lyrics
     for k, v in extra.items():
         if v:
             f[k] = v
@@ -179,21 +222,34 @@ def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes) -> None:
             id3.add(TXXX(encoding=3, desc=k.lower(), text=v))
     if lyrics:
         id3.add(USLT(encoding=3, lang="eng", desc="", text=lyrics))
+    if lrc_text:
+        timed = [(line, ms) for ms, line in parse_lrc(lrc_text)]
+        if timed:
+            id3.add(SYLT(encoding=3, lang="eng", format=2, type=1, desc="", text=timed))
     id3.add(APIC(encoding=3, mime="image/png", type=3, desc="Cover", data=cover))
     id3.save(p["mp3"], v2_version=4)
 
 
-def verify(p: dict[str, pathlib.Path], t: dict) -> None:
+def verify(p: dict[str, pathlib.Path], t: dict, lrc_text: str | None = None) -> None:
     f = FLAC(p["flac"])
     assert f.get("TITLE") == [t["title"]] and f.get("ARTIST") == [t["artist"]], "FLAC title/artist missing"
     assert f.get("DESCRIPTION") == [t["prompt"]], "FLAC prompt missing"
-    if not t["instrumental"]:
-        assert f.get("LYRICS"), "FLAC lyrics missing"
     m = ID3(p["mp3"])
     assert str(m["TIT2"]) == t["title"] and str(m["TPE1"]) == t["artist"], "MP3 title/artist missing"
     assert m.getall("TXXX:prompt"), "MP3 prompt missing"
-    if not t["instrumental"]:
-        assert m.getall("USLT"), "MP3 lyrics missing"
+    if t.get("instrumental"):
+        return
+    assert f.get("LYRICS"), "FLAC lyrics missing"
+    assert m.getall("USLT"), "MP3 lyrics missing"
+    if not lrc_text:
+        return
+    side = lrc_path(t["user"], t["id"])
+    assert side.is_file() and side.read_text(encoding="utf-8") == lrc_text, "LRC sidecar missing"
+    assert (f.get("LYRICS") or [""])[0] == lrc_text, "FLAC LYRICS is not the LRC"
+    assert (f.get("UNSYNCEDLYRICS") or [""])[0] == (t.get("lyrics") or ""), "FLAC unsynced lyrics changed"
+    sylt = m.getall("SYLT")
+    assert len(sylt) == 1 and sylt[0].lang == "eng" and sylt[0].format == 2 and sylt[0].type == 1, "MP3 SYLT missing"
+    assert sylt[0].text == [(line, ms) for ms, line in parse_lrc(lrc_text)], "MP3 SYLT times do not match the LRC"
 
 
 def read_tags(path: pathlib.Path) -> dict:
@@ -203,7 +259,8 @@ def read_tags(path: pathlib.Path) -> dict:
         g = lambda k: (f.get(k) or [""])[0]
         return {"title": g("TITLE"), "artist": g("ARTIST"), "album": g("ALBUM"), "genre": g("GENRE"),
                 "date": g("DATE"), "prompt": g("DESCRIPTION"), "comment": g("COMMENT"),
-                "lyrics": g("LYRICS"), "bpm": g("BPM"), "key": g("KEY"), "source": "FLAC Vorbis comments"}
+                "lyrics": g("UNSYNCEDLYRICS") or g("LYRICS"), "bpm": g("BPM"), "key": g("KEY"),
+                "source": "FLAC Vorbis comments"}
     m = ID3(path)
     g = lambda k: str(m[k]) if k in m else ""
     uslt = m.getall("USLT")

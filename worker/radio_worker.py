@@ -366,6 +366,17 @@ def list_jobs() -> list[dict]:
     return sorted(seen.values(), key=lambda r: r.get("created", 0))
 
 
+# Synced lyrics are produced by the live radio-worker on Supremacy, which is the
+# source of truth. This repo copy does not align or embed them, and it must not
+# be deployed in place of that worker. After ACE returns a render, the live
+# worker (and only that worker):
+#   1. Aligns the plain lyrics to the finished audio, one line at a time.
+#   2. Writes a line-level LRC sidecar ([mm:ss.xx] tags) next to the track.
+#   3. Embeds that timing: ID3v2 SYLT in the MP3, and the LRC text in the Vorbis
+#      LYRICS comment on the FLAC. There is no official FLAC synced-lyrics
+#      standard; LYRICS=LRC is the project convention.
+#   4. Leaves the unsynced text in the database and in USLT for players with no sidecar.
+# The orchestrator only reads the sidecar and falls back to plain lyrics when it is missing.
 def generate(body: dict, job: str | None = None) -> dict:
     check_body(body)
     caption = (body.get("caption") or "").strip()

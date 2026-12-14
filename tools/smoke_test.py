@@ -41,3 +41,23 @@ assert FLAC(p2["flac"]).pictures[0].data == cover
 assert ID3(p2["mp3"]).getall("APIC")[0].data == cover
 assert FLAC(p2["flac"])["COVER_PROMPT"][0] == pr
 print("art ok")
+
+# A vocal render that arrives with LRC gets a sidecar plus embedded SYLT / Vorbis LYRICS.
+lrc = "[ti:Smoke Signal]\n[ar:ci-user]\n[by:Maestro]\n[00:00.50] la la la\n[00:01.25] again\n"
+assert audio.parse_lrc("[length:0:03]\n[offset:+1000]\n[00:00.50][00:02.00] hello\n") == [(1500, "hello"), (3000, "hello")]
+t3 = dict(t, id="smoketest03")
+p3 = audio.finish(raw.read_bytes(), t3, None, lrc)
+assert audio.lrc_path("ci-user", "smoketest03").read_text(encoding="utf-8") == lrc
+assert FLAC(p3["flac"])["LYRICS"][0] == lrc
+assert FLAC(p3["flac"])["UNSYNCEDLYRICS"][0] == t["lyrics"]
+sylt = ID3(p3["mp3"]).getall("SYLT")[0]
+assert sylt.lang == "eng" and sylt.format == 2 and sylt.type == 1
+assert sylt.text == [("la la la", 500), ("again", 1250)]
+assert ID3(p3["mp3"]).getall("USLT")[0].text == t["lyrics"]
+assert "[00:" not in audio.read_tags(p3["flac"])["lyrics"]
+assert not ID3(p["mp3"]).getall("SYLT")
+ti = dict(t, id="smoketest04", instrumental=True, lyrics="")
+audio.finish(raw.read_bytes(), ti, lrc_text=lrc)
+assert not audio.lrc_path("ci-user", "smoketest04").exists()
+assert not ID3(audio.track_paths("ci-user", "smoketest04")["mp3"]).getall("SYLT")
+print("lrc ok")
