@@ -16,6 +16,7 @@ const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i]
 await send("Page.enable"); await send("Runtime.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: +w, height: +h, deviceScaleFactor: +dpr, mobile: mobile === "1" });
 if (mobile === "1") await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
+if (process.env.SCHEME) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.SCHEME }] });
 await send("Page.navigate", { url });
 await sleep(2500);
 if (scrollY && +scrollY) { await send("Runtime.evaluate", { expression: "window.scrollTo(0," + scrollY + ")" }); await sleep(500); }
