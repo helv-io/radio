@@ -3,7 +3,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();
 audio.preload = "auto";
-const S = { state: null, track: null, settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, started: false, tab: "tune" };
+const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, started: false, tab: "tune" };
 
 async function api(path, body, method) {
   const opt = { method: method || (body === undefined ? "GET" : "POST") };
@@ -45,11 +45,29 @@ async function next(reason) {
   load(data);
 }
 
+async function previous() {
+  if (!S.track || S.goingBack) return;
+  if ((audio.currentTime || 0) > 2 || !S.back.length) {
+    audio.currentTime = 0;
+    return;
+  }
+  const prev = S.back.pop();
+  S.goingBack = true;
+  try {
+    const { data } = await api("/api/replay", { track_id: prev.id });
+    S.started = true;
+    load(data, { ondemand: true, fromPrev: true });
+  } catch (e) {
+    S.back.push(prev);
+    toast("Couldn't go back to that song.");
+  } finally {
+    S.goingBack = false;
+  }
+}
+
 function load(t, opt) {
   opt = opt || {};
-  S.ondemand = !!opt.ondemand;
-  // Station playback is the shared show: lyric time comes from the server clock, not the file.
-  if (!S.ondemand) S.clock = { elapsed: 0, at: performance.now(), id: t.id };
+  if (!opt.fromPrev && S.track && S.track.id !== t.id) S.back.push(S.track);
   S.track = t;
   audio.src = t[S.settings.format] || t.mp3;
   audio.play().catch(() => {});
@@ -75,6 +93,7 @@ function setupMediaSession() {
   ms.setActionHandler("play", () => togglePlay(true));
   ms.setActionHandler("pause", () => togglePlay(false));
   ms.setActionHandler("nexttrack", () => next("skip"));
+  try { ms.setActionHandler("previoustrack", () => previous()); } catch {}
   try { ms.setActionHandler("seekto", e => { audio.currentTime = e.seekTime; }); } catch {}
 }
 
@@ -91,9 +110,9 @@ function cacheTrack(t) {
 }
 
 audio.addEventListener("ended", () => next("ended"));
-audio.addEventListener("play", () => { render(); beat(); });
-audio.addEventListener("pause", () => { render(); beat(); });
-audio.addEventListener("timeupdate", () => { progress(); if (S.ondemand) tickLyrics(); });
+audio.addEventListener("play", () => { render(); beat(); tickLyrics(); });
+audio.addEventListener("pause", () => { render(); beat(); tickLyrics(); });
+audio.addEventListener("timeupdate", () => { progress(); tickLyrics(); });
 audio.addEventListener("seeked", () => tickLyrics());
 audio.addEventListener("loadedmetadata", progress);
 audio.addEventListener("error", () => { if (S.track) { toast("That track wouldn't load, moving on"); setTimeout(() => next("error"), 1200); } });
@@ -253,7 +272,7 @@ function paintLibrary() {
   }
   for (const t of slice) {
     const li = document.createElement("li");
-    li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><b></b><span></span></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="pill remove">Remove</button></div>';
+    li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><b></b><span></span></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg></button></div>';
     $("img", li).src = t.cover;
     $("b", li).textContent = t.title;
     const meta = $("span", li);
@@ -316,6 +335,7 @@ async function doDelete(t) {
   try { await api("/api/tracks/" + encodeURIComponent(t.id), undefined, "DELETE"); }
   catch (e) { toast("Couldn't remove that song."); return; }
   if (S.lib) S.lib.all = S.lib.all.filter(x => x.id !== t.id);
+  S.back = S.back.filter(x => x.id !== t.id);
   if (S.track && S.track.id === t.id) {
     S.track = null;
     audio.pause();
@@ -349,10 +369,7 @@ function parseLrc(text) {
 }
 
 function trackOffset() {
-  if (S.ondemand) return audio.currentTime || 0;
-  const c = S.clock;
-  if (!c || c.id !== S.track?.id) return audio.currentTime || 0;
-  return Math.max(0, c.elapsed + (performance.now() - c.at) / 1000);
+  return audio.currentTime || 0;
 }
 
 function stopLyricClock() {
@@ -442,6 +459,16 @@ async function loadLyrics() {
       const p = document.createElement("p");
       p.dataset.i = String(n);
       p.textContent = line.text;
+      p.tabIndex = 0;
+      p.setAttribute("role", "button");
+      const jump = () => { audio.currentTime = Math.max(0, line.t - 1); };
+      p.onclick = jump;
+      p.onkeydown = e => {
+        if (e.key !== "Enter" && e.code !== "Space") return;
+        e.preventDefault();
+        e.stopPropagation();
+        jump();
+      };
       ly.append(p);
     });
     startLyricClock();
@@ -633,9 +660,6 @@ async function refresh() {
   try {
     const { data } = await api("/api/state");
     S.state = data;
-    if (typeof data.elapsed === "number" && data.current) {
-      S.clock = { elapsed: data.elapsed, at: performance.now(), id: data.current.id };
-    } else if (!data.current) S.clock = null;
     if (S.loadedSettings) { S.settings.mood_read = data.settings.mood_read; S.settings.mood_reason = data.settings.mood_reason; }
     if (!S.loadedSettings) {
       S.settings = data.settings; S.loadedSettings = true;
@@ -826,6 +850,7 @@ function openSettings() {
 // ---------- wire up ----------
 function init() {
   $("#play").onclick = () => togglePlay();
+  $("#prev").onclick = () => previous();
   $("#skip").onclick = () => next("skip");
   $("#like").onclick = () => rate(1);
   $("#dislike").onclick = () => rate(-1);
