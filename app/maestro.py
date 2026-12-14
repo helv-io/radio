@@ -68,6 +68,11 @@ tempo, harmony, lyric themes). If they did not, infer it from their signals (lik
 steers, time of day). Either way, also report how you read their mood now, in 1-3 words, so the
 station can adapt: e.g. they keep skipping slow songs while set to "chill" -> "upbeat chill".
 
+LISTENER WISHES: the brief may include, in the listener's own words, the energy they want, where they
+are putting the music on, an era they love, and instruments they love hearing. These are wishes, not a
+checklist to recite and not technical directions. Honor each one in the sound of every song, the way you
+honor a mood they set. Weave them into the caption, the arrangement and the lyric images.
+
 Make consecutive songs feel like a well-programmed radio show: coherent with the listener's taste and
 mood but varied in tempo, voice and instrumentation, never repeating an earlier title.
 
@@ -78,6 +83,27 @@ to the listener, warm, no technical words), "tracks": [{"title": str, "genre": s
 colours; warm, inviting and tasteful like a beautiful indie record sleeve; places, objects, nature, light,
 animals or small distant figures, no close-up faces; never text, letters, titles, logos or signs),
 "caption": str, "lyrics": str}]}"""
+
+
+def listener_wishes(s: dict) -> list[str]:
+    """Turn the personal answers into lines for the song brief. Empty answers add nothing."""
+    lines = []
+    energy, scene, era = (s.get("energy") or "").strip(), (s.get("scene") or "").strip(), (s.get("era") or "").strip()
+    inst = s.get("instruments") or []
+    if isinstance(inst, str):
+        inst = [inst] if inst.strip() else []
+    if energy:
+        lines.append(f"How they want the music to feel, energy-wise: {energy}. "
+                     "Let tempo, dynamics and how full the arrangement is follow this.")
+    if scene:
+        lines.append(f"Where they are putting the music on: {scene}. "
+                     "Let that place and moment color the sounds and the images in the lyrics.")
+    if era:
+        lines.append(f"An era they keep coming back to: {era}. "
+                     "Let the production, harmony and feel take after that time. Never name a real artist or song.")
+    if inst:
+        lines.append("Instruments they love hearing, so let these carry the song: " + ", ".join(inst) + ".")
+    return lines
 
 
 def _ago(ts: float) -> str:
@@ -109,6 +135,7 @@ def taste_brief(user: str, s: dict) -> str:
         lines.append(f"Mood the listener set: {s['mood']}. Serve this mood.")
     else:
         lines.append("Mood: not set; infer it.")
+    lines += listener_wishes(s)
     if s.get("mood_read"):
         lines.append(f"Your last read of their mood: {s['mood_read']}.")
     if steers:
@@ -217,6 +244,9 @@ def fallback(s: dict, n: int) -> list[dict]:
         picked = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
         if picked:
             cap = (" and ".join(picked) + (" blended" if len(picked) > 1 else " flavoured") + ". ") + cap
+        color = listener_wishes(s)
+        if color:
+            cap += " " + " ".join(color)
         title = random.choice(["Window Light", "Slow Sunday", "Paper Lanterns", "Soft Focus", "Evening Tide",
                                "Kitchen Radio", "Warm Static", "Golden Hour Drive", "Quiet Harbour"])
         out.append({"title": title, "genre": db.genre_label(picked) or g, "mood": "relaxed", "hue": hue_for(g, title),

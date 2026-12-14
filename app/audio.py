@@ -70,6 +70,11 @@ def track_paths(user: str, tid: str) -> dict[str, pathlib.Path]:
     return {"flac": d / f"{tid}.flac", "mp3": d / f"{tid}.mp3", "cover": d / f"{tid}.png"}
 
 
+def lrc_path(user: str, tid: str) -> pathlib.Path:
+    """Line-level LRC sidecar. Written out of band; reading it must not create directories."""
+    return settings.data / "tracks" / safe(user) / f"{tid}.lrc"
+
+
 def safe(s: str) -> str:
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in s)[:64] or "_"
 

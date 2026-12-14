@@ -60,6 +60,7 @@ class Station:
     prompts: deque = field(default_factory=deque)        # composed specs not yet rendered
     inflight: list = field(default_factory=list)         # [{epoch, node, title, started}]
     current: str | None = None
+    track_started: float | None = None   # epoch seconds when `current` began on this station
     playing: bool = False
     last_seen: float = 0.0
     epoch: int = 0
@@ -328,11 +329,24 @@ class Cluster:
     async def produce(self, st: Station, node: Node, job: dict):
         try:
             node.phase = "composing" if node.name == settings.composer else "waiting"
+            s = db.user_settings(st.user)
+            job["wishes"] = {
+                "genres": list(s.get("genres") or []), "mood": s.get("mood") or "",
+                "vocals": bool(s.get("vocals", True)), "energy": s.get("energy") or "",
+                "scene": s.get("scene") or "", "era": s.get("era") or "",
+                "instruments": list(s.get("instruments") or []),
+            }
+            job["vocals"] = bool(s.get("vocals", True))
             spec = await self.spec_for(st, node)
-            job.update(title=spec["title"], stage="generating", started=time.time())
+            seed = random.randint(0, 2**31 - 1)
+            job.update(title=spec["title"], stage="generating", started=time.time(),
+                       genre=spec.get("genre") or "", mood=spec.get("mood") or "",
+                       prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
+                       vocals=not bool(spec.get("instrumental")), seed=seed,
+                       composer=spec.get("composer") or "", bpm=None, key="")
             node.phase = "generating"
             body = {"caption": spec["caption"], "lyrics": spec["lyrics"],
-                    "seed": random.randint(0, 2**31 - 1), "async": True,
+                    "seed": seed, "async": True,
                     "meta": {"user": st.user, "spec": spec}}
             if settings.art:
                 body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": random.randint(0, 2**31 - 1)}

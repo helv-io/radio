@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
@@ -89,8 +90,10 @@ def state(request: Request):
         "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
         "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
         "upcoming": len(st.upcoming), "library": lib, "error": st.error, "active": st.active(),
-        "making": [{"title": j["title"], "node": j["node"], "stage": j["stage"],
-                    "elapsed": round(time.time() - j["started"])} for j in st.inflight if j["epoch"] == st.epoch],
+        "started_at": st.track_started if st.current else None,
+        "elapsed": round(time.time() - st.track_started, 3) if st.current and st.track_started else None,
+        "mp3_bitrate": settings.mp3_bitrate,
+        "making": [job_public(j) for j in st.inflight if j["epoch"] == st.epoch],
         "nodes": [{"name": n.name, "online": n.healthy, "phase": n.phase if n.busy else "idle",
                    "gpu": (n.health.get("gpu") or {}).get("name"), "jobs": n.jobs,
                    "lent": bool((n.health.get("llm") or {}).get("external_client") or n.health.get("contended"))} for n in cl().nodes],
@@ -126,6 +129,7 @@ def next_track(request: Request):
         c.kick()
         return JSONResponse({"waiting": True, "making": len(st.inflight)}, status_code=202)
     st.current = t["id"]
+    st.track_started = time.time()
     db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
     db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), source)
     c.kick()
@@ -143,6 +147,7 @@ def replay(b: Replay, request: Request):
     t = owned(user, b.track_id)
     st = cl().station(user)
     st.current, st.playing, st.last_seen = t["id"], True, time.time()
+    st.track_started = st.last_seen
     db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
     db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), "replay")
     return track_json(t, "replay")
@@ -204,6 +209,11 @@ class Prefs(BaseModel):
         return db.norm_genres(v) if v is not None else None
     vocals: bool | None = None
     format: str | None = None
+    energy: str | None = None           # personal answers; plain words, not a prompt
+    scene: str | None = None
+    era: str | None = None
+    instruments: list[str] | str | None = None
+    hidden_ideas: list[str] | None = None
 
 
 @app.post("/api/settings")
@@ -228,6 +238,28 @@ def save_settings(b: Prefs, request: Request):
         db.event(user, "vocals", "on" if b.vocals else "off")
     if b.format in ("mp3", "flac"):
         s["format"] = b.format
+    if b.energy is not None:
+        val = db.clip_text(b.energy, 120)
+        retune |= val != (s.get("energy") or "")
+        s["energy"] = val
+        db.event(user, "energy", val)
+    if b.scene is not None:
+        val = db.clip_text(b.scene, 120)
+        retune |= val != (s.get("scene") or "")
+        s["scene"] = val
+        db.event(user, "scene", val)
+    if b.era is not None:
+        val = db.clip_text(b.era, 120)
+        retune |= val != (s.get("era") or "")
+        s["era"] = val
+        db.event(user, "era", val)
+    if b.instruments is not None:
+        inst = db.norm_list(b.instruments, 4, 40)
+        retune |= inst != (s.get("instruments") or [])
+        s["instruments"] = inst
+        db.event(user, "instruments", ", ".join(inst))
+    if b.hidden_ideas is not None:
+        s["hidden_ideas"] = db.norm_list(b.hidden_ideas, 16, 120)
     db.save_settings(user, s)
     if retune:
         cl().retune(cl().station(user))
@@ -249,12 +281,64 @@ def steer(b: Steer, request: Request):
     return {"ok": True}
 
 
+def _one_edit(a: str, b: str) -> bool:
+    """True when a and b are equal or a single insertion, deletion, or substitution apart."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    i = j = 0
+    used = False
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+            continue
+        if used:
+            return False
+        used = True
+        if len(a) == len(b):
+            i += 1
+            j += 1
+        elif len(a) > len(b):
+            i += 1
+        else:
+            j += 1
+    return True
+
+
+def track_matches(q: str, title: str = "", artist: str = "", genre: str = "") -> bool:
+    """Slightly fuzzy: case-insensitive tokens, substring, hyphen-insensitive, one typo per word."""
+    hay = " ".join(x for x in (title, artist, genre) if x).lower()
+    tokens = [t for t in (q or "").lower().split() if t][:8]
+    if not tokens:
+        return True
+    squish = re.sub(r"[^a-z0-9]+", "", hay)
+    words = re.findall(r"[a-z0-9]+", hay)
+    for tok in tokens:
+        if tok in hay:
+            continue
+        flat = re.sub(r"[^a-z0-9]+", "", tok)
+        if flat and flat in squish:
+            continue
+        if len(flat) < 3 or not any(abs(len(w) - len(flat)) <= 1 and _one_edit(flat, w) for w in words):
+            return False
+    return True
+
+
 @app.get("/api/history")
-def history(request: Request, limit: int = 60):
+def history(request: Request, limit: int = 24, offset: int = 0, q: str = ""):
+    """Play history, newest first. `q` filters title, artist and genre with a light fuzzy match."""
     user = user_of(request)
+    limit, offset = min(100, max(1, limit)), max(0, offset)
     rows = db.q("""SELECT t.*, p.ts played_at, p.source FROM plays p JOIN tracks t ON t.id=p.track_id
-                   WHERE p.user=? ORDER BY p.ts DESC LIMIT ?""", user, min(limit, 200))
-    return [dict(track_json(r, r["source"]), played_at=r["played_at"]) for r in rows]
+                   WHERE p.user=? ORDER BY p.ts DESC""", user)
+    q = q.strip()[:80]
+    if q:
+        rows = [r for r in rows if track_matches(q, r.get("title") or "", r.get("user") or "", r.get("genre") or "")]
+    page = rows[offset:offset + limit]
+    return {"total": len(rows), "offset": offset, "limit": limit,
+            "items": [dict(track_json(r, r["source"]), played_at=r["played_at"]) for r in page]}
 
 
 @app.get("/api/steers")
@@ -262,6 +346,78 @@ def steers(request: Request):
     user = user_of(request)
     return [r["value"] for r in db.q("""SELECT value, MAX(ts) ts FROM events WHERE user=? AND kind='steer'
                                          GROUP BY value ORDER BY ts DESC LIMIT 8""", user)]
+
+
+class Dismiss(BaseModel):
+    text: str
+
+
+@app.post("/api/steers/dismiss")
+def dismiss_steer(b: Dismiss, request: Request):
+    """Drop one 'Again' suggestion. The same words can still be asked for fresh."""
+    user = user_of(request)
+    text = " ".join(b.text.split())[:300]
+    if not text:
+        raise HTTPException(400, "Nothing to dismiss")
+    db.ex("DELETE FROM events WHERE user=? AND kind='steer' AND value=?", user, text)
+    return {"ok": True}
+
+
+def job_public(j: dict) -> dict:
+    """What the player may show when someone opens the in-progress song. Only fields we actually have."""
+    w = j.get("wishes") or {}
+    inst = w.get("instruments") or []
+    if isinstance(inst, str):
+        inst = [inst] if inst.strip() else []
+    vocals = j.get("vocals") if isinstance(j.get("vocals"), bool) else None
+    return {
+        "title": j.get("title") or "", "node": j.get("node") or "", "stage": j.get("stage") or "",
+        "elapsed": round(time.time() - j.get("started", time.time())),
+        "genre": j.get("genre") or "", "mood": j.get("mood") or "", "prompt": j.get("prompt") or "",
+        "lyrics": j.get("lyrics") or "", "vocals": vocals, "bpm": j.get("bpm") or None,
+        "key": j.get("key") or "", "seed": j.get("seed"), "composer": j.get("composer") or "",
+        "wishes": {
+            "genres": list(w.get("genres") or []), "mood": w.get("mood") or "",
+            "vocals": w.get("vocals") if isinstance(w.get("vocals"), bool) else None,
+            "energy": w.get("energy") or "", "scene": w.get("scene") or "", "era": w.get("era") or "",
+            "instruments": list(inst),
+        },
+    }
+
+
+@app.delete("/api/tracks/{tid}")
+def delete_track(tid: str, request: Request):
+    """Remove one of the caller's songs: the row, its plays, and the audio and cover files."""
+    user = user_of(request)
+    t = owned(user, tid)
+    for p in audio.track_paths(user, t["id"]).values():
+        p.unlink(missing_ok=True)
+    audio.lrc_path(user, t["id"]).unlink(missing_ok=True)
+    db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
+    db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
+    db.ex("DELETE FROM tracks WHERE id=? AND user=?", t["id"], user)
+    st = cl().station(user)
+    st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != t["id"])
+    if st.current == t["id"]:
+        st.current = None
+        st.track_started = None
+    return {"ok": True}
+
+
+@app.get("/api/tracks/{tid}/lyrics.lrc")
+def lyrics_lrc(tid: str, request: Request):
+    """Line-level LRC sidecar. Empty text when this song has no synced lyrics yet."""
+    user = user_of(request)
+    t = owned(user, tid)
+    p = audio.lrc_path(user, t["id"])
+    text = ""
+    if p.is_file():
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    return Response(text, media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/api/tracks/{tid}/tags")
