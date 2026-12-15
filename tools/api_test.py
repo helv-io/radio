@@ -534,4 +534,45 @@ with TestClient(app) as client:
     assert p3["request"]["temperature"] == 0.95 and p3["messages"][0]["content"] == maestro.SYSTEM and p3["tuning"]["changed"] == []
     assert p3["state"]["mood"] == ""
 
+    # ---- Cast links: short-lived signed URLs a Chromecast / AirPlay receiver can fetch without a session.
+    from app import share  # noqa: E402
+    cast_tid = db.one("SELECT id FROM tracks WHERE user='ada' ORDER BY created DESC LIMIT 1")["id"]
+    other_tid = db.one("SELECT id FROM tracks WHERE user='ada' AND id<>? LIMIT 1", cast_tid)["id"]
+    assert client.post(f"/api/tracks/{cast_tid}/cast").status_code == 200          # signed in as ada, her own song
+    made = client.post(f"/api/tracks/{cast_tid}/cast").json()
+    assert made["url"].startswith("/s/") and made["url"].endswith("/audio.mp3") and made["expires"] > time.time() + 3600
+    tok = made["url"].split("/")[2]
+    assert len(tok) == 43 and share.cast_track(tok)["id"] == cast_tid
+    anon = {"Remote-User": ""}                                                   # a receiver: no Authelia identity
+    got = client.get(made["url"], headers=anon)
+    assert got.status_code == 200 and got.headers["content-type"].startswith("audio/"), (got.status_code, got.headers.get("content-type"))
+    assert client.get(f"/s/{tok}/audio.flac", headers=anon).status_code == 200
+    assert client.get(made["url"].replace("audio.mp3", "cover.png"), headers=anon).status_code == 200
+    ranged = client.get(made["url"], headers={**anon, "Range": "bytes=0-9"})
+    assert ranged.status_code in (200, 206)
+    assert client.post(f"/api/tracks/tb/cast").status_code == 404                 # bob's song is not ada's to cast
+    assert client.post("/api/tracks/nope/cast").status_code == 404
+
+    # expired: a token whose time has passed
+    old, _ = share.cast_token(cast_tid, ttl=60, now=time.time() - 3600)
+    assert share.cast_track(old) is None
+    assert client.get(f"/s/{old}/audio.mp3", headers=anon).status_code == 404
+
+    # tampered: flip one character of the signature
+    bad = tok[:30] + ("A" if tok[30] != "A" else "B") + tok[31:]
+    assert client.get(f"/s/{bad}/audio.mp3", headers=anon).status_code == 404
+    import base64 as _b64, struct as _st  # noqa: E402
+    other_tok = client.post(f"/api/tracks/{other_tid}/cast").json()["url"].split("/")[2]
+    assert share.cast_track(other_tok)["id"] == other_tid                          # each token names its own song only
+    spliced = tok[:6] + other_tok[6:]                                              # this song's expiry with another song's signature
+    assert share.cast_track(spliced) is None or share.cast_track(spliced)["id"] == other_tid   # never unlocks a song it wasn't signed for
+    later = bytearray(_b64.urlsafe_b64decode(tok + "="))                          # push the expiry out, keep the old signature
+    later[0:4] = _st.pack(">I", _st.unpack(">I", bytes(later[0:4]))[0] + 86400)
+    stretched = _b64.urlsafe_b64encode(bytes(later)).decode().rstrip("=")
+    assert client.get(f"/s/{stretched}/audio.mp3", headers=anon).status_code == 404
+    assert client.get("/s/" + "A" * 43 + "/audio.mp3", headers=anon).status_code == 404
+    # the signed token is scoped to audio (and the cover it is served with); it is not a share link and lists nothing
+    assert db.one("SELECT COUNT(*) n FROM share_links WHERE token=?", tok)["n"] == 0
+    assert (settings_data_secret := (tmp / "cast_secret")).exists() and (settings_data_secret.stat().st_mode & 0o077) == 0
+
 print("api ok")
