@@ -10,7 +10,11 @@ from __future__ import annotations
 import html
 import json
 import re
+import base64
+import hashlib
+import hmac
 import secrets
+import struct
 import time
 import urllib.parse
 from pathlib import Path
@@ -97,10 +101,69 @@ class Gone(Exception):
     pass
 
 
+# ---------- cast links: short-lived signed URLs so a Chromecast / AirPlay receiver can fetch one track's audio ----------
+# A receiver has no Authelia cookie, so the player is handed a signed URL under the public /s/ path, which the Authelia
+# bypass rule for share links already lets through (same 43-character token shape). The token is
+# base64url(expiry: 4 bytes | HMAC-SHA256(track id | expiry), cut to 28 bytes) = 32 bytes = 43 characters. The track is
+# found by checking the signature against the songs that exist, so the token works whatever a track id looks like.
+# It names one track, dies at its expiry, and any change to it breaks the signature. Nothing is stored.
+CAST_TTL = 6 * 3600
+_secret_cache: dict = {}
+
+
+def _cast_secret() -> bytes:
+    if "key" not in _secret_cache:
+        p = settings.data / "cast_secret"
+        if not p.exists():
+            settings.data.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_bytes(secrets.token_bytes(32))
+            tmp.chmod(0o600)
+            tmp.replace(p)
+        _secret_cache["key"] = p.read_bytes()
+    return _secret_cache["key"]
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def _mac(tid: str, exp: int) -> bytes:
+    msg = b"radio-cast-v1|" + tid.encode() + b"|" + struct.pack(">I", exp)
+    return hmac.new(_cast_secret(), msg, hashlib.sha256).digest()[:28]
+
+
+def cast_token(tid: str, ttl: int = CAST_TTL, now: float | None = None) -> tuple[str, int]:
+    exp = int(now if now is not None else time.time()) + ttl
+    return _b64(struct.pack(">I", exp) + _mac(tid, exp)), exp
+
+
+def cast_track(token: str) -> dict | None:
+    """The track a signed cast token names, or None (bad shape, bad signature, expired, or the song is gone)."""
+    if not isinstance(token, str) or not _TOKEN.match(token):
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(token + "=")
+    except (ValueError, TypeError):
+        return None
+    if len(raw) != 32:
+        return None
+    exp, mac = struct.unpack(">I", raw[:4])[0], raw[4:]
+    if exp <= time.time():
+        return None
+    for row in db.q("SELECT id FROM tracks"):
+        if hmac.compare_digest(mac, _mac(row["id"], exp)):
+            return db.track(row["id"])
+    return None
+
+
 def resolve(token: str) -> dict:
     """token -> its track row. Raises KeyError (unknown) or Gone (expired)."""
     if not isinstance(token, str) or not _TOKEN.match(token):
         raise KeyError(token)
+    signed = cast_track(token)
+    if signed:
+        return signed
     link = db.one("SELECT * FROM share_links WHERE token=?", token)
     if not link or link["kind"] != "song" or not secrets.compare_digest(link["token"], token):
         raise KeyError(token)

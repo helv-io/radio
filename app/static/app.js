@@ -1483,3 +1483,94 @@ $$("[data-theme-pick]").forEach(b => b.onclick = () => {
 });
 darkQuery.addEventListener("change", () => applyTheme(document.documentElement.dataset.themePref || "system"));
 applyTheme(document.documentElement.dataset.themePref || "system");
+// Cast and AirPlay: a button that hands the player to a Chromecast (Remote Playback API, Chrome on Android) or an
+// AirPlay receiver (Safari). A receiver fetches the audio itself and has no sign-in cookie, so while a cast session is
+// on, the player uses a short-lived signed URL (/s/<token>/audio.mp3) for each track. Hidden when neither is supported.
+(() => {
+  const btn = $("#cast");
+  if (!btn) return;
+  const airplay = "WebKitPlaybackTargetAvailabilityEvent" in window && typeof audio.webkitShowPlaybackTargetPicker === "function";
+  const remote = !airplay && !!audio.remote && typeof audio.remote.prompt === "function";
+  if (!airplay && !remote) return;
+  audio.setAttribute("x-webkit-airplay", "allow");
+
+  const C = { on: false, urls: new Map() };
+  const fmt = () => (S.settings && S.settings.format === "flac" ? "flac" : "mp3");
+
+  async function signedUrl(t) {
+    const key = t.id + "." + fmt();
+    const hit = C.urls.get(key);
+    if (hit && hit.expires * 1000 > Date.now() + 60000) return hit.url;
+    const r = await api("/api/tracks/" + t.id + "/cast?format=" + fmt(), {});
+    C.urls.set(key, { url: r.data.url, expires: r.data.expires });
+    return r.data.url;
+  }
+
+  // Point the element at the signed URL for the current track, keeping position and play state.
+  async function useSigned() {
+    const t = S.track;
+    if (!t || !C.on) return;
+    try {
+      const url = await signedUrl(t);
+      if (!C.on || S.track !== t || audio.src.endsWith(url)) return;
+      const at = audio.currentTime, playing = !audio.paused;
+      audio.src = url;
+      if (at) audio.currentTime = at;
+      if (playing) audio.play().catch(() => {});
+    } catch (e) { toast("Couldn't prepare this song for casting"); }
+  }
+
+  function setOn(on) {
+    if (on === C.on) return;
+    C.on = on;
+    btn.setAttribute("aria-pressed", String(on));
+    if (on) useSigned();
+    else if (S.track && !audio.src.includes("/media/")) {   // back on this device: the normal signed-in media URL
+      const at = audio.currentTime, playing = !audio.paused;
+      audio.src = S.track[fmt()] || S.track.mp3;
+      if (at) audio.currentTime = at;
+      if (playing) audio.play().catch(() => {});
+    }
+  }
+
+  // Every track change goes through audio.src = ...; while casting, swap in that track's own signed URL.
+  audio.addEventListener("loadstart", () => { if (C.on && audio.src.includes("/media/")) useSigned(); });
+  btn.setAttribute("aria-pressed", "false");
+  btn.hidden = true;
+
+  if (airplay) {
+    audio.addEventListener("webkitplaybacktargetavailabilitychanged", e => { btn.hidden = e.availability !== "available"; });
+    audio.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => setOn(!!audio.webkitCurrentPlaybackTargetIsWireless));
+    btn.addEventListener("click", async () => {
+      // Safari only lets the picker open straight from the tap, so the signed URL is fetched first only if it is cached.
+      try { if (S.track) signedUrl(S.track).catch(() => {}); } catch (e) { /* ignore */ }
+      audio.webkitShowPlaybackTargetPicker();
+    });
+  } else {
+    audio.remote.watchAvailability(available => { btn.hidden = !available; }).catch(() => { btn.hidden = true; });
+    audio.remote.addEventListener("connecting", () => setOn(true));
+    audio.remote.addEventListener("connect", () => setOn(true));
+    audio.remote.addEventListener("disconnect", () => setOn(false));
+    btn.addEventListener("click", async () => {
+      if (audio.remote.state === "connected") {   // already casting: this ends the session; disconnect puts local playback back
+        try { audio.disableRemotePlayback = true; audio.disableRemotePlayback = false; } catch (e) { /* ignore */ }
+        return;
+      }
+      const t = S.track;
+      if (t) {
+        try {
+          const url = await signedUrl(t);
+          if (S.track === t && !audio.src.endsWith(url)) {
+            const at = audio.currentTime, playing = !audio.paused;
+            C.on = true;
+            btn.setAttribute("aria-pressed", "true");
+            audio.src = url;
+            if (at) audio.currentTime = at;
+            if (playing) audio.play().catch(() => {});
+          }
+        } catch (e) { /* prompt anyway */ }
+      }
+      try { await audio.remote.prompt(); } catch (e) { if (audio.remote.state !== "connected") setOn(false); }
+    });
+  }
+})();
