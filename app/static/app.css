@@ -457,3 +457,16 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 #cast[hidden]{display:none}
 #cast[aria-pressed=true]{color:var(--coral-ink);border-color:var(--coral);background:var(--coral-soft)}
 .cast-pill svg{width:13px;height:13px}
+
+/* Library rows: duration top-right on the title row; genre/mood chips; one muted meta line. */
+#library .h-main{gap:4px}
+#library .h-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+#library .h-title b{flex:1 1 auto;min-width:0}
+#library .h-dur{flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#library .h-tags{display:flex;flex-wrap:wrap;gap:4px 6px}
+#library .h-tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#library .h-meta{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#library .h-meta .h-rate{display:inline-flex;align-items:center;color:var(--coral);vertical-align:-2px;margin-right:2px}
+#library .h-meta .h-rate svg{width:13px;height:13px;fill:currentColor;stroke:none}
+#library .h-meta .h-rate.broke{color:var(--ink)}
+#library .h-tags[hidden],#library .h-meta[hidden]{display:none}

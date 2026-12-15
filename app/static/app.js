@@ -601,19 +601,40 @@ function moreLibrary() {
   if (el.getBoundingClientRect().top <= innerHeight + 320) fetchLibrary();
 }
 
+function libDate(ts) {
+  const d = new Date((Number(ts) || 0) * 1000);
+  if (!Number(ts) || Number.isNaN(d.getTime())) return "";
+  const o = { month: "short", day: "numeric" };
+  if (d.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+  return d.toLocaleDateString([], o);
+}
+
 function libraryRow(t) {
   const li = document.createElement("li");
-  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><b></b><span></span></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="share-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="18.5" r="3"/><path d="M6.43 12.79 18.43 6.29 17.57 4.71 5.57 11.21zM5.57 12.79l12 6.5.86-1.58-12-6.5z"/></svg></button><button type="button" class="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg></button></div>';
+  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b><span class="h-dur"></span></div><div class="h-tags"></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="share-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="18.5" r="3"/><path d="M6.43 12.79 18.43 6.29 17.57 4.71 5.57 11.21zM5.57 12.79l12 6.5.86-1.58-12-6.5z"/></svg></button><button type="button" class="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg></button></div>';
   $("img", li).src = t.cover;
   $("b", li).textContent = t.title;
-  const meta = $(".h-main span", li);
-  meta.replaceChildren();
+  $(".h-dur", li).textContent = t.seconds ? fmt(t.seconds) : "";
+  // Tags: one chip per genre (blends are stored as "a + b") and one for the mood, each with its emoji. Plain spans, not buttons.
+  const tags = $(".h-tags", li);
+  const chip = (emo, text) => {
+    const c = document.createElement("span");
+    c.className = "h-tag";
+    if (emo) { const e = document.createElement("span"); e.setAttribute("aria-hidden", "true"); e.textContent = emo; c.append(e); }
+    c.append(document.createTextNode(text));
+    tags.append(c);
+  };
+  for (const g of String(t.genre || "").split(/\s*\+\s*/).map(x => x.trim()).filter(Boolean)) chip(genreEmoji(g), g);
+  if (t.mood) chip(moodIcon(t.mood), t.mood);
+  if (t.instrumental) chip("", "Instrumental");
+  tags.hidden = !tags.childNodes.length;
+  // Meta line, fixed order: rating, date added, BPM, plays.
+  const meta = $(".h-meta", li);
   if (t.rating > 0 || t.rating < 0) meta.append(rateMark(t.rating));
   const n = Number(t.plays) || 0;
-  const plays = n === 1 ? "1\u00a0play" : n > 1 ? n + "\u00a0plays" : "";
-  const bpm = t.bpm ? t.bpm + "\u00a0BPM" : "";
-  const rest = [t.genre, t.mood, bpm, t.seconds ? fmt(t.seconds) : "", t.instrumental ? "Instrumental" : "", plays].filter(Boolean).join(" · ");
-  if (rest) meta.append(document.createTextNode((meta.childNodes.length ? " · " : "") + rest));
+  const parts = [libDate(t.created), t.bpm ? t.bpm + " BPM" : "", n === 1 ? "1 play" : n > 1 ? n + " plays" : ""].filter(Boolean);
+  if (parts.length) meta.append(document.createTextNode((meta.childNodes.length ? " · " : "") + parts.join(" · ")));
+  meta.hidden = !meta.childNodes.length;
   $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); a.onclick = e => e.stopPropagation(); });
   const sh = $(".share-btn", li);
   sh.setAttribute("aria-label", "Share " + t.title);
