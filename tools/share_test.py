@@ -36,7 +36,7 @@ def add(user, tid, title, lrc=None):
     db.ensure_user(user)
     db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
              seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-          tid, user, title, "Jazz", "Cozy", "warm brushed trio", "[Verse 1]\nla la", 0, "{}", "supremacy",
+          tid, user, title, "Jazz", "Cozy", "warm brushed trio", "[Verse 1]\nla la", 0, "{}", "gpu",
           "Maestro", 10, 1, 90, "C major", 1, 20, time.time())
     for kind, p in audio.track_paths(user, tid).items():
         p.write_bytes(f"{kind}-{tid}".encode())

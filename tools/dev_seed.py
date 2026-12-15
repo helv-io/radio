@@ -14,12 +14,12 @@ for title, genre, mood, hue, cap, lyr, rating in songs:
     tid = uuid.uuid4().hex[:12]
     inst = "instrumental" in cap
     prompt = json.dumps({"title": title, "genre": genre, "mood": mood, "caption": cap, "lyrics": lyr, "instrumental": inst,
-        "composer": "OpenBot (supremacy)", "listener_brief": "Listener: helvio. Genre picked: none.",
-        "ace": {"engine": "ACE Music V1 Flash", "node": "yolo", "seed": 42, "plan": {"bpm": 96, "keyscale": "D major", "timesignature": 4}, "gen_seconds": 41.2}}, indent=1)
+        "composer": "OpenBot (gpu)", "listener_brief": "Listener: helvio. Genre picked: none.",
+        "ace": {"engine": "ACE Music V1 Flash", "node": "cpu", "seed": 42, "plan": {"bpm": 96, "keyscale": "D major", "timesignature": 4}, "gen_seconds": 41.2}}, indent=1)
     t = {"id": tid, "user": user, "artist": user, "title": title, "genre": genre, "mood": mood, "caption": cap, "lyrics": lyr,
-         "instrumental": inst, "prompt": prompt, "node": "yolo", "composer": "OpenBot (supremacy)", "seconds": 33.0,
+         "instrumental": inst, "prompt": prompt, "node": "cpu", "composer": "OpenBot (gpu)", "seconds": 33.0,
          "gen_seconds": 41.2, "bpm": 96, "keyscale": "D major", "seed": 42, "hue": hue, "created": time.time()}
     audio.finish(raw, t)
     db.ex("INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,rating) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-          tid, user, title, genre, mood, cap, lyr, int(inst), prompt, "yolo", t["composer"], 33.0, 41.2, 96, "D major", 42, hue, t["created"], rating)
+          tid, user, title, genre, mood, cap, lyr, int(inst), prompt, "cpu", t["composer"], 33.0, 41.2, 96, "D major", 42, hue, t["created"], rating)
     print("seeded", tid, title)

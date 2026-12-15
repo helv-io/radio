@@ -22,8 +22,8 @@ class Settings:
     # Worker registry, in order of preference: name=url,name=url. What each worker does is discovered from its
     # /health (capabilities), never configured here. RADIO_NODES is the pre-capability name of the same list.
     workers: tuple = tuple(parse_workers(os.environ["RADIO_WORKERS"] if "RADIO_WORKERS" in os.environ else
-                                         os.environ.get("RADIO_NODES", "supremacy=http://supremacy.heart-of-gold:8765")))
-    # Optional routing hints: cap=worker|worker,... (e.g. compose=supremacy,render_art=yolo). Hints only: any other
+                                         os.environ.get("RADIO_NODES", "gpu=http://gpu-worker.local:8765")))
+    # Optional routing hints: cap=worker|worker,... (e.g. compose=gpu,render_art=cpu). Hints only: any other
     # healthy worker with the capability still takes the job when the preferred one is busy or offline.
     affinity: tuple = tuple(_affinity().items())
     art: bool = os.environ.get("RADIO_ART", "1") not in ("0", "false", "no")   # AI cover art (render_art workers)

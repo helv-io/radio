@@ -10,16 +10,16 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| **Orchestrator** (this image) | Docker on yolo, Komodo stack `radio` | Player UI (installable PWA), API, per-listener stations, scheduling, tagging, file storage |
-| **Maestro** (`app/maestro.py`) | the compose capability (Qwen via llama.cpp on Supremacy today) | The station's music director: turns one listener's taste + mood into a fresh ACE prompt (caption, lyrics, title) per song, and re-reads their mood from what they play |
-| **Capability workers** ([helv-io/radio-worker](https://github.com/helv-io/radio-worker)) | Supremacy: compose, render_audio. yolo container: render_art, align_lyrics, embed | Each worker advertises which stages it runs; the scheduler routes every job by capability, so moving a stage is an env change |
+| **Orchestrator** (this image) | Docker on the CPU worker, Komodo stack `radio` | Player UI (installable PWA), API, per-listener stations, scheduling, tagging, file storage |
+| **Maestro** (`app/maestro.py`) | the compose capability (Qwen via llama.cpp on the GPU worker today) | The station's music director: turns one listener's taste + mood into a fresh ACE prompt (caption, lyrics, title) per song, and re-reads their mood from what they play |
+| **Capability workers** ([helv-io/radio-worker](https://github.com/helv-io/radio-worker)) | GPU worker: compose, render_audio. CPU worker container: render_art, align_lyrics, embed | Each worker advertises which stages it runs; the scheduler routes every job by capability, so moving a stage is an env change |
 
 - **Listeners** sign in with OIDC (Authelia) and get the app's own session; the owner can invite new listeners from
   Settings. See [docs/AUTH.md](docs/AUTH.md).
   Each listener has independent state: likes, dislikes, skips, genre, steers and **mood**. Nothing crosses between listeners.
-- **Generation**: one song at a time per render_audio worker (Supremacy), whenever its GPU is free (and not
-  busy for someone else). The cover is painted on yolo at the same time, and the lyrics are aligned on yolo after the
-  render, while Supremacy starts the next song. yolo holds the files: while Supremacy is offline the station keeps
+- **Generation**: one song at a time per render_audio worker (GPU worker), whenever its GPU is free (and not
+  busy for someone else). The cover is painted on the CPU worker at the same time, and the lyrics are aligned on the CPU worker after the
+  render, while GPU worker starts the next song. CPU worker holds the files: while GPU worker is offline the station keeps
   playing (replays from each listener's library) and says the studio is offline; new songs resume when it is back.
 - **Playback** is continuous: one song plays, the next is ready, another is being made. Generation pauses
   when nobody is listening and the workers release their GPUs after a few idle minutes.
@@ -35,14 +35,14 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 
 | Variable | Default | |
 | --- | --- | --- |
-| `RADIO_WORKERS` | `supremacy=http://supremacy.heart-of-gold:8765` | Capability workers, `name=url` in order of preference. What each one does is read from its `/health`, never configured here. `RADIO_NODES` is the old name and still works. |
+| `RADIO_WORKERS` | `gpu=http://gpu-worker.local:8765` | Capability workers, `name=url` in order of preference. What each one does is read from its `/health`, never configured here. `RADIO_NODES` is the old name and still works. |
 | `RADIO_WORKER_TOKEN` | | Shared bearer token for the workers |
-| `RADIO_WORKER_TOKEN_<NAME>` | | Per-worker token override (e.g. `RADIO_WORKER_TOKEN_YOLO`) |
-| `RADIO_AFFINITY` | | Optional routing hints, `cap=worker\|worker,...` (e.g. `compose=supremacy,render_art=yolo`). `RADIO_COMPOSER_NODE` still sets the compose hint. |
+| `RADIO_WORKER_TOKEN_<NAME>` | | Per-worker token override (e.g. `RADIO_WORKER_TOKEN_CPU`) |
+| `RADIO_AFFINITY` | | Optional routing hints, `cap=worker\|worker,...` (e.g. `compose=gpu,render_art=cpu`). `RADIO_COMPOSER_NODE` still sets the compose hint. |
 | `RADIO_ART` / `RADIO_ALIGN` / `RADIO_EMBED` | `1` | Use render_art / align_lyrics / embed workers when there are any |
 | `RADIO_BUFFER` | `1` | Songs ready ahead of the one playing (plus one being made) |
 | `RADIO_IDLE_SECONDS` | `45` | A listener with no heartbeat for this long is idle; their generation pauses |
-| `RADIO_COMPOSE_BATCH` | `3` | Songs Maestro plans per call (fewer GPU hand-offs on Supremacy) |
+| `RADIO_COMPOSE_BATCH` | `3` | Songs Maestro plans per call (fewer GPU hand-offs on the GPU worker) |
 | `RADIO_DATA` | `/data` | SQLite (taste, mood, history, embedding cache) and the audio library |
 
 See `compose.example.yaml` for the stack (Traefik + `authelia@docker`).
@@ -57,8 +57,8 @@ The workers live in [helv-io/radio-worker](https://github.com/helv-io/radio-work
 
 | Host | Worker | Capabilities |
 | --- | --- | --- |
-| Supremacy (RTX 5070 Ti) | native user unit | `compose,render_audio` |
-| yolo (RTX 2080) | container, Komodo stack `radio-worker` | `align_lyrics,render_art,embed` |
+| GPU worker (RTX 5070 Ti) | native user unit | `compose,render_audio` |
+| CPU worker (RTX 2080) | container, Komodo stack `radio-worker` | `align_lyrics,render_art,embed` |
 
 Routing (`Registry` in `app/workers.py`): for each job, the healthy workers that advertise the capability, ranked by
 `RADIO_AFFINITY` then by `RADIO_WORKERS` order. `pick` takes a worker with no job of that capability in flight and
@@ -70,7 +70,7 @@ One song (`Cluster.render_song`):
 1. **compose** on a compose worker: Maestro's brief (numeric taste weights, plus embedding hints when an embed worker
    or the embedding cache can provide them) -> song specs.
 2. **render_audio** (async `/generate` job, `align: false`) and **render_art** (`/art`) are dispatched **at the same
-   time**, so the cover is painted on yolo while ACE renders on Supremacy.
+   time**, so the cover is painted on the CPU worker while ACE renders on the GPU worker.
 3. The audio is fetched and the **render worker is released** at once, so the next song starts rendering.
 4. **align_lyrics** (`/align` with the FLAC) runs on an align worker; then the track is tagged and filed. The track's
    prompt JSON records `pipeline`: which worker did each stage, `audio_seconds`, `art_seconds`, `align_seconds` and
@@ -99,7 +99,7 @@ Every song gets its own painted cover, made locally, no cloud:
 1. **Maestro** writes an image idea per song (the "art" field of its plan: one concrete scene, warm and tasteful,
    no text). `app/art.py` turns it into the final prompt with a genre-matched style and a palette from the song's hue,
    and never uses words that make the model paint lettering ("album cover", "poster", "title"...).
-2. A **render_art worker** paints it in parallel with the audio render. On yolo: SDXL-Turbo fp16 through diffusers,
+2. A **render_art worker** paints it in parallel with the audio render. On cpu: SDXL-Turbo fp16 through diffusers,
    one step at 512 px with model CPU offload (fits the 8 GB RTX 2080). The stable-diffusion.cpp engine (q8_0 GGUF,
    4 steps at 768 px) is still available on a worker with `RADIO_ART_ENGINE=sdcpp`; see the radio-worker README.
 3. The orchestrator upscales it to 1000 px and embeds it in the FLAC and MP3 (front cover) with `COVER_PROMPT` /
@@ -116,7 +116,7 @@ playing keeps streaming.
 ## Releasing
 
 Push a `vX.Y.Z` tag. GitHub Actions builds `ghcr.io/helv-io/radio` (`vX.Y.Z`, `X.Y.Z`, `latest`), and the Komodo
-stack on yolo auto-updates from `latest`.
+stack on the CPU worker auto-updates from `latest`.
 
 ## Maestro's control panel (/dev)
 

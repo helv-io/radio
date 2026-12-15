@@ -31,7 +31,7 @@ def parse_workers(raw: str) -> list[tuple[str, str]]:
 
 
 def parse_affinity(raw: str) -> dict[str, list[str]]:
-    """'compose=supremacy,render_art=yolo|supremacy' -> {cap: [preferred worker names, best first]}."""
+    """'compose=gpu,render_art=cpu|gpu' -> {cap: [preferred worker names, best first]}."""
     out: dict[str, list[str]] = {}
     for part in (raw or "").split(","):
         cap, _, names = part.strip().partition("=")

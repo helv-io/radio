@@ -15,10 +15,10 @@ import time
 tmp = pathlib.Path(tempfile.mkdtemp())
 os.environ.update({
     "RADIO_DATA": str(tmp),
-    "RADIO_WORKERS": "supremacy=http://supremacy:8765, yolo=http://yolo:8765",
+    "RADIO_WORKERS": "gpu=http://gpu:8765, cpu=http://cpu:8765",
     "RADIO_WORKER_TOKEN": "shared-token",
-    "RADIO_WORKER_TOKEN_YOLO": "yolo-token",
-    "RADIO_AFFINITY": "render_art=yolo",
+    "RADIO_WORKER_TOKEN_CPU": "cpu-token",
+    "RADIO_AFFINITY": "render_art=cpu",
 })
 os.environ.pop("RADIO_NODES", None)
 os.environ.pop("RADIO_COMPOSER_NODE", None)
@@ -32,15 +32,15 @@ from app.config import settings  # noqa: E402
 
 # ---------------------------------------------------------------- registry unit checks
 assert workers.parse_workers(" a=http://a:1/ ,b=http://b:2,,bad") == [("a", "http://a:1"), ("b", "http://b:2")]
-assert workers.parse_affinity("compose=supremacy,render_art=yolo|supremacy,teleport=x") == {
-    "compose": ["supremacy"], "render_art": ["yolo", "supremacy"]}
-assert workers.token_for("yolo", "d", {"RADIO_WORKER_TOKEN_YOLO": "y"}) == "y"
+assert workers.parse_affinity("compose=gpu,render_art=cpu|gpu,teleport=x") == {
+    "compose": ["gpu"], "render_art": ["cpu", "gpu"]}
+assert workers.token_for("cpu", "d", {"RADIO_WORKER_TOKEN_CPU": "y"}) == "y"
 assert workers.token_for("gpu-2", "d", {"RADIO_WORKER_TOKEN_GPU_2": "g"}) == "g"
 assert workers.token_for("other", "d", {}) == "d"
 assert workers.caps_from_health({"shared_gpu": True, "art": True}) == {"compose", "render_audio", "render_art"}
 assert workers.caps_from_health({"capabilities": ["embed", "nope"]}) == {"embed"}
-assert settings.workers == (("supremacy", "http://supremacy:8765"), ("yolo", "http://yolo:8765"))
-assert dict(settings.affinity) == {"render_art": ["yolo"]}
+assert settings.workers == (("gpu", "http://gpu:8765"), ("cpu", "http://cpu:8765"))
+assert dict(settings.affinity) == {"render_art": ["cpu"]}
 
 reg = workers.Registry([("a", "http://a"), ("b", "http://b")], "t", {"render_art": ["b"]}, env={})
 a, b = reg.workers
@@ -77,7 +77,7 @@ PLAN = {"tracks": [{"title": "Kitchen Light", "genre": "Lo-fi", "mood": "Cozy", 
                     "caption": "Warm lo-fi beat with dusty drums, mellow Rhodes and a soft female vocal, 84 BPM",
                     "lyrics": LYRICS}]}
 
-S = {"online": {"supremacy": True, "yolo": True}, "legacy": False, "events": [], "compose_msgs": [],
+S = {"online": {"gpu": True, "cpu": True}, "legacy": False, "events": [], "compose_msgs": [],
      "auth": {}, "render_delay": 4.0, "art_delay": 1.5, "jobs": {}}
 
 
@@ -105,13 +105,13 @@ async def handler(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("unreachable", request=req)
     S["auth"].setdefault(host, set()).add(req.headers.get("authorization"))
     if path == "/health":
-        if S["legacy"] and host == "supremacy":
+        if S["legacy"] and host == "gpu":
             return httpx.Response(200, json={"node": host, "version": "1.6.0", "shared_gpu": True, "art": True})
-        caps = ["compose", "render_audio"] if host == "supremacy" else ["align_lyrics", "embed", "render_art"]
+        caps = ["compose", "render_audio"] if host == "gpu" else ["align_lyrics", "embed", "render_art"]
         return httpx.Response(200, json={"node": host, "host": host, "protocol": 1, "capabilities": caps,
                                          "contended": False, "gpu": {"name": host.upper()}})
     body = json.loads(req.content or b"{}") if method == "POST" else {}
-    if host == "supremacy":
+    if host == "gpu":
         if path == "/compose":
             S["compose_msgs"].append(body["messages"])
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(PLAN)}}]})
@@ -142,7 +142,7 @@ async def handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, content=PNG)
         if method == "DELETE":
             return httpx.Response(200, json={"ok": True})
-    if host == "yolo":
+    if host == "cpu":
         if path == "/art":
             ev("art_start")
             await asyncio.sleep(S["art_delay"])
@@ -154,10 +154,10 @@ async def handler(req: httpx.Request) -> httpx.Response:
             return httpx.Response(200, content=PNG)
         if path == "/align":
             ev("align_start")
-            S["render_slot_at_align"] = cl.registry.by_name("supremacy").inflight.get("render_audio", 0)
+            S["render_slot_at_align"] = cl.registry.by_name("gpu").inflight.get("render_audio", 0)
             assert base64.b64decode(body["audio_b64"]) == FLAC and body["lyrics"] == LYRICS
             return httpx.Response(200, json={"text": "[ti:Kitchen Light]\n[00:00.40] kitchen light at dawn\n[00:01.20] slow coffee on\n",
-                                             "aligner": "fake", "coverage": 1.0, "seconds": 0.2, "node": "yolo"})
+                                             "aligner": "fake", "coverage": 1.0, "seconds": 0.2, "node": "cpu"})
         if path == "/embed":
             S["embedded"] = S.get("embedded", 0) + len(body["texts"])
             return httpx.Response(200, json={"model": "fake-bge", "dim": 16, "vectors": [vec(t) for t in body["texts"]]})
@@ -172,7 +172,7 @@ def seed_taste(user):
     for tid, g, m, rating, plays in rows:
         db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
                  seconds,gen_seconds,bpm,keyscale,seed,hue,created,plays,rating) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-              tid, user, tid.upper(), g, m, "a caption long enough", "", 1, "{}", "supremacy", "Maestro", 100, 50,
+              tid, user, tid.upper(), g, m, "a caption long enough", "", 1, "{}", "gpu", "Maestro", 100, 50,
               90, "C major", 1, 30, now, plays, rating)
 
 
@@ -183,12 +183,12 @@ async def main():
     cl = scheduler.Cluster(transport=httpx.MockTransport(handler))
     scheduler.cluster = cl
     await cl.poll_once()
-    sup, yolo = cl.registry.by_name("supremacy"), cl.registry.by_name("yolo")
-    assert sup.caps == {"compose", "render_audio"} and yolo.caps == {"align_lyrics", "embed", "render_art"}
-    assert S["auth"]["supremacy"] == {"Bearer shared-token"} and S["auth"]["yolo"] == {"Bearer yolo-token"}
-    assert cl.registry.summary()["render_art"] == ["yolo"] and cl.registry.summary()["compose"] == ["supremacy"]
+    sup, cpu = cl.registry.by_name("gpu"), cl.registry.by_name("cpu")
+    assert sup.caps == {"compose", "render_audio"} and cpu.caps == {"align_lyrics", "embed", "render_art"}
+    assert S["auth"]["gpu"] == {"Bearer shared-token"} and S["auth"]["cpu"] == {"Bearer cpu-token"}
+    assert cl.registry.summary()["render_art"] == ["cpu"] and cl.registry.summary()["compose"] == ["gpu"]
 
-    # ---- the full pipeline: compose on supremacy, audio || art, align on yolo after the render slot is free
+    # ---- the full pipeline: compose on gpu, audio || art, align on cpu after the render slot is free
     st = cl.station("ada")
     lease = scheduler.Lease(sup, "render_audio", "waiting")
     job = {"epoch": st.epoch, "node": sup.name, "title": "", "started": time.time(), "stage": "composing"}
@@ -198,22 +198,22 @@ async def main():
     assert len(st.upcoming) == 1, st.upcoming
     tid = st.upcoming[0]
     t = db.track(tid)
-    assert t["title"] == "Kitchen Light" and t["node"] == "supremacy"
+    assert t["title"] == "Kitchen Light" and t["node"] == "gpu"
     prompt = json.loads(t["prompt"])
     pipe = prompt["pipeline"]
-    assert pipe["render_audio"] == "supremacy" and pipe["render_art"] == "yolo" and pipe["align_lyrics"] == "yolo", pipe
+    assert pipe["render_audio"] == "gpu" and pipe["render_art"] == "cpu" and pipe["align_lyrics"] == "cpu", pipe
     assert pipe["wall_seconds"] and pipe["audio_seconds"], pipe
-    assert prompt["art"]["engine"] == "SDXL-Turbo fp16 (diffusers)" and prompt["art"]["node"] == "yolo"
+    assert prompt["art"]["engine"] == "SDXL-Turbo fp16 (diffusers)" and prompt["art"]["node"] == "cpu"
     # art ran while the audio was rendering, not after it
     assert at("art_start") < at("render_done") and at("art_end") < at("render_done"), S["events"]
     assert at("art_start") - at("generate_post") < 0.5, "art must be dispatched with the render"
     # the render worker was released before lyrics alignment started
     assert at("align_start") > at("audio_fetched") and S["render_slot_at_align"] == 0
     assert S["render_body"]["align"] is False and "art" not in S["render_body"]
-    assert not sup.busy and not yolo.busy and sup.jobs == 1
+    assert not sup.busy and not cpu.busy and sup.jobs == 1
     paths = audio.track_paths("ada", tid)
     cover = Image.open(paths["cover"])
-    assert cover.size == (1000, 1000) and cover.getpixel((500, 500))[2] > 150, "the yolo cover, not the gradient"
+    assert cover.size == (1000, 1000) and cover.getpixel((500, 500))[2] > 150, "the cpu cover, not the gradient"
     assert "kitchen light at dawn" in audio.lrc_path("ada", tid).read_text()
     # embeddings refined the brief (Chillhop +5 pulls toward Lo-fi's neighbours; Metal -5 pushes away)
     brief = S["compose_msgs"][-1][1]["content"]
@@ -223,8 +223,8 @@ async def main():
     assert db.one("SELECT COUNT(*) n FROM embeddings")["n"] == S["embedded"] > 0
     print("pipeline ok")
 
-    # ---- yolo offline: songs still get made (gradient cover, unsynced), semantic hints come from the cache
-    S["online"]["yolo"] = False
+    # ---- cpu offline: songs still get made (gradient cover, unsynced), semantic hints come from the cache
+    S["online"]["cpu"] = False
     await cl.poll_once()
     assert cl.pool_online() and not cl.registry.online("render_art")
     sem = await cl.semantic("ada", db.user_settings("ada"))
@@ -240,10 +240,10 @@ async def main():
     p2 = json.loads(t2["prompt"])
     assert "art" not in p2 and p2["pipeline"]["render_art"] is None and p2["pipeline"]["align_lyrics"] is None
     assert not audio.lrc_path("ada", t2["id"]).exists()
-    print("yolo offline ok")
+    print("cpu offline ok")
 
-    # ---- supremacy offline: no crash, the station says so and keeps serving the library
-    S["online"]["supremacy"] = False
+    # ---- gpu offline: no crash, the station says so and keeps serving the library
+    S["online"]["gpu"] = False
     await cl.poll_once()
     st.playing, st.last_seen = True, time.time()
     cl.schedule()
@@ -256,7 +256,7 @@ async def main():
     track, source = cl.next_track(st)
     assert track and source in ("fresh", "replay")
     assert cl.composer_node() is None
-    S["online"]["supremacy"] = True
+    S["online"]["gpu"] = True
     await cl.poll_once()
     cl.schedule()
     assert st.error == "", "message clears when the studio is back"
@@ -267,9 +267,9 @@ async def main():
         w.inflight.clear()
     st.inflight.clear()
     st.playing = False
-    print("supremacy offline ok")
+    print("gpu offline ok")
 
-    # ---- a pre-capability (v1.6) supremacy and no art worker: the worker bundles cover and LRC as before
+    # ---- a pre-capability (v1.6) gpu and no art worker: the worker bundles cover and LRC as before
     S["legacy"] = True
     await cl.poll_once()
     assert sup.legacy and sup.caps == {"compose", "render_audio", "render_art"}
@@ -281,8 +281,8 @@ async def main():
     assert "art" in S["render_body"], "bundled art for a legacy worker without a separate painter"
     t3 = db.track(st.upcoming[0])
     p3 = json.loads(t3["prompt"])
-    assert p3["pipeline"]["align_lyrics"] == "supremacy" and "legacy synced line" in audio.lrc_path("ada", t3["id"]).read_text()
-    assert p3["art"]["node"] == "supremacy"
+    assert p3["pipeline"]["align_lyrics"] == "gpu" and "legacy synced line" in audio.lrc_path("ada", t3["id"]).read_text()
+    assert p3["art"]["node"] == "gpu"
     print("legacy worker ok")
     await cl.client.aclose()
 

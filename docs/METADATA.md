@@ -2,7 +2,7 @@
 
 A finished song lives under `/data/tracks/<user>/` as `<id>.flac`, `<id>.mp3`, and `<id>.png`. Line-level timing, when it exists, is a sidecar `<id>.lrc` next to those files. The unsynced lyric text also stays in the `tracks.lyrics` column.
 
-The live worker on Supremacy aligns the lines and returns the LRC with the render. This tree writes the sidecar and embeds the same timing (MP3 SYLT, FLAC `LYRICS`) when that text arrives, and falls back to plain lyrics when it does not. It does not align lyrics itself.
+The live GPU worker aligns the lines and returns the LRC with the render. This tree writes the sidecar and embeds the same timing (MP3 SYLT, FLAC `LYRICS`) when that text arrives, and falls back to plain lyrics when it does not. It does not align lyrics itself.
 
 ## Synced lyrics
 

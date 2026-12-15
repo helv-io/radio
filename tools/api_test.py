@@ -58,7 +58,7 @@ def add(user, tid, title, genre, ts, played=True):
     db.ensure_user(user)
     db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
              seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-          tid, user, title, genre, "warm", "cap", "", 0, "{}", "supremacy", "Maestro",
+          tid, user, title, genre, "warm", "cap", "", 0, "{}", "gpu", "Maestro",
           10, 1, 90, "C major", 1, 20, ts)
     if played:
         db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, tid, ts, "fresh")
@@ -274,7 +274,7 @@ with TestClient(app) as client:
     assert client.get("/api/steers").json() == []
 
     st.inflight.append({
-        "epoch": st.epoch, "node": "supremacy", "title": "Paper Lanterns", "stage": "generating",
+        "epoch": st.epoch, "node": "gpu", "title": "Paper Lanterns", "stage": "generating",
         "started": time.time() - 12, "genre": "Folk & Acoustic", "mood": "tender",
         "prompt": "Fingerpicked guitar, warm and close, 100 BPM", "lyrics": "[Verse]\nhello",
         "vocals": True, "seed": 42, "composer": "Maestro", "bpm": None, "key": "",
@@ -284,7 +284,7 @@ with TestClient(app) as client:
     making = client.get("/api/state").json()["making"]
     assert len(making) == 1
     job = making[0]
-    assert job["node"] == "supremacy" and job["stage"] == "generating"
+    assert job["node"] == "gpu" and job["stage"] == "generating"
     assert job["prompt"].startswith("Fingerpicked") and job["seed"] == 42
     assert job["vocals"] is True and job["mood"] == "tender" and job["genre"] == "Folk & Acoustic"
     assert job["wishes"]["energy"] == "Soft and easy" and job["wishes"]["instruments"] == ["Piano"]
@@ -492,9 +492,9 @@ with TestClient(app) as client:
     put({"embed": False, "art": False, "align": False})
     assert (tuning.get("embed"), tuning.get("art"), tuning.get("align")) == (False, False, False)
     assert asyncio_run(scheduler.cluster.semantic("ada", {})) is None
-    put({"affinity": {"compose": ["yolo"], "render_audio": ["supremacy", "yolo"], "embed": []}})
-    assert scheduler.cluster.registry.affinity == {"compose": ["yolo"], "render_audio": ["supremacy", "yolo"]}
-    put({"affinity": {"nap": ["yolo"]}}, 400)
+    put({"affinity": {"compose": ["cpu"], "render_audio": ["gpu", "cpu"], "embed": []}})
+    assert scheduler.cluster.registry.affinity == {"compose": ["cpu"], "render_audio": ["gpu", "cpu"]}
+    put({"affinity": {"nap": ["cpu"]}}, 400)
 
     # Hit recipe off removes only the craft block; the section-format and JSON rules always stay.
     assert "HIT CRAFT" in dry()["messages"][0]["content"]
