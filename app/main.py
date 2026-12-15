@@ -71,12 +71,23 @@ def readable(user: str, tid: str) -> dict:
     return t
 
 
+def node_label(name: str) -> str:
+    """The name a worker reports for itself (RADIO_NODE on its host); the configured name until it has."""
+    c = scheduler.cluster
+    return c.registry.label(name) if c and name else name
+
+
+def node_text(text: str) -> str:
+    c = scheduler.cluster
+    return c.registry.relabel(text) if c and text else text
+
+
 def track_json(t: dict | None, source: str = "fresh") -> dict | None:
     if not t:
         return None
     return {"id": t["id"], "title": t["title"], "artist": t["user"], "genre": t["genre"], "mood": t["mood"],
             "instrumental": bool(t["instrumental"]), "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"],
-            "node": t["node"], "composer": t["composer"], "gen_seconds": t["gen_seconds"], "hue": t["hue"],
+            "node": node_label(t["node"]), "composer": node_text(t["composer"]), "gen_seconds": t["gen_seconds"], "hue": t["hue"],
             "rating": t["rating"], "plays": t["plays"], "created": t["created"], "source": source,
             "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
 
@@ -572,11 +583,11 @@ def job_public(j: dict) -> dict:
         inst = [inst] if inst.strip() else []
     vocals = j.get("vocals") if isinstance(j.get("vocals"), bool) else None
     return {
-        "title": j.get("title") or "", "node": j.get("node") or "", "stage": j.get("stage") or "",
+        "title": j.get("title") or "", "node": node_label(j.get("node") or ""), "stage": j.get("stage") or "",
         "elapsed": round(time.time() - j.get("started", time.time())),
         "genre": j.get("genre") or "", "mood": j.get("mood") or "", "prompt": j.get("prompt") or "",
         "lyrics": j.get("lyrics") or "", "vocals": vocals, "bpm": j.get("bpm") or None,
-        "key": j.get("key") or "", "seed": j.get("seed"), "composer": j.get("composer") or "",
+        "key": j.get("key") or "", "seed": j.get("seed"), "composer": node_text(j.get("composer") or ""),
         "wishes": {
             "genres": list(w.get("genres") or []), "mood": w.get("mood") or "",
             "vocals": w.get("vocals") if isinstance(w.get("vocals"), bool) else None,
@@ -649,7 +660,31 @@ def tags(tid: str, request: Request, format: str = "mp3"):
     p = audio.track_paths(t["user"], tid)["flac" if format == "flac" else "mp3"]
     if not p.exists():
         raise HTTPException(404, "File missing")
-    return audio.read_tags(p)
+    tags = audio.read_tags(p)
+    tags["prompt"] = display_prompt(tags.get("prompt") or "")
+    if isinstance(tags.get("composer"), str):
+        tags["composer"] = node_text(tags["composer"])
+    return tags
+
+
+def display_prompt(raw: str) -> str:
+    """The stored prompt with worker names shown as the names the workers report (the file itself is unchanged)."""
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(d, dict) or not scheduler.cluster:
+        return raw
+    if isinstance(d.get("composer"), str):
+        d["composer"] = node_text(d["composer"])
+    for key in ("ace", "art"):
+        if isinstance(d.get(key), dict) and isinstance(d[key].get("node"), str):
+            d[key]["node"] = node_label(d[key]["node"])
+    if isinstance(d.get("pipeline"), dict):
+        for k in ("render_audio", "render_art", "align_lyrics"):
+            if isinstance(d["pipeline"].get(k), str):
+                d["pipeline"][k] = node_label(d["pipeline"][k])
+    return json.dumps(d, ensure_ascii=False)
 
 
 @app.get("/api/tracks/{tid}/download")
@@ -781,7 +816,7 @@ def listener_state(target: str, b: "Bench") -> dict:
 def composer_public(comp) -> dict | None:
     if not comp:
         return None
-    return {"name": comp.name, "healthy": bool(comp.healthy), "available": bool(comp.available("compose")),
+    return {"name": comp.label, "healthy": bool(comp.healthy), "available": bool(comp.available("compose")),
             "phase": comp.phase if comp.healthy else "offline"}
 
 
@@ -879,7 +914,7 @@ def dev_bench(request: Request, user: str = OWNER):
         "batch": int(tuning.get("compose_batch")), "batch_max": batch_cap(),
         "limits": {"genres": int(tuning.get("genre_limit")), "instruments": INSTRUMENT_CAP},
         "composer": composer_public(c.composer_node()),
-        "nodes": [{"name": n.name, "online": n.healthy, "available": n.available("render_audio"),
+        "nodes": [{"name": n.label, "online": n.healthy, "available": n.available("render_audio"),
                    "capabilities": sorted(n.caps) if n.healthy else [],
                    "phase": n.phase if n.healthy else "offline"} for n in c.nodes],
         "capabilities": c.registry.summary(),
@@ -912,7 +947,7 @@ async def dev_compose(b: Bench, request: Request):
     else:
         error = "The composer is offline, so nothing was sent. This is the brief the station would send."
     brief = msgs[1]["content"].split("\n\nPlan the next ", 1)[0]
-    who = comp.name if comp else "?"
+    who = comp.label if comp else "?"
     for sp in specs:
         sp["messages_user"] = brief
         sp["composer"] = f"Maestro (OpenBot on {who})"
@@ -948,7 +983,7 @@ async def dev_compose(b: Bench, request: Request):
 
 
 def worker_rows() -> list[dict]:
-    return [{"name": n.name, "online": bool(n.healthy), "capabilities": sorted(n.caps) if n.healthy else []}
+    return [{"name": n.name, "label": n.label, "online": bool(n.healthy), "capabilities": sorted(n.caps) if n.healthy else []}
             for n in cl().nodes]
 
 
@@ -1051,7 +1086,7 @@ def dev_render_status(rid: str, request: Request):
     done = rec["status"] == "done" and track
     return {
         "status": rec["status"], "title": rec.get("title") or "", "error": rec.get("error") or "",
-        "node": rec.get("node") or "", "track": track,
+        "node": node_label(rec.get("node") or ""), "track": track,
         "preview": f"/api/dev/preview/{rid}.mp3" if done else None,
         "cover": f"/api/dev/preview/{rid}.png" if done else None,
     }

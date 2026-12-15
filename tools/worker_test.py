@@ -188,6 +188,17 @@ async def main():
     assert S["auth"]["gpu"] == {"Bearer shared-token"} and S["auth"]["cpu"] == {"Bearer cpu-token"}
     assert cl.registry.summary()["render_art"] == ["cpu"] and cl.registry.summary()["compose"] == ["gpu"]
 
+    # ---- display names: the UI shows the node name each worker reports (RADIO_NODE on its host), routing keeps keys
+    assert sup.public()["name"] == "gpu" and cl.registry.label("cpu") == "cpu"
+    sup.learn({"node": "gpu-box-a", "protocol": 1, "capabilities": ["compose", "render_audio"]}, True)
+    cpu.learn({"node": "cpu-box-b", "protocol": 1, "capabilities": ["align_lyrics", "embed", "render_art"]}, True)
+    assert sup.public()["name"] == "gpu-box-a" and sup.name == "gpu"
+    assert cl.registry.label("cpu") == "cpu-box-b" and cl.registry.label("elsewhere") == "elsewhere"
+    assert cl.registry.relabel("Maestro (OpenBot on gpu)") == "Maestro (OpenBot on gpu-box-a)"
+    cpu.learn(None, False)
+    assert cpu.label == "cpu-box-b", "an offline worker keeps the name it reported"
+    await cl.poll_once()
+
     # ---- the full pipeline: compose on gpu, audio || art, align on cpu after the render slot is free
     st = cl.station("ada")
     lease = scheduler.Lease(sup, "render_audio", "waiting")

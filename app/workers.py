@@ -11,6 +11,8 @@ import re
 import time
 from dataclasses import dataclass, field
 
+NODES_DISPLAY = "reported-node-names"   # deploy marker: node names shown are the ones workers report
+
 CAPABILITIES = ("compose", "render_audio", "render_art", "align_lyrics", "embed")
 # Capabilities that need the worker's GPU to itself (LLM <-> ACE hand-off): a game or someone else's LLM request
 # makes the worker unavailable for these, but not for art, lyrics or embeddings.
@@ -75,6 +77,12 @@ class Worker:
     jobs: int = 0
     fails: int = 0
     last_job: dict = field(default_factory=dict)
+    reported: str = ""                                   # the node name the worker last reported (its RADIO_NODE)
+
+    @property
+    def label(self) -> str:
+        """What people see: the name the worker reports from its own host config, else the configured name."""
+        return self.reported or self.name
 
     @property
     def headers(self) -> dict:
@@ -118,12 +126,15 @@ class Worker:
         if ok and isinstance(health, dict):
             self.health, self.healthy = health, True
             self.caps = caps_from_health(health)
+            node = health.get("node")
+            if isinstance(node, str) and node.strip():
+                self.reported = node.strip()
         else:
             self.healthy = False
             self.health = health if isinstance(health, dict) else {}
 
     def public(self) -> dict:
-        return {"name": self.name, "online": self.healthy, "capabilities": sorted(self.caps) if self.healthy else [],
+        return {"name": self.label, "online": self.healthy, "capabilities": sorted(self.caps) if self.healthy else [],
                 "phase": self.phase if self.busy else "idle", "gpu": (self.health.get("gpu") or {}).get("name"),
                 "host": self.health.get("host") or "", "jobs": self.jobs, "lent": self.lent()}
 
@@ -166,6 +177,21 @@ class Registry:
 
     def by_name(self, name: str) -> Worker | None:
         return next((w for w in self.workers if w.name == name), None)
+
+    def label(self, name: str) -> str:
+        """Display name for a configured worker name (unchanged when unknown or not yet reported)."""
+        w = self.by_name(name) if name else None
+        return w.label if w else name
+
+    def relabel(self, text: str) -> str:
+        """Display text with configured worker names swapped for the names the workers report
+        (composer credits such as 'Maestro (OpenBot on <worker>)')."""
+        if not text:
+            return text
+        for w in self.workers:
+            if w.label != w.name:
+                text = re.sub(r"(?<![\w-])" + re.escape(w.name) + r"(?![\w-])", lambda _m, l=w.label: l, text)
+        return text
 
     def summary(self) -> dict[str, list[str]]:
         """capability -> healthy providers, preferred first (for /healthz and the bench)."""
