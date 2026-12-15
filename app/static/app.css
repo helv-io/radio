@@ -470,3 +470,28 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 #library .h-meta .h-rate svg{width:13px;height:13px;fill:currentColor;stroke:none}
 #library .h-meta .h-rate.broke{color:var(--ink)}
 #library .h-tags[hidden],#library .h-meta[hidden]{display:none}
+
+/* Tickets (Settings) and the shared Guest section (Library) */
+.ticket-new{font-size:13px;padding:7px 14px}
+.ticket-new svg{width:15px;height:15px}
+.tickets{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tickets:empty{display:none}
+.tickets li{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 14px;border-radius:14px;background:var(--soft)}
+.t-line{flex:1;min-width:0;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-btns{display:flex;gap:2px;flex:none}
+.t-btn{width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;transition:background .2s,color .2s}
+.t-btn svg{width:17px;height:17px;fill:currentColor;stroke:none}
+.t-btn:hover{background:var(--surface);color:var(--ink)}
+.t-btn:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.t-btn[hidden]{display:none}
+.guest-section{margin-top:22px}
+.guest-section[hidden]{display:none}
+.lib-sub{font-size:15px;font-weight:600;margin:0}
+.guest-section .history-note{margin:2px 0 8px}
+#guest .h-main{gap:4px}
+#guest .h-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+#guest .h-title b{flex:1 1 auto;min-width:0}
+#guest .h-dur{flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#guest .h-meta{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* /dev listener dropdown */
+.field select{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);padding:9px 0;font:inherit;font-size:16px;cursor:pointer}

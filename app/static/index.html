@@ -202,6 +202,11 @@
     <ul id="library" class="history"></ul>
     <p id="library-note" class="history-note" hidden></p>
     <div id="library-sentinel" hidden></div>
+    <section id="guest-section" class="guest-section" hidden aria-labelledby="guest-title">
+      <h2 id="guest-title" class="lib-sub">Guest songs</h2>
+      <p class="history-note">Made from tickets. Everyone on the station can hear these.</p>
+      <ul id="guest" class="history"></ul>
+    </section>
   </section>
   <section id="p-history" class="panel" hidden>
     <p id="hist-stats" class="hist-stats"></p>
@@ -248,6 +253,12 @@
         <p>Pick a few. They'll find their way into the songs.</p>
         <div id="vibe-instruments" class="chips"></div>
         <form id="instrument-form" class="genre-custom"><input id="instrument-custom" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Or something else you love"></form>
+      </div>
+      <div class="ask" id="ticket-ask">
+        <h3>Ticket for a free song</h3>
+        <p>Give someone one song of their own, no account needed. The link works once and lasts 3 days, and their song lands in Guest songs in everyone's Library.</p>
+        <button type="button" id="ticket-new" class="pill share-pill ticket-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16A1.5 1.5 0 0 1 21.5 7v3a2 2 0 0 0 0 4v3a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17v-3a2 2 0 0 0 0-4V7A1.5 1.5 0 0 1 4 5.5zm10 2.25v1.5h1.5v-1.5zm0 3.5v1.5h1.5v-1.5zm0 3.5v1.5h1.5v-1.5z"/></svg>Make a ticket</button>
+        <ul id="tickets" class="tickets" aria-label="Your tickets"></ul>
       </div>
     </div>
     <div id="sheet-job" hidden></div>
