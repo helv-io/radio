@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -128,6 +129,35 @@ def one(sql: str, *args) -> dict[str, Any] | None:
 def ex(sql: str, *args) -> None:
     with _lock:
         conn().execute(sql, args)
+
+
+# Throwaway listeners from deploy checks, e2e runs and bench experiments. They never show in the /dev picker,
+# and purge_user() takes them out with everything they made once a run is over.
+TEST_LISTENER = re.compile(r"^(jensen-|bench-|test-|e2e-)", re.I)
+
+
+def real_listener(name: str) -> bool:
+    return not TEST_LISTENER.match(name or "")
+
+
+def purge_user(name: str) -> int:
+    """Delete a listener and their history (tracks, plays, events, embeddings, share links, files)."""
+    import shutil
+    tids = [r["id"] for r in q("SELECT id FROM tracks WHERE user=?", name)]
+    for tid in tids:
+        ex("DELETE FROM share_links WHERE track_id=?", tid)
+    for tab in ("plays", "events", "embeddings", "tracks"):
+        cols = [c["name"] for c in q(f"PRAGMA table_info({tab})")]
+        if "user" in cols:
+            ex(f"DELETE FROM {tab} WHERE user=?", name)
+        elif "track_id" in cols and tids:
+            ex(f"DELETE FROM {tab} WHERE track_id IN ({','.join('?' * len(tids))})", *tids)
+    ex("DELETE FROM users WHERE name=?", name)
+    from .audio import safe
+    d = settings.data / "tracks" / safe(name)
+    if d.is_dir():
+        shutil.rmtree(d, ignore_errors=True)
+    return len(tids)
 
 
 def ensure_user(name: str, display: str | None = None) -> dict:

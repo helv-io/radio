@@ -620,4 +620,8 @@ with TestClient(app) as client:
     names = client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()["listeners"]
     assert "ada" in names and "guest" in names
 
+db.ensure_user("bench-x")
+assert "bench-x" not in client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()["listeners"]
+db.purge_user("bench-x")
+assert not db.one("SELECT name FROM users WHERE name='bench-x'")
 print("api ok")

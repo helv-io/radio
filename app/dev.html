@@ -74,9 +74,13 @@
   <p class="bench-note try-note">Pick a listener's state and run the same plan the station would run, using the dials above exactly as they are now. You get the brief, the reply, and every song Maestro handed back. Nothing is written down unless you ask to record one.</p>
   <form id="bench-form" class="bench-card">
     <div class="group">
-      <h2><label for="user">Listener</label></h2>
+      <h2 id="user-label">Listener</h2>
       <p class="bench-note">Whose history Maestro should read. The choices below are the state you want to try, on top of that history.</p>
-      <div class="field"><select id="user" name="user"><option value="helvio">helvio</option></select></div>
+      <div class="pick" id="user-pick">
+        <input type="hidden" id="user" name="user" value="helvio">
+        <button type="button" class="pick-btn" id="user-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="user-label user-cur"><span id="user-cur">helvio</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.7 9.2a1 1 0 0 1 1.4 0L12 13.1l3.9-3.9a1 1 0 1 1 1.4 1.4l-4.6 4.6a1 1 0 0 1-1.4 0l-4.6-4.6a1 1 0 0 1 0-1.4z"/></svg></button>
+        <ul class="pick-list" id="user-list" role="listbox" aria-labelledby="user-label" tabindex="-1" hidden></ul>
+      </div>
     </div>
 
     <div class="group">
