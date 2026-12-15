@@ -11,6 +11,8 @@ import re
 import time
 from dataclasses import dataclass, field
 
+NODES_DISPLAY = "reported-node-names"   # deploy marker: node names shown are the ones workers report
+
 CAPABILITIES = ("compose", "render_audio", "render_art", "align_lyrics", "embed")
 # Capabilities that need the worker's GPU to itself (LLM <-> ACE hand-off): a game or someone else's LLM request
 # makes the worker unavailable for these, but not for art, lyrics or embeddings.

@@ -587,7 +587,7 @@ def job_public(j: dict) -> dict:
         "elapsed": round(time.time() - j.get("started", time.time())),
         "genre": j.get("genre") or "", "mood": j.get("mood") or "", "prompt": j.get("prompt") or "",
         "lyrics": j.get("lyrics") or "", "vocals": vocals, "bpm": j.get("bpm") or None,
-        "key": j.get("key") or "", "seed": j.get("seed"), "composer": j.get("composer") or "",
+        "key": j.get("key") or "", "seed": j.get("seed"), "composer": node_text(j.get("composer") or ""),
         "wishes": {
             "genres": list(w.get("genres") or []), "mood": w.get("mood") or "",
             "vocals": w.get("vocals") if isinstance(w.get("vocals"), bool) else None,
@@ -662,6 +662,8 @@ def tags(tid: str, request: Request, format: str = "mp3"):
         raise HTTPException(404, "File missing")
     tags = audio.read_tags(p)
     tags["prompt"] = display_prompt(tags.get("prompt") or "")
+    if isinstance(tags.get("composer"), str):
+        tags["composer"] = node_text(tags["composer"])
     return tags
 
 
@@ -682,7 +684,7 @@ def display_prompt(raw: str) -> str:
         for k in ("render_audio", "render_art", "align_lyrics"):
             if isinstance(d["pipeline"].get(k), str):
                 d["pipeline"][k] = node_label(d["pipeline"][k])
-    return json.dumps(d, ensure_ascii=False, indent=1)
+    return json.dumps(d, ensure_ascii=False)
 
 
 @app.get("/api/tracks/{tid}/download")
