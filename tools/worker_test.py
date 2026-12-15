@@ -17,7 +17,7 @@ os.environ.update({
     "RADIO_DATA": str(tmp),
     "RADIO_WORKERS": "gpu=http://gpu:8765, cpu=http://cpu:8765",
     "RADIO_WORKER_TOKEN": "shared-token",
-    "RADIO_WORKER_TOKEN_cpu": "cpu-token",
+    "RADIO_WORKER_TOKEN_CPU": "cpu-token",
     "RADIO_AFFINITY": "render_art=cpu",
 })
 os.environ.pop("RADIO_NODES", None)
@@ -34,7 +34,7 @@ from app.config import settings  # noqa: E402
 assert workers.parse_workers(" a=http://a:1/ ,b=http://b:2,,bad") == [("a", "http://a:1"), ("b", "http://b:2")]
 assert workers.parse_affinity("compose=gpu,render_art=cpu|gpu,teleport=x") == {
     "compose": ["gpu"], "render_art": ["cpu", "gpu"]}
-assert workers.token_for("cpu", "d", {"RADIO_WORKER_TOKEN_cpu": "y"}) == "y"
+assert workers.token_for("cpu", "d", {"RADIO_WORKER_TOKEN_CPU": "y"}) == "y"
 assert workers.token_for("gpu-2", "d", {"RADIO_WORKER_TOKEN_GPU_2": "g"}) == "g"
 assert workers.token_for("other", "d", {}) == "d"
 assert workers.caps_from_health({"shared_gpu": True, "art": True}) == {"compose", "render_audio", "render_art"}

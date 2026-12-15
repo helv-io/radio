@@ -1,4 +1,4 @@
-# The Komodo stack on docker.helv.io (server: cpu) uses this shape.
+# The Komodo stack on docker.helv.io uses this shape.
 services:
   radio:
     container_name: radio
@@ -8,10 +8,10 @@ services:
     environment:
       - TZ=America/New_York
       # Capability workers, in order of preference. What each one does comes from its /health, not from here:
-      # gpu advertises compose,render_audio; the cpu container (Komodo stack radio-worker) align_lyrics,render_art,embed.
+      # gpu advertises compose,render_audio; the CPU worker container (Komodo stack radio-worker) align_lyrics,render_art,embed.
       - RADIO_WORKERS=gpu=http://gpu-worker.local:8765,cpu=http://radio-worker:8765
       - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
-      # - RADIO_WORKER_TOKEN_cpu=${RADIO_WORKER_TOKEN_cpu}   # only if the cpu worker has its own token
+      # - RADIO_WORKER_TOKEN_CPU=${RADIO_WORKER_TOKEN_CPU}   # only if the CPU worker has its own token
       # - RADIO_AFFINITY=compose=gpu,render_art=cpu     # optional routing hints
     volumes:
       - /docker/radio:/data

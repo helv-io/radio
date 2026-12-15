@@ -1,5 +1,5 @@
 # Publishes ghcr.io/helv-io/radio on every version tag (v*): vX.Y.Z, X.Y.Z, latest, <sha12>.
-# Komodo's radio stack on cpu polls :latest and redeploys when it moves.
+# Komodo's radio stack polls :latest and redeploys when it moves.
 name: Release
 
 on:

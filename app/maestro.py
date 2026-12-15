@@ -1,6 +1,6 @@
 """Maestro: the station's music director.
 
-Maestro is a persona on the existing OpenBot LLM (Qwen on gpu, via the inkling-guard proxy).
+Maestro is a persona on the existing OpenBot LLM (Qwen on the GPU worker, via the inkling-guard proxy).
 It is multi-listener aware: every call is built from ONE listener's own state (keyed on their
 Authelia Remote-User) — taste history (likes, dislikes, plays, skips, genre, steers) plus a current mood —
 so there is no crosstalk between listeners. It writes a fresh ACE prompt per track and also
