@@ -868,7 +868,7 @@ def dev_bench(request: Request, user: str = OWNER):
     c = cl()
     return {
         "you": OWNER, "user": target,
-        "listeners": [r["name"] for r in db.q("SELECT name FROM users ORDER BY lower(name)")],
+        "listeners": [r["name"] for r in db.q("SELECT name FROM users ORDER BY lower(name)") if db.real_listener(r["name"])],
         "settings": {
             "genres": s["genres"], "mood": s.get("mood") or "", "vocals": bool(s.get("vocals", True)),
             "energy": s.get("energy") or "", "scene": s.get("scene") or "", "era": s.get("era") or "",
