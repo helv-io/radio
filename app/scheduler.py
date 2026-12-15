@@ -101,6 +101,8 @@ class Cluster:
         self.watching: set[str] = set()   # worker job ids a render task is waiting on
         self.plans: dict[str, tuple[float, str, list]] = {}   # bench dry-runs, so a later record uses the same specs
         self.renders: dict[str, dict] = {}
+        self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
+        self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
 
     @property
     def nodes(self) -> list[Worker]:   # pre-capability name, used by the API
@@ -268,6 +270,64 @@ class Cluster:
             t = asyncio.create_task(self.produce(st, lease, job))
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
+        # Tickets are low priority: they only get a studio that no listener's station asked for this round.
+        while self.guest_queue:
+            node = self.pick_node()
+            if not node:
+                return
+            token = self.guest_queue.popleft()
+            if token not in self.guest_jobs:
+                continue
+            t = asyncio.create_task(self._guest_render(token, Lease(node, "render_audio", "generating")))
+            self.tasks.add(t)
+            t.add_done_callback(self.tasks.discard)
+
+    # ---------- tickets (one free song for someone without an account; see ticket.py) ----------
+    def guest_ask(self, token: str, prompt: str):
+        self.guest_jobs = {k: v for k, v in self.guest_jobs.items()
+                           if v["status"] in ("queued", "making") or time.time() - v["queued"] < 86400}
+        self.guest_jobs[token] = {"status": "queued", "prompt": prompt, "queued": time.time(), "error": "",
+                                  "track_id": None}
+        self.guest_queue.append(token)
+        self.kick()
+
+    async def _guest_render(self, token: str, lease: Lease):
+        from . import ticket
+        job = self.guest_jobs[token]
+        job["status"] = "making"
+        node = lease.worker
+        try:
+            user = ticket.GUEST
+            db.ensure_user(user, "Guest")
+            s = db.user_settings(user)
+            st = self.station(user)
+            specs = []
+            comp = self.composer_node()
+            if comp:
+                msgs = maestro.messages(user, s, 1, steer=job["prompt"])
+                try:
+                    specs, _ = maestro.parse(await self.ask_maestro(msgs, 1), s)
+                except Exception as e:
+                    log.warning("ticket compose: %s", e)
+            if not specs:
+                raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
+            spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
+            spec["epoch"] = -1   # filed in guest's library, never queued on a station
+            spec.setdefault("composer", f"Maestro (OpenBot on {comp.name if comp else node.name})")
+            tid = await self.render_song(st, lease, spec, tuning.pick_seed())
+            if tid is None:
+                raise RuntimeError("The studio got busy. Try again in a minute.")
+            db.ex("UPDATE share_links SET track_id=? WHERE token=? AND kind='genpass'", tid, token)
+            job.update(status="done", track_id=tid)
+            log.info("ticket song %s filed for guest", tid)
+        except Exception as e:
+            log.warning("ticket render on %s failed: %s", node.name, e)
+            job.update(status="failed", error=str(e)[:200] if isinstance(e, RuntimeError) else
+                       "Something went wrong making your song. You can try again.")
+            db.ex("UPDATE share_links SET uses_left=1 WHERE token=? AND kind='genpass' AND track_id IS NULL", token)
+        finally:
+            lease.release()
+            self.kick()
 
     async def ask_maestro(self, messages: list, n: int) -> str:
         """POST /compose with compose_body to a compose worker and return the assistant text. The bench calls this too."""

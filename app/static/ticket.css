@@ -1,0 +1,21 @@
+/* helv.io Radio ticket page (/t/<token>). Sits on top of share.css (theme variables, card, brand). */
+.ticket{display:flex;flex-direction:column;gap:14px}
+.ticket h1{font-family:"Fraunces",serif;font-weight:600;font-size:30px;line-height:1.15;letter-spacing:-.01em;margin:0}
+.ticket .lead{margin:0;color:var(--muted)}
+.ticket .fine{margin:0;color:var(--muted);font-size:13px}
+.ticket-form{display:flex;flex-direction:column;gap:10px}
+.ticket-form textarea{width:100%;resize:vertical;min-height:96px;border:1.5px solid var(--line);border-radius:20px;background:var(--field);color:var(--ink);font:16px/1.45 "Jakarta",system-ui,sans-serif;padding:14px 16px;outline:0;transition:border-color .2s,box-shadow .2s}
+.ticket-form textarea::placeholder{color:var(--placeholder)}
+.ticket-form textarea:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.ticket-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ticket-row .hint{font-size:13px;color:var(--muted)}
+.ticket-row .hint.warn{color:var(--coral-ink)}
+.go{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;background:var(--coral);color:#fff;font-weight:700;padding:12px 20px;transition:transform .1s,filter .2s}
+.go svg{width:18px;height:18px}
+.go:hover{filter:brightness(1.05)}.go:active{transform:scale(.97)}.go:disabled{opacity:.6;cursor:default}
+.go:focus-visible{outline:2px solid var(--coral);outline-offset:3px}
+.spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--soft);border-top-color:var(--coral);animation:tspin 1s linear infinite}
+@keyframes tspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
