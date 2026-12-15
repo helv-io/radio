@@ -15,7 +15,7 @@ settings, no other track.
   - `GET /s/<token>`: the player page (or a plain 404 / 410 "expired" page).
   - `GET /s/<token>/{audio.mp3,audio.flac,cover.png,lyrics.lrc,download.mp3,download.flac}`: that one track's files.
   - `GET /s/-/{share.css,share.js,fraunces.woff2,jakarta.woff2,icon.svg,placeholder.png}`: the page's own assets
-    (`/static/` stays behind Authelia).
+    (`/static/` holds only the public app code).
 - These routes never read `Remote-User`. The token alone picks the track, server side; the URL never carries a track id,
   so there is nothing to substitute. File names are fixed allowlists, so no request text reaches the filesystem.
 - The page ships a strict CSP (`default-src 'none'`, self-only scripts/styles/media), `noindex`, `no-referrer`, and
@@ -38,23 +38,6 @@ CREATE TABLE share_links (
 It is created by the schema script on start (`CREATE TABLE IF NOT EXISTS`), so an existing `/data/radio.db` migrates in
 place with no manual step. Rolling back to an older image leaves an unused table behind; nothing else changes.
 
-## Authelia
+## Access
 
-radio.helv.io is `one_factor` for everyone, LAN included. The share routes need a `bypass` rule, and it has to sit
-**above** the existing radio.helv.io rule because Authelia stops at the first match. Add to `access_control.rules` in
-`/docker/authelia/configuration.yml` on yolo:
-
-```yaml
-    # radio.helv.io share links: one song, read only. The app checks the token itself and never reads
-    # Remote-User on these routes. Anchored, fixed file names only, so no other path can ride this rule.
-    # Single quotes: YAML keeps the regex backslashes as written.
-    - domain:
-        - radio.helv.io
-      resources:
-        - '^/s/[A-Za-z0-9_-]{43}(/(audio\.mp3|audio\.flac|cover\.png|lyrics\.lrc|download\.mp3|download\.flac))?$'
-        - '^/s/-/(share\.css|share\.js|fraunces\.woff2|jakarta\.woff2|icon\.svg|placeholder\.png)$'
-      policy: bypass
-```
-
-`tools/share_test.py` carries the same two patterns and fails if a public route or asset falls outside them, or if a
-traversal-shaped path (`/s/<token>/../../api/state`, `/s/-/../static/app.js`, a query string) would match.
+The app's own gate (docs/AUTH.md) leaves /s/ and /t/ public; no Authelia rule is involved anymore.

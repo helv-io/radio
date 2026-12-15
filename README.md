@@ -14,7 +14,8 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 | **Maestro** (`app/maestro.py`) | the compose capability (Qwen via llama.cpp on Supremacy today) | The station's music director: turns one listener's taste + mood into a fresh ACE prompt (caption, lyrics, title) per song, and re-reads their mood from what they play |
 | **Capability workers** ([helv-io/radio-worker](https://github.com/helv-io/radio-worker)) | Supremacy: compose, render_audio. yolo container: render_art, align_lyrics, embed | Each worker advertises which stages it runs; the scheduler routes every job by capability, so moving a stage is an env change |
 
-- **Listeners** are whoever Authelia lets in. The orchestrator reads `Remote-User`; no header, no music (401).
+- **Listeners** sign in with OIDC (Authelia) and get the app's own session; the owner can invite new listeners from
+  Settings. See [docs/AUTH.md](docs/AUTH.md).
   Each listener has independent state: likes, dislikes, skips, genre, steers and **mood**. Nothing crosses between listeners.
 - **Generation**: one song at a time per render_audio worker (Supremacy), whenever its GPU is free (and not
   busy for someone else). The cover is painted on yolo at the same time, and the lyrics are aligned on yolo after the
@@ -28,7 +29,7 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
   (ID3 `USLT` / Vorbis `LYRICS` + `UNSYNCEDLYRICS`) and the **full prompt** (ID3 `TXXX:prompt` + `COMM`, Vorbis `DESCRIPTION` + `COMMENT`).
   The player's "Show the prompt" reads it straight back out of the file.
 - **Sharing**: the Share button on a song makes a public, read-only link (`/s/<token>`) to that one song.
-  It needs its own Authelia bypass rule; see [docs/SHARING.md](docs/SHARING.md).
+  These routes are public in the app's own gate; see [docs/SHARING.md](docs/SHARING.md).
 
 ## Configuration (orchestrator)
 
@@ -119,7 +120,7 @@ stack on yolo auto-updates from `latest`.
 
 ## Maestro's control panel (/dev)
 
-`/dev` (owner only, behind Authelia) is where every tunable lives: creativity (temperatures, batch size, room per song), the
+`/dev` (owner only, signed in) is where every tunable lives: creativity (temperatures, batch size, room per song), the
 taste engine (like, dislike, replay and skip weights, how many styles Maestro is shown, look-alike hints), song shape (length,
 tempo window, key, genre blend limit, mood length, the hit-song recipe), sound and placement (cover art on/off and size,
 fixed seed, cover colour, which worker you prefer for each job) and station rhythm (buffer, rest time). Each dial has a plain
@@ -138,4 +139,4 @@ pip install -r requirements.txt
 RADIO_DATA=./radio-dev RADIO_DEV_USER=you python tools/dev_seed.py some.flac
 RADIO_DATA=./radio-dev RADIO_DEV_USER=you uvicorn app.main:app --reload
 ```
-`RADIO_DEV_USER` stands in for Authelia locally; never set it in production.
+`RADIO_DEV_USER` stands in for a signed-in listener locally (header mode, no RADIO_OIDC_CLIENT_ID); never set it in production.

@@ -1403,6 +1403,7 @@ function openJob() {
 function openSettings() {
   openModal("settings", { title: "Your station", go: "Done" });
   loadTickets();
+  loadInvites();
 }
 
 // ---------- tickets: one free song for someone without an account ----------
@@ -1453,6 +1454,55 @@ async function newTicket() {
     const url = new URL(t.url, location.origin).href;
     toast((await copyText(url)) ? "Ticket made and its link copied." : "Ticket made. Copy its link below.");
   } catch (e) { toast(String(e.message || "").includes("live tickets") ? "You have plenty of live tickets. Revoke one first." : "Couldn't make a ticket."); }
+}
+
+// ---------- invites (owner only): a link that makes someone a listener account ----------
+function inviteLine(t) {
+  if (t.status === "used") return "Joined as " + t.used_by;
+  const left = Math.max(0, t.expires * 1000 - Date.now());
+  const h = Math.floor(left / 3600000);
+  return "Not used yet · " + (h >= 24 ? Math.floor(h / 24) + "d " + (h % 24) + "h left" : h >= 1 ? h + "h left" : "under an hour left");
+}
+
+function paintInvites(items) {
+  const ul = $("#invites");
+  ul.replaceChildren();
+  for (const t of items) {
+    const li = document.createElement("li");
+    const url = new URL(t.url, location.origin).href;
+    li.innerHTML = '<span class="t-line"></span><span class="t-btns"><button type="button" class="t-btn"></button><button type="button" class="t-btn"></button><button type="button" class="t-btn"></button></span>';
+    $(".t-line", li).textContent = inviteLine(t);
+    const [copy, share, revoke] = $$(".t-btn", li);
+    copy.innerHTML = ICON_COPY; copy.setAttribute("aria-label", "Copy invite link"); copy.title = "Copy link";
+    share.innerHTML = ICON_SHARE; share.setAttribute("aria-label", "Share invite link"); share.title = "Share";
+    revoke.innerHTML = ICON_TRASH; revoke.setAttribute("aria-label", "Revoke invite"); revoke.title = "Revoke";
+    const open = t.status === "open";
+    copy.hidden = !open; share.hidden = !open || !navigator.share; revoke.hidden = !open;
+    copy.onclick = async () => toast((await copyText(url)) ? "Invite link copied." : "Couldn't copy. Long-press the link instead.");
+    share.onclick = async () => { try { await navigator.share({ title: "Your own radio station", url }); } catch (e) { /* dismissed */ } };
+    revoke.onclick = async () => {
+      try { await api("/api/invites/" + encodeURIComponent(t.token), undefined, "DELETE"); toast("Invite revoked. The link no longer works."); loadInvites(); }
+      catch (e) { toast("Couldn't revoke that invite."); }
+    };
+    ul.append(li);
+  }
+}
+
+async function loadInvites() {
+  try {
+    const r = await fetch("/api/invites", { credentials: "same-origin" });
+    $("#invite-ask").hidden = !r.ok;
+    if (r.ok) paintInvites((await r.json()).items || []);
+  } catch (e) { $("#invite-ask").hidden = true; }
+}
+
+async function newInvite(days) {
+  try {
+    const t = (await api("/api/invites", { days })).data;
+    await loadInvites();
+    const url = new URL(t.url, location.origin).href;
+    toast((await copyText(url)) ? "Invite made and its link copied." : "Invite made. Copy its link below.");
+  } catch (e) { toast(String(e.message || "").includes("open invites") ? "Plenty of invites are open. Revoke one first." : "Couldn't make an invite."); }
 }
 
 // ---------- the shared Guest section (ticket songs) ----------
@@ -1510,6 +1560,7 @@ function init() {
   };
   $("#settings-open").onclick = () => openSettings();
   $("#ticket-new").onclick = () => newTicket();
+  for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
   $("#status").onclick = () => openJob();
   $("#library-search").onsubmit = e => { e.preventDefault(); $("#library-q").blur(); };
   $("#library-q").addEventListener("input", () => { syncFilterChrome(); queueLibrary(); });
@@ -1542,7 +1593,7 @@ function init() {
   document.addEventListener("keydown", e => {
     if (sheet.open) {
       if (e.key === "Escape") { e.preventDefault(); modalConfirmed = false; sheet.close(); return; }
-      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new");
+      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, .invite-new button, a.signout");
       if (e.key === "Enter" && !typing) { e.preventDefault(); modalConfirmed = true; sheet.close(); }
       return;
     }
