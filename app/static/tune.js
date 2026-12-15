@@ -278,7 +278,7 @@ function affinityControl(k) {
         chips.append(chip("No preference", !chosen.length, () => push([])));
         for (const n of names) {
           const w = workers.find(x => x.name === n);
-          const label = n + (w && !w.online ? " (offline)" : "");
+          const label = ((w && w.label) || n) + (w && !w.online ? " (offline)" : "");
           chips.append(chip(label, chosen.includes(n), () => push(chosen.includes(n) ? chosen.filter(x => x !== n) : [...chosen, n])));
         }
         row.append(chips);

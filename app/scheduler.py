@@ -568,7 +568,7 @@ class Cluster:
             log.info("%s busy (%s); rerouting", node.name, e)
         except Exception as e:
             log.exception("job on %s failed", node.name)
-            st.error = f"{node.name}: {str(e)[:200]}"
+            st.error = f"{node.label}: {str(e)[:200]}"
             node.fails += 1
             node.cool("render_audio", min(900, 60 * 2 ** (node.fails - 1)))
             if spec:

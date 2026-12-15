@@ -35,7 +35,7 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 
 | Variable | Default | |
 | --- | --- | --- |
-| `RADIO_WORKERS` | `gpu=http://gpu-worker.local:8765` | Capability workers, `name=url` in order of preference. What each one does is read from its `/health`, never configured here. `RADIO_NODES` is the old name and still works. |
+| `RADIO_WORKERS` | `gpu=http://gpu-worker.local:8765` | Capability workers, `name=url` in order of preference. What each one does is read from its `/health`, never configured here. The name is only a routing key: the UI shows the node name each worker reports (`RADIO_NODE` on its host). `RADIO_NODES` is the old name and still works. |
 | `RADIO_WORKER_TOKEN` | | Shared bearer token for the workers |
 | `RADIO_WORKER_TOKEN_<NAME>` | | Per-worker token override (e.g. `RADIO_WORKER_TOKEN_CPU`) |
 | `RADIO_AFFINITY` | | Optional routing hints, `cap=worker\|worker,...` (e.g. `compose=gpu,render_art=cpu`). `RADIO_COMPOSER_NODE` still sets the compose hint. |
