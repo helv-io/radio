@@ -259,12 +259,70 @@ function takeCatalog(data) {
 }
 
 // Listener dropdown: every listener the station knows (guest included once a ticket made it).
+// The listener picker: a themed listbox (no native select popup), arrows / Home / End / Enter / Esc, tap on mobile.
+const PICK = { names: [], at: 0 };
+
+function setListener(name) {
+  $("#user").value = name;
+  $("#user-cur").textContent = name;
+  for (const li of $$("#user-list li")) li.setAttribute("aria-selected", String(li.dataset.name === name));
+}
+
 function fillListeners(names, pick) {
-  const sel = $("#user");
   const list = (names && names.length ? names : [pick || "helvio"]).slice();
   if (pick && !list.includes(pick)) list.push(pick);
-  sel.replaceChildren(...list.map(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; return o; }));
-  sel.value = pick || "helvio";
+  PICK.names = list;
+  $("#user-list").replaceChildren(...list.map((n, i) => {
+    const li = document.createElement("li");
+    li.id = "user-opt-" + i; li.role = "option"; li.dataset.name = n; li.textContent = n;
+    li.onpointerdown = e => e.preventDefault();
+    li.onclick = () => { setListener(n); closePick(true); };
+    return li;
+  }));
+  setListener(pick || "helvio");
+}
+
+function markPick(i) {
+  const items = $$("#user-list li");
+  if (!items.length) return;
+  PICK.at = (i + items.length) % items.length;
+  items.forEach((li, k) => li.classList.toggle("on", k === PICK.at));
+  $("#user-list").setAttribute("aria-activedescendant", items[PICK.at].id);
+  items[PICK.at].scrollIntoView({ block: "nearest" });
+}
+
+function openPick() {
+  const ul = $("#user-list");
+  ul.hidden = false; $("#user-btn").setAttribute("aria-expanded", "true");
+  markPick(Math.max(0, PICK.names.indexOf($("#user").value)));
+  ul.focus();
+}
+
+function closePick(refocus) {
+  $("#user-list").hidden = true; $("#user-btn").setAttribute("aria-expanded", "false");
+  if (refocus) $("#user-btn").focus();
+}
+
+function wirePick() {
+  const btn = $("#user-btn"), ul = $("#user-list");
+  btn.onclick = () => (ul.hidden ? openPick() : closePick(true));
+  btn.addEventListener("keydown", e => {
+    if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openPick(); }
+  });
+  ul.addEventListener("keydown", e => {
+    const k = e.key;
+    if (k === "ArrowDown") markPick(PICK.at + 1);
+    else if (k === "ArrowUp") markPick(PICK.at - 1);
+    else if (k === "Home") markPick(0);
+    else if (k === "End") markPick(PICK.names.length - 1);
+    else if (k === "Enter" || k === " ") { setListener(PICK.names[PICK.at]); closePick(true); }
+    else if (k === "Escape") closePick(true);
+    else if (k === "Tab") { closePick(false); return; }
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
+  ul.addEventListener("focusout", e => { if (!$("#user-pick").contains(e.relatedTarget)) closePick(false); });
+  document.addEventListener("pointerdown", e => { if (!ul.hidden && !$("#user-pick").contains(e.target)) closePick(false); });
 }
 
 async function boot() {
@@ -657,7 +715,7 @@ async function run() {
     if (data.state) {
       applySettings(data.state);
       $("#steer").value = data.state.steer || "";
-      $("#user").value = data.user || $("#user").value;
+      setListener(data.user || $("#user").value);
     }
     if (data.n) setBatch(data.n);
     paintStudio(data.composer);
@@ -679,6 +737,7 @@ function init() {
     commitOne(e.target);
   });
   $("#load-saved").onclick = () => loadSaved();
+  wirePick();
   $("#batch").addEventListener("input", () => setBatch($("#batch").value));
   $$("[data-vocals]").forEach(b => b.onclick = () => { B.picked.vocals = b.dataset.vocals === "1"; renderVoice(); });
   const dialog = $("#confirm");
