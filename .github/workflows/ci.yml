@@ -33,8 +33,10 @@ jobs:
         run: python tools/maestro_test.py
       - name: Share link test (one public read-only track, nothing else)
         run: python tools/share_test.py
+      - name: Sign-in and invites
+        run: python tools/auth_test.py
       - name: JavaScript syntax
-        run: node --check app/static/app.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js
+        run: node --check app/static/app.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js
 
   docker:
     runs-on: ubuntu-latest

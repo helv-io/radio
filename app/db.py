@@ -77,6 +77,15 @@ CREATE TABLE IF NOT EXISTS share_links (
   uses_left INTEGER
 );
 CREATE INDEX IF NOT EXISTS share_links_track ON share_links(track_id, kind);
+-- Invite links (Settings, owner only): one account each, made in lldap when the invitee picks a name.
+CREATE TABLE IF NOT EXISTS invites (
+  token TEXT PRIMARY KEY,
+  created_by TEXT NOT NULL,
+  created REAL NOT NULL,
+  expires REAL NOT NULL,
+  used_by TEXT,
+  used_at REAL
+);
 -- Maestro's control panel (/dev): one row per dial that differs from its default. See app/tuning.py.
 CREATE TABLE IF NOT EXISTS maestro_settings (
   key TEXT PRIMARY KEY,

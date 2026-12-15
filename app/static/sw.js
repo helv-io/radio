@@ -1,5 +1,5 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v9";
+const VERSION = "radio-v10";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
@@ -63,6 +63,7 @@ self.addEventListener("fetch", e => {
   if (url.pathname.startsWith("/api/")) return;              // always live
   if (url.pathname.startsWith("/s/")) return;               // public share links: never touch the app shell
   if (url.pathname.startsWith("/t/")) return;               // public ticket pages: same
+  if (url.pathname.startsWith("/auth/")) return;            // sign-in and invites: always the network
   if (url.pathname === "/dev") return;                       // owner's bench: never cache it as the app shell
   if (/^\/media\/.+\.(mp3|flac)$/.test(url.pathname)) return e.respondWith(rangeFromCache(e.request));
   if (/^\/media\/.+\.png$/.test(url.pathname)) return e.respondWith(staleWhileRevalidate(e.request));
