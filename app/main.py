@@ -648,6 +648,16 @@ def download(tid: str, request: Request, format: str = "mp3"):
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
 
 
+@app.post("/api/tracks/{tid}/cast")
+def cast_link(tid: str, request: Request, format: str = "mp3"):
+    """A short-lived signed URL for one of the caller's own tracks, for a Chromecast or AirPlay receiver."""
+    user = user_of(request)
+    owned(user, tid)
+    fmt = "flac" if format == "flac" else "mp3"
+    token, exp = share.cast_token(tid)
+    return {"url": f"/s/{token}/audio.{fmt}", "expires": exp}
+
+
 @app.get("/media/{name}")
 def media(name: str, request: Request):
     user = user_of(request)

@@ -452,3 +452,7 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
   .try-head{font-size:22px}
   .sys{min-height:280px}
 }
+
+/* Cast / AirPlay button: same round button as the rest of the transport, coral while a receiver is playing. */
+#cast[hidden]{display:none}
+#cast[aria-pressed=true]{color:var(--coral)}
