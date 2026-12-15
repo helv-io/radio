@@ -484,6 +484,9 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .t-btn:hover{background:var(--surface);color:var(--ink)}
 .t-btn:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 .t-btn[hidden]{display:none}
+.invite-new{display:flex;flex-wrap:wrap;gap:6px}
+#invite-ask[hidden]{display:none}
+a.signout{text-decoration:none;color:inherit}
 .guest-section{margin-top:22px}
 .guest-section[hidden]{display:none}
 .lib-sub{font-size:15px;font-weight:600;margin:0}

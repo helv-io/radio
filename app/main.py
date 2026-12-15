@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, db, maestro, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, maestro, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,17 +35,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+app.middleware("http")(auth.gate)   # OIDC mode: a session for everything outside /s/, /t/, /auth/
+app.include_router(auth.router)    # /auth/: login, callback, logout, invite pages
 app.include_router(share.router)   # /s/<token>: public share and cast links
 app.include_router(ticket.router)  # /t/<token>: one-song tickets (public)
 
 
 def user_of(request: Request) -> str:
-    u = request.headers.get(settings.user_header) or settings.dev_user
+    u, name = auth.current_user(request)
     if not u:
-        raise HTTPException(401, "Sign in through Authelia")
+        raise HTTPException(401, "Sign in first")
     if u.lower() == ticket.GUEST:
         raise HTTPException(403, "guest is reserved for ticket songs")
-    db.ensure_user(u, request.headers.get(settings.name_header))
+    db.ensure_user(u, name)
     return u
 
 
@@ -89,8 +91,10 @@ def cover_url(t: dict) -> str:
 
 
 @app.get("/healthz")
-def healthz():
+def healthz(request: Request):
     c = scheduler.cluster
+    if auth.oidc() and not auth.loopback(request) and not auth.session(request):
+        return {"ok": True, "version": __version__}   # the public part: no worker names to strangers
     return {"ok": True, "version": __version__,
             "nodes": {n.name: n.healthy for n in c.nodes} if c else {},
             "capabilities": c.registry.summary() if c else {}}
@@ -691,6 +695,29 @@ def new_ticket(request: Request):
 def revoke_ticket(token: str, request: Request):
     if not ticket.revoke(user_of(request), token):
         raise HTTPException(404, "No such ticket")
+    return {"ok": True}
+
+
+@app.get("/api/invites")
+def get_invites(request: Request):
+    owner_only(request)
+    return {"items": auth.list_invites(), "days": list(auth.INVITE_DAYS)}
+
+
+class InviteIn(BaseModel):
+    days: int = 3
+
+
+@app.post("/api/invites")
+def post_invite(b: InviteIn, request: Request):
+    return auth.invite_json(auth.mint_invite(owner_only(request), b.days))
+
+
+@app.delete("/api/invites/{token}")
+def delete_invite(token: str, request: Request):
+    owner_only(request)
+    if not auth.revoke_invite(token):
+        raise HTTPException(404, "No such invite")
     return {"ok": True}
 
 
