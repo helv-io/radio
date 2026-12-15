@@ -258,10 +258,19 @@ function takeCatalog(data) {
   B.batchDefault = data.batch;
 }
 
+// Listener dropdown: every listener the station knows (guest included once a ticket made it).
+function fillListeners(names, pick) {
+  const sel = $("#user");
+  const list = (names && names.length ? names : [pick || "helvio"]).slice();
+  if (pick && !list.includes(pick)) list.push(pick);
+  sel.replaceChildren(...list.map(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; return o; }));
+  sel.value = pick || "helvio";
+}
+
 async function boot() {
   const data = await api("/api/dev/bench");
   takeCatalog(data);
-  $("#user").value = data.user || "helvio";
+  fillListeners(data.listeners, data.user || "helvio");
   setBatch(data.batch, data.batch_max);
   applySettings(data.settings || {});
   paintStudio(data.composer);
@@ -272,7 +281,7 @@ async function loadSaved() {
   try {
     const data = await api("/api/dev/bench?user=" + encodeURIComponent(user));
     takeCatalog(data);
-    $("#user").value = data.user;
+    fillListeners(data.listeners, data.user);
     applySettings(data.settings || {});
     paintStudio(data.composer);
     toast("Loaded " + data.user + "'s saved station.");

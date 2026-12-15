@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, db, maestro, scheduler, share, tuning
+from . import __version__, audio, db, maestro, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,13 +35,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
-app.include_router(share.router)   # /s/<token>: the only routes that answer without Authelia
+app.include_router(share.router)   # /s/<token>: public share and cast links
+app.include_router(ticket.router)  # /t/<token>: one-song tickets (public)
 
 
 def user_of(request: Request) -> str:
     u = request.headers.get(settings.user_header) or settings.dev_user
     if not u:
         raise HTTPException(401, "Sign in through Authelia")
+    if u.lower() == ticket.GUEST:
+        raise HTTPException(403, "guest is reserved for ticket songs")
     db.ensure_user(u, request.headers.get(settings.name_header))
     return u
 
@@ -54,6 +57,14 @@ def cl() -> scheduler.Cluster:
 def owned(user: str, tid: str) -> dict:
     t = db.track(tid)
     if not t or t["user"] != user:
+        raise HTTPException(404, "No such track")
+    return t
+
+
+def readable(user: str, tid: str) -> dict:
+    """The caller's own song, or a ticket song from the shared Guest section (listen and download only)."""
+    t = db.track(tid)
+    if not t or t["user"] not in (user, ticket.GUEST):
         raise HTTPException(404, "No such track")
     return t
 
@@ -147,7 +158,7 @@ class Replay(BaseModel):
 def replay(b: Replay, request: Request):
     """Play a song again from history."""
     user = user_of(request)
-    t = owned(user, b.track_id)
+    t = readable(user, b.track_id)
     st = cl().station(user)
     st.current, st.playing, st.last_seen = t["id"], True, time.time()
     st.track_started = st.last_seen
@@ -615,8 +626,8 @@ def unshare_track(tid: str, request: Request):
 def lyrics_lrc(tid: str, request: Request):
     """Line-level LRC sidecar. Empty text when this song has no synced lyrics yet."""
     user = user_of(request)
-    t = owned(user, tid)
-    p = audio.lrc_path(user, t["id"])
+    t = readable(user, tid)
+    p = audio.lrc_path(t["user"], t["id"])
     text = ""
     if p.is_file():
         try:
@@ -630,8 +641,8 @@ def lyrics_lrc(tid: str, request: Request):
 @app.get("/api/tracks/{tid}/tags")
 def tags(tid: str, request: Request, format: str = "mp3"):
     user = user_of(request)
-    owned(user, tid)
-    p = audio.track_paths(user, tid)["flac" if format == "flac" else "mp3"]
+    t = readable(user, tid)
+    p = audio.track_paths(t["user"], tid)["flac" if format == "flac" else "mp3"]
     if not p.exists():
         raise HTTPException(404, "File missing")
     return audio.read_tags(p)
@@ -640,9 +651,9 @@ def tags(tid: str, request: Request, format: str = "mp3"):
 @app.get("/api/tracks/{tid}/download")
 def download(tid: str, request: Request, format: str = "mp3"):
     user = user_of(request)
-    t = owned(user, tid)
+    t = readable(user, tid)
     fmt = "flac" if format == "flac" else "mp3"
-    p = audio.track_paths(user, tid)[fmt]
+    p = audio.track_paths(t["user"], tid)[fmt]
     name = f"{t['title']} - {t['user']}.{fmt}"
     return FileResponse(p, media_type="audio/flac" if fmt == "flac" else "audio/mpeg",
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
@@ -652,10 +663,35 @@ def download(tid: str, request: Request, format: str = "mp3"):
 def cast_link(tid: str, request: Request, format: str = "mp3"):
     """A short-lived signed URL for one of the caller's own tracks, for a Chromecast or AirPlay receiver."""
     user = user_of(request)
-    owned(user, tid)
+    readable(user, tid)
     fmt = "flac" if format == "flac" else "mp3"
     token, exp = share.cast_token(tid)
     return {"url": f"/s/{token}/audio.{fmt}", "expires": exp}
+
+
+@app.get("/api/guest")
+def guest_songs(request: Request, limit: int = 60):
+    """The shared Guest section: every song made from a ticket, newest first. Any signed-in listener sees it."""
+    user_of(request)
+    rows = db.q("SELECT * FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", ticket.GUEST, max(1, min(200, limit)))
+    return {"items": [track_json(r, "guest") for r in rows]}
+
+
+@app.get("/api/tickets")
+def list_tickets(request: Request):
+    return {"items": ticket.mine(user_of(request)), "hours": ticket.TICKET_HOURS}
+
+
+@app.post("/api/tickets")
+def new_ticket(request: Request):
+    return ticket.ticket_json(ticket.mint(user_of(request)))
+
+
+@app.delete("/api/tickets/{token}")
+def revoke_ticket(token: str, request: Request):
+    if not ticket.revoke(user_of(request), token):
+        raise HTTPException(404, "No such ticket")
+    return {"ok": True}
 
 
 @app.get("/media/{name}")
@@ -663,10 +699,10 @@ def media(name: str, request: Request):
     user = user_of(request)
     tid, _, ext = name.partition(".")
     tid = tid.split("~", 1)[0]   # covers carry a ~version
-    owned(user, tid)
+    t = readable(user, tid)
     if ext not in ("mp3", "flac", "png"):
         raise HTTPException(404)
-    p = audio.track_paths(user, tid)["cover" if ext == "png" else ext]
+    p = audio.track_paths(t["user"], tid)["cover" if ext == "png" else ext]
     if not p.exists():
         raise HTTPException(404)
     mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
@@ -805,6 +841,7 @@ def dev_bench(request: Request, user: str = OWNER):
     c = cl()
     return {
         "you": OWNER, "user": target,
+        "listeners": [r["name"] for r in db.q("SELECT name FROM users ORDER BY lower(name)")],
         "settings": {
             "genres": s["genres"], "mood": s.get("mood") or "", "vocals": bool(s.get("vocals", True)),
             "energy": s.get("energy") or "", "scene": s.get("scene") or "", "era": s.get("era") or "",

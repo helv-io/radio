@@ -1020,7 +1020,7 @@ function showTab(tab) {
   $$(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
   $$(".panel").forEach(p => p.hidden = p.id !== "p-" + tab);
   if (tab !== "lyrics") stopLyricClock();
-  if (tab === "library") startLibrary();
+  if (tab === "library") { startLibrary(); loadGuest(); }
   if (tab === "history") startHistory();
   if (tab === "lyrics") loadLyrics();
 }
@@ -1402,6 +1402,83 @@ function openJob() {
 
 function openSettings() {
   openModal("settings", { title: "Your station", go: "Done" });
+  loadTickets();
+}
+
+// ---------- tickets: one free song for someone without an account ----------
+const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h9A2.5 2.5 0 0 1 20.5 6v9a2.5 2.5 0 0 1-2.5 2.5H9A2.5 2.5 0 0 1 6.5 15V6A2.5 2.5 0 0 1 9 3.5z"/><path d="M4.5 8.5v10A1.5 1.5 0 0 0 6 20h10.5v-1.5H6v-10z"/></svg>';
+const ICON_SHARE = $("#share svg") ? $("#share svg").outerHTML : "";
+const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg>';
+
+function ticketLine(t) {
+  const left = Math.max(0, t.expires * 1000 - Date.now());
+  const h = Math.floor(left / 3600000);
+  const until = h >= 24 ? Math.floor(h / 24) + "d " + (h % 24) + "h left" : h >= 1 ? h + "h left" : "under an hour left";
+  if (t.status === "done") return "Used: “" + t.title + "” · " + until;
+  if (t.status === "making") return "Being made now · " + until;
+  return "Not used yet · " + until;
+}
+
+function paintTickets(items) {
+  const ul = $("#tickets");
+  ul.replaceChildren();
+  for (const t of items) {
+    const li = document.createElement("li");
+    const url = new URL(t.url, location.origin).href;
+    li.innerHTML = '<span class="t-line"></span><span class="t-btns"><button type="button" class="t-btn" data-act="copy"></button><button type="button" class="t-btn" data-act="share"></button><button type="button" class="t-btn" data-act="revoke"></button></span>';
+    $(".t-line", li).textContent = ticketLine(t);
+    const [copy, share, revoke] = $$(".t-btn", li);
+    copy.innerHTML = ICON_COPY; copy.setAttribute("aria-label", "Copy ticket link"); copy.title = "Copy link";
+    share.innerHTML = ICON_SHARE; share.setAttribute("aria-label", "Share ticket link"); share.title = "Share";
+    share.hidden = !navigator.share;
+    revoke.innerHTML = ICON_TRASH; revoke.setAttribute("aria-label", "Revoke ticket"); revoke.title = "Revoke";
+    copy.onclick = async () => toast((await copyText(url)) ? "Ticket link copied." : "Couldn't copy. Long-press the link instead.");
+    share.onclick = async () => { try { await navigator.share({ title: "A song, just for you", url }); } catch (e) { /* dismissed */ } };
+    revoke.onclick = async () => {
+      try { await api("/api/tickets/" + encodeURIComponent(t.token), undefined, "DELETE"); toast("Ticket revoked. The link no longer works."); loadTickets(); }
+      catch (e) { toast("Couldn't revoke that ticket."); }
+    };
+    ul.append(li);
+  }
+}
+
+async function loadTickets() {
+  try { paintTickets((await api("/api/tickets")).data.items || []); } catch (e) { /* settings still work */ }
+}
+
+async function newTicket() {
+  try {
+    const t = (await api("/api/tickets", {})).data;
+    await loadTickets();
+    const url = new URL(t.url, location.origin).href;
+    toast((await copyText(url)) ? "Ticket made and its link copied." : "Ticket made. Copy its link below.");
+  } catch (e) { toast(String(e.message || "").includes("live tickets") ? "You have plenty of live tickets. Revoke one first." : "Couldn't make a ticket."); }
+}
+
+// ---------- the shared Guest section (ticket songs) ----------
+function guestRow(t) {
+  const li = document.createElement("li");
+  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b><span class="h-dur"></span></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a></div>';
+  $("img", li).src = t.cover || "/static/icons/placeholder.png";
+  $("b", li).textContent = t.title;
+  $(".h-dur", li).textContent = t.seconds ? fmt(t.seconds) : "";
+  $(".h-meta", li).textContent = [String(t.genre || "").split(/\s*\+\s*/).filter(Boolean).join(", "), t.mood, libDate(t.created)].filter(Boolean).join(" · ");
+  $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); a.onclick = e => e.stopPropagation(); });
+  li.tabIndex = 0;
+  li.setAttribute("role", "button");
+  li.setAttribute("aria-label", "Play " + t.title);
+  li.onclick = e => { if (e.target.closest("a, button")) return; playAgain(t); };
+  li.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === li) { e.preventDefault(); playAgain(t); } };
+  if (S.track && S.track.id === t.id) li.classList.add("current");
+  return li;
+}
+
+async function loadGuest() {
+  try {
+    const items = (await api("/api/guest")).data.items || [];
+    $("#guest").replaceChildren(...items.map(guestRow));
+    $("#guest-section").hidden = !items.length;
+  } catch (e) { $("#guest-section").hidden = true; }
 }
 
 // ---------- wire up ----------
@@ -1432,6 +1509,7 @@ function init() {
     $("#instrument-custom").value = "";
   };
   $("#settings-open").onclick = () => openSettings();
+  $("#ticket-new").onclick = () => newTicket();
   $("#status").onclick = () => openJob();
   $("#library-search").onsubmit = e => { e.preventDefault(); $("#library-q").blur(); };
   $("#library-q").addEventListener("input", () => { syncFilterChrome(); queueLibrary(); });
@@ -1464,7 +1542,7 @@ function init() {
   document.addEventListener("keydown", e => {
     if (sheet.open) {
       if (e.key === "Escape") { e.preventDefault(); modalConfirmed = false; sheet.close(); return; }
-      const typing = e.target.closest && e.target.closest("input, textarea");
+      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new");
       if (e.key === "Enter" && !typing) { e.preventDefault(); modalConfirmed = true; sheet.close(); }
       return;
     }

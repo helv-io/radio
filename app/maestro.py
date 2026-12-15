@@ -240,6 +240,8 @@ def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int
     Moods use the same numbers and are labeled "mood ...". The strongest 8 of each side.
     Every number is a dial on /dev (tuning.py) and is read here on each call.
     """
+    if user == "guest":   # ticket songs: no history of their own to lean on, and they never feed anyone's taste
+        return [], []
     like_w, dislike_w = int(tuning.get("like_weight")), int(tuning.get("dislike_weight"))
     play_w, play_cap = int(tuning.get("replay_weight")), int(tuning.get("replay_cap"))
     skip_w, skip_under = int(tuning.get("skip_weight")), float(tuning.get("skip_under_s"))
@@ -270,7 +272,7 @@ def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int
             delta += play_w * min(plays - 1, play_cap)
         credit(t["genre"], t["mood"], delta)
     for t in db.q("""SELECT t.genre, t.mood FROM events e JOIN tracks t ON t.id=e.track_id
-                     WHERE e.user=? AND e.kind='skip' AND CAST(e.value AS REAL) < ?""",
+                     WHERE e.user=? AND t.user=e.user AND e.kind='skip' AND CAST(e.value AS REAL) < ?""",
                   user, skip_under):
         credit(t["genre"], t["mood"], skip_w)
     landing = sorted(((labels[k], v) for k, v in scores.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))

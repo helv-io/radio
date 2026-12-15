@@ -575,4 +575,49 @@ with TestClient(app) as client:
     assert db.one("SELECT COUNT(*) n FROM share_links WHERE token=?", tok)["n"] == 0
     assert (settings_data_secret := (tmp / "cast_secret")).exists() and (settings_data_secret.stat().st_mode & 0o077) == 0
 
+
+    # ---- Tickets: one free song for someone without an account (kind 'genpass' in share_links).
+    from app import ticket  # noqa: E402
+    made = client.post("/api/tickets").json()
+    tt = made["token"]
+    assert made["url"] == f"/t/{tt}" and made["status"] == "open" and len(tt) == 43
+    assert [x["token"] for x in client.get("/api/tickets").json()["items"]] == [tt]
+    assert client.get("/api/tickets", headers={"Remote-User": "bob"}).json()["items"] == []     # only your own
+    page = client.get(f"/t/{tt}", headers=anon)
+    assert page.status_code == 200 and "A song, just for you" in page.text and "ticket.js" in page.text
+    assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "open"
+    assert client.get("/t/-/ticket.js", headers=anon).status_code == 200
+    assert client.post(f"/t/{tt}/go", json={"prompt": "x"}, headers=anon).status_code == 400
+    assert client.post(f"/t/{tt}/go", json={"prompt": "a rainy bossa nova for two"}, headers=anon).json()["status"] == "making"
+    assert client.post(f"/t/{tt}/go", json={"prompt": "again please"}, headers=anon).status_code == 409   # single use
+    assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "making"
+    assert scheduler.cluster.guest_jobs[tt]["prompt"] == "a rainy bossa nova for two"
+    # the studio files the song under guest; the same link then shows it, through signed /s/ media
+    src = db.one("SELECT * FROM tracks WHERE user='ada' LIMIT 1")
+    gid = "guest" + src["id"][:7]
+    cols = [k for k in src.keys()]
+    db.ex(f"INSERT INTO tracks({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
+          *[gid if k == "id" else "guest" if k == "user" else src[k] for k in cols])
+    db.ex("UPDATE share_links SET track_id=? WHERE token=?", gid, tt)
+    done = client.get(f"/t/{tt}", headers=anon)
+    assert done.status_code == 200 and '"audio": "/s/' in done.text
+    assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "done"
+    assert [x["id"] for x in client.get("/api/guest").json()["items"]] == [gid]            # shared Guest section
+    assert client.get("/api/guest", headers={"Remote-User": "bob"}).json()["items"][0]["id"] == gid
+    assert client.post("/api/replay", json={"track_id": gid}, headers={"Remote-User": "bob"}).status_code == 200
+    assert client.post("/api/rate", json={"track_id": gid, "value": 1}, headers={"Remote-User": "bob"}).status_code == 404
+    assert maestro.taste_weights("guest") == ([], [])                                     # never feeds taste
+    assert client.get("/api/state", headers={"Remote-User": "guest"}).status_code == 403  # reserved name
+    assert client.delete(f"/api/tickets/{tt}", headers={"Remote-User": "bob"}).status_code == 404
+    assert client.delete(f"/api/tickets/{tt}").json()["ok"]
+    assert client.get(f"/t/{tt}", headers=anon).status_code == 404 and client.get(f"/t/{tt}/state", headers=anon).status_code == 404
+    old = client.post("/api/tickets").json()["token"]
+    db.ex("UPDATE share_links SET expires=? WHERE token=?", time.time() - 1, old)
+    assert client.get(f"/t/{old}", headers=anon).status_code == 404                       # 72h and gone
+    assert client.post(f"/t/{old}/go", json={"prompt": "too late now"}, headers=anon).status_code == 404
+    assert client.get("/t/" + "B" * 43, headers=anon).status_code == 404
+    # /dev listener dropdown lists every listener the station knows, guest included
+    names = client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()["listeners"]
+    assert "ada" in names and "guest" in names
+
 print("api ok")
