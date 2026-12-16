@@ -95,9 +95,17 @@ assert c.get("/static/app.js").status_code == 200
 h = c.get("/healthz").json()
 assert h["ok"] and "nodes" not in h, h
 
-# login: PKCE S256 + state + nonce, remembered in a signed short cookie
-assert c.get("/auth/login?next=//evil.example", follow_redirects=False).status_code == 302
-r = c.get("/auth/login?next=/library", follow_redirects=False)
+# login page: Login with OIDC plus the QR code for another device; it starts nothing by itself
+r = c.get("/auth/login?next=/library")
+assert r.status_code == 200 and "Login with OIDC" in r.text and 'id="qr"' in r.text, r.text[:300]
+assert 'href="/auth/oidc?next=%2Flibrary"' in r.text and "/auth/-/login.js" in r.text
+assert 'href="/auth/oidc?next=%2F"' in c.get("/auth/login?next=//evil.example").text
+assert c.get("/auth/-/login.js").status_code == 200 and c.get("/auth/-/login.css").status_code == 200
+assert auth.LOGIN not in c.cookies
+
+# OIDC start: PKCE S256 + state + nonce, remembered in a signed short cookie
+assert c.get("/auth/oidc?next=//evil.example", follow_redirects=False).status_code == 302
+r = c.get("/auth/oidc?next=/library", follow_redirects=False)
 assert r.status_code == 302
 u = urllib.parse.urlparse(r.headers["location"])
 q = dict(urllib.parse.parse_qsl(u.query))

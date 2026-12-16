@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, db, maestro, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, maestro, pair, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -37,6 +37,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
 app.middleware("http")(auth.gate)   # OIDC mode: a session for everything outside /s/, /t/, /auth/
 app.include_router(auth.router)    # /auth/: login, callback, logout, invite pages
+app.include_router(pair.router)    # /auth/pair: sign in with another device (QR code)
 app.include_router(share.router)   # /s/<token>: public share and cast links
 app.include_router(ticket.router)  # /t/<token>: one-song tickets (public)
 

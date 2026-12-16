@@ -87,6 +87,20 @@ CREATE TABLE IF NOT EXISTS invites (
   used_by TEXT,
   used_at REAL
 );
+-- Device sign-in (the login page's QR code): a waiting screen asks for a pairing, a signed-in phone approves it.
+-- Only hashes of the device secret and the short code are stored. status: pending, approved, denied, used.
+CREATE TABLE IF NOT EXISTS pairings (
+  id TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL UNIQUE,
+  code_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  device TEXT NOT NULL DEFAULT '',
+  user TEXT,
+  name TEXT,
+  created REAL NOT NULL,
+  expires REAL NOT NULL,
+  decided_at REAL
+);
 -- Maestro's control panel (/dev): one row per dial that differs from its default. See app/tuning.py.
 CREATE TABLE IF NOT EXISTS maestro_settings (
   key TEXT PRIMARY KEY,

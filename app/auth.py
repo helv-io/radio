@@ -45,7 +45,9 @@ USERNAME = re.compile(r"^[a-z][a-z0-9._-]{2,31}$")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,}$")
 STATIC = Path(__file__).parent / "static"
 ASSETS = {"invite.js": (STATIC / "invite.js", "text/javascript; charset=utf-8"),
-          "invite.css": (STATIC / "invite.css", "text/css; charset=utf-8")}
+          "invite.css": (STATIC / "invite.css", "text/css; charset=utf-8"),
+          "login.js": (STATIC / "login.js", "text/javascript; charset=utf-8"),
+          "login.css": (STATIC / "login.css", "text/css; charset=utf-8")}
 
 
 # ---------- settings ----------
@@ -139,11 +141,21 @@ def is_public(path: str) -> bool:
     return path in PUBLIC_EXACT or path.startswith(PUBLIC)
 
 
+PAIR_NEXT = re.compile(r"^/auth/pair(?:/[A-Za-z0-9_-]{43})?(?:\?code=[A-Z0-9-]{8,9})?$")
+
+
 def safe_next(nxt: str | None) -> str:
+    """Where to land after sign-in: a path on this app. Under /auth/ only the device-approval pages are allowed."""
     nxt = nxt or "/"
+    if PAIR_NEXT.match(nxt):
+        return nxt
     if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt or nxt.startswith("/auth/"):
         return "/"
     return nxt
+
+
+def quote_next(nxt: str) -> str:
+    return urllib.parse.quote(safe_next(nxt), safe="")
 
 
 async def gate(request: Request, call_next):
@@ -199,8 +211,45 @@ def _note(status: int, title: str, text: str, link: str = "/auth/login", label: 
     return share._page(status, title, body)
 
 
+LOGIN_PAGE = """<section class="card login">
+<div class="login-main">
+<h1>Welcome</h1>
+<a class="go big" id="login-oidc" href="/auth/oidc?next=__NEXT__" autofocus><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12.6 3a1 1 0 0 1 1-1H19a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2h-5.4a1 1 0 1 1 0-2H19V4h-5.4a1 1 0 0 1-1-1zm-1.3 4.3a1 1 0 0 1 1.4 0l4 4a1 1 0 0 1 0 1.4l-4 4a1 1 0 1 1-1.4-1.4l2.3-2.3H4a1 1 0 1 1 0-2h9.6l-2.3-2.3a1 1 0 0 1 0-1.4z"/></svg>Login with OIDC</a>
+</div>
+<div class="login-qr" id="login-qr">
+<div class="qr" id="qr" aria-live="polite"><div class="qr-wait"></div></div>
+<p class="qr-title"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5zm4 14.2h2a.8.8 0 0 1 0 1.6h-2a.8.8 0 0 1 0-1.6z"/></svg>Or use your phone</p>
+<p class="qr-code" id="qr-code"></p>
+<p class="qr-entry" id="qr-entry"></p>
+<p class="qr-msg" id="qr-msg" role="status" aria-live="polite"></p>
+<button class="ghost" id="qr-new" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 5a7 7 0 1 0 6.7 9 1 1 0 1 1 1.9.6A9 9 0 1 1 17 6.3V4a1 1 0 1 1 2 0v5a1 1 0 0 1-1 1h-5a1 1 0 1 1 0-2h2.6A7 7 0 0 0 12 5z"/></svg>New code</button>
+</div>
+</section>"""
+
+
+def _login_assets(page: Response) -> Response:
+    doc = page.body.decode().replace(
+        '<script src="/s/-/share.js"></script>',
+        '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/login.css">\n'
+        '<script src="/s/-/share.js"></script>\n<script src="/auth/-/login.js"></script>')
+    return Response(doc, status_code=page.status_code, media_type="text/html; charset=utf-8",
+                    headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})
+
+
 @router.get("/auth/login")
 async def login(request: Request, next: str = "/"):
+    """The login screen: Login with OIDC, or a QR code a signed-in phone approves."""
+    nxt = safe_next(next)
+    if not oidc() or session(request):
+        return RedirectResponse(nxt, status_code=302)
+    body = LOGIN_PAGE.replace("__NEXT__", html.escape(urllib.parse.quote(nxt, safe=""), quote=True))
+    page = _login_assets(share._page(200, "Sign in", body, {"next": nxt}))
+    page.headers["Cache-Control"] = "no-store"
+    return page
+
+
+@router.get("/auth/oidc")
+async def oidc_start(request: Request, next: str = "/"):
     nxt = safe_next(next)
     if not oidc() or session(request):
         return RedirectResponse(nxt, status_code=302)

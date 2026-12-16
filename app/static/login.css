@@ -1,0 +1,65 @@
+/* helv.io Radio login page and device approval. Sits on top of share.css and ticket.css. */
+.share:has(.login){max-width:1100px;grid-template-columns:minmax(0,960px);min-height:100dvh;align-content:center}
+.login{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;padding:0;overflow:hidden}
+.login-main{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:26px;padding:56px 48px}
+.login h1{font-family:"Fraunces",serif;font-weight:600;font-size:52px;line-height:1.05;letter-spacing:-.02em;margin:0}
+.go.big{font-size:21px;padding:18px 30px}
+.go.big svg{width:24px;height:24px}
+.login-qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:44px 40px;background:var(--soft);text-align:center}
+.qr{width:min(320px,70vw);aspect-ratio:1;background:#fff;border-radius:22px;padding:10px;display:grid;place-items:center;box-shadow:0 1px 2px rgba(80,50,30,.06)}
+.qr svg{width:100%;height:100%;display:block}
+.qr.is-off{opacity:.25}
+.qr-wait{width:40px;height:40px;border-radius:50%;border:4px solid #ecdccb;border-top-color:#e8735a;animation:qr-spin 1s linear infinite}
+@keyframes qr-spin{to{transform:rotate(360deg)}}
+.qr-title{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-weight:700;font-size:19px}
+.qr-title svg{width:22px;height:22px}
+.qr-code{margin:0;font-size:30px;font-weight:700;letter-spacing:.14em;font-variant-numeric:tabular-nums;min-height:1.3em}
+.qr-entry{margin:0;color:var(--muted);font-size:16px;min-height:1.4em}
+.qr-msg{margin:0;color:var(--coral-ink);font-weight:600;font-size:16px}
+.qr-msg:empty{display:none}
+.ghost{display:inline-flex;align-items:center;gap:8px;border:1.5px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink);font-weight:700;padding:12px 20px;transition:border-color .2s,transform .1s}
+.ghost svg{width:18px;height:18px}
+.ghost:hover{border-color:var(--hover-line)}.ghost:active{transform:scale(.97)}
+.ghost[hidden]{display:none}
+a.go{text-decoration:none}
+a.go:focus-visible,.go:focus-visible,.ghost:focus-visible{outline:3px solid var(--coral);outline-offset:4px}
+a.go.big:focus{box-shadow:0 0 0 5px var(--coral-soft)}
+
+/* Phone: stacked, QR a bit smaller, same options. */
+@media (max-width:760px){
+  .share:has(.login){min-height:0}
+  .login{grid-template-columns:minmax(0,1fr)}
+  .login-main{align-items:center;text-align:center;padding:36px 22px 30px}
+  .login h1{font-size:38px}
+  .login-qr{padding:28px 20px 32px}
+  .qr{width:min(250px,68vw)}
+  .qr-code{font-size:26px}
+}
+/* TV and big screens: readable from the couch. */
+@media (min-width:1500px){
+  .share:has(.login){max-width:1500px;grid-template-columns:minmax(0,1320px)}
+  .login{border-radius:44px}
+  .login-main{padding:90px 80px}
+  .login h1{font-size:80px}
+  .go.big{font-size:32px;padding:26px 44px}
+  .go.big svg{width:36px;height:36px}
+  .login-qr{padding:70px 60px;gap:18px}
+  .qr{width:460px;border-radius:30px;padding:16px}
+  .qr-title{font-size:30px;margin-top:14px}
+  .qr-title svg{width:34px;height:34px}
+  .qr-code{font-size:50px}
+  .qr-entry{font-size:25px}
+  .qr-msg{font-size:24px}
+  .ghost{font-size:24px;padding:16px 28px}
+}
+
+/* Approve screen on the phone */
+.approve{gap:16px}
+.approve-row{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+.approve-row .go,.approve-row .ghost{flex:1;justify-content:center;font-size:18px;padding:15px 22px}
+.approve .fine.warn,.fine.warn{color:var(--coral-ink)}
+.approve.is-done .approve-row{display:none}
+.code-form{display:flex;gap:10px;flex-wrap:wrap}
+.code-form input{flex:1;min-width:160px;border:1.5px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink);font:700 24px/1.3 "Jakarta",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;padding:12px 18px;outline:0}
+.code-form input:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+@media (prefers-reduced-motion:reduce){.qr-wait{animation-duration:2.5s}}
