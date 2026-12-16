@@ -656,3 +656,6 @@ html[data-ui=tv] #p-lyrics details.prompt{display:none}
 html[data-ui=tv] .lyrics-sync p{cursor:default}
 /* TV Library: search only. */
 html[data-ui=tv] #p-library .lib-tools,html[data-ui=tv] #library-filters{display:none!important}
+
+/* TV: no Settings. */
+html[data-ui=tv] #settings-open{display:none!important}

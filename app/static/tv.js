@@ -386,7 +386,6 @@
       });
     });
     var act = function (name, fn) { var b = document.querySelector('[data-tv-act="' + name + '"]'); if (b) b.addEventListener("click", fn); };
-    act("settings", function () { var s = document.getElementById("settings-open"); if (s) s.click(); });
     act("theme", function () {
       var nxt = { system: "light", light: "dark", dark: "system" }[root.dataset.themePref || "system"] || "system";
       var pick = document.querySelector('[data-theme-pick="' + nxt + '"]');
