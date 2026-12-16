@@ -20,16 +20,19 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import db, scheduler, share
+from . import auth, db, scheduler, share
+from .config import settings
 
 GUEST = "guest"
 KIND = "genpass"
 TICKET_HOURS = 72
+TICKET_OG = "ticket-share-image"   # deploy marker: ticket links carry social share (Open Graph / Twitter) meta
 PROMPT_MAX = 300
 OPEN_CAP = 12          # live tickets one listener can have at once
 STATIC = Path(__file__).parent / "static"
 ASSETS = {"ticket.js": (STATIC / "ticket.js", "text/javascript; charset=utf-8"),
-          "ticket.css": (STATIC / "ticket.css", "text/css; charset=utf-8")}
+          "ticket.css": (STATIC / "ticket.css", "text/css; charset=utf-8"),
+          "ticket-og.png": (STATIC / "icons" / "ticket-og.png", "image/png")}
 
 router = APIRouter()
 
@@ -156,12 +159,31 @@ def ticket_asset(name: str):
     hit = ASSETS.get(name)
     if not hit or not hit[0].is_file():
         raise HTTPException(404)
+    cache = "public, max-age=86400" if name == "ticket-og.png" else "no-cache"
     return FileResponse(hit[0], media_type=hit[1],
-                        headers=dict(share.PUBLIC_HEADERS, **{"Cache-Control": "no-cache"}))
+                        headers=dict(share.PUBLIC_HEADERS, **{"Cache-Control": cache}))
 
 
-def _ticket_page(status_code: int, title: str, body: str, data: dict) -> Response:
-    page = share._page(status_code, title, body, data)
+
+OG_TITLE = "You've got a free pass to radio.helv.io"
+OG_DESC = "One song, made just for you. Open your ticket and tell us what you'd like to hear."
+
+
+def og_meta(token: str) -> dict:
+    """Social preview for a ticket link. Static and generic: no token in the image, nothing about who sent it.
+    Reading it never touches the ticket."""
+    base = auth.public_url()
+    img = f"{base}/t/-/ticket-og.png"
+    return {"og:type": "website", "og:site_name": settings.station_name, "og:title": OG_TITLE,
+            "og:description": OG_DESC, "og:url": f"{base}/t/{token}", "og:image": img,
+            "og:image:secure_url": img, "og:image:type": "image/png", "og:image:width": "1200",
+            "og:image:height": "630", "og:image:alt": OG_TITLE,
+            "twitter:card": "summary_large_image", "twitter:title": OG_TITLE, "twitter:description": OG_DESC,
+            "twitter:image": img, "twitter:image:alt": OG_TITLE}
+
+
+def _ticket_page(status_code: int, title: str, body: str, data: dict, og: dict | None = None) -> Response:
+    page = share._page(status_code, title, body, data, og)
     doc = page.body.decode().replace(
         '<script src="/s/-/share.js"></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<script src="/s/-/share.js"></script>\n<script src="/t/-/ticket.js"></script>')
@@ -177,9 +199,9 @@ def ticket_page(token: str):
                            '<p>It may have expired or been taken back. Ask whoever sent it for a new one.</p></section>')
     st, t, _ = status(row)
     if st == "done":
-        return _ticket_page(200, f"{t['title']} · a song for you", share.PLAYER, song_data(t, row["expires"]))
+        return _ticket_page(200, f"{t['title']} · a song for you", share.PLAYER, song_data(t, row["expires"]), og_meta(token))
     body = FORM.replace("__EXPIRES__", html.escape(_expires_phrase(row["expires"])))
-    return _ticket_page(200, "A song, just for you", body, {"ticket": {"status": st}})
+    return _ticket_page(200, "A song, just for you", body, {"ticket": {"status": st}}, og_meta(token))
 
 
 @router.get("/t/{token}/state")

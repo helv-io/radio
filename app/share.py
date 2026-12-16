@@ -180,7 +180,8 @@ def resolve(token: str) -> dict:
 def _page(status: int, title: str, body: str, data: dict | None = None, og: dict | None = None) -> HTMLResponse:
     meta = ""
     for k, v in (og or {}).items():
-        meta += f'<meta property="{k}" content="{html.escape(str(v), quote=True)}">\n'
+        attr = "name" if k.startswith("twitter:") else "property"
+        meta += f'<meta {attr}="{k}" content="{html.escape(str(v), quote=True)}">\n'
     blob = json.dumps(data or {}, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     doc = f"""<!doctype html>
 <html lang="en">

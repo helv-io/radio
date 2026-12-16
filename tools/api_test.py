@@ -587,6 +587,23 @@ with TestClient(app) as client:
     assert page.status_code == 200 and "A song, just for you" in page.text and "ticket.js" in page.text
     assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "open"
     assert client.get("/t/-/ticket.js", headers=anon).status_code == 200
+    # social share preview: crawlers get OG/Twitter meta and the image, and never use up the ticket
+    for ua in ("facebookexternalhit/1.1", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+               "Twitterbot/1.0", "WhatsApp/2.23"):
+        bot = dict(anon, **{"User-Agent": ua})
+        pv = client.get(f"/t/{tt}", headers=bot)
+        assert pv.status_code == 200 and 'name="twitter:card" content="summary_large_image"' in pv.text
+        for m in ('property="og:title"', 'property="og:description"', 'property="og:image:width" content="1200"',
+                  'property="og:image:height" content="630"', f'property="og:url" content="https://radio.helv.io/t/{tt}"',
+                  'property="og:image" content="https://radio.helv.io/t/-/ticket-og.png"'):
+            assert m in pv.text, (ua, m)
+        im = client.get("/t/-/ticket-og.png", headers=bot)
+        assert im.status_code == 200 and im.headers["content-type"] == "image/png"
+    from PIL import Image as _Img  # noqa: E402
+    import io as _io  # noqa: E402
+    assert _Img.open(_io.BytesIO(client.get("/t/-/ticket-og.png", headers=anon).content)).size == (1200, 630)
+    assert db.one("SELECT uses_left, track_id FROM share_links WHERE token=?", tt)["uses_left"] == 1
+    assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "open"           # still unredeemed
     assert client.post(f"/t/{tt}/go", json={"prompt": "x"}, headers=anon).status_code == 400
     assert client.post(f"/t/{tt}/go", json={"prompt": "a rainy bossa nova for two"}, headers=anon).json()["status"] == "making"
     assert client.post(f"/t/{tt}/go", json={"prompt": "again please"}, headers=anon).status_code == 409   # single use
