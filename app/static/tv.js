@@ -124,6 +124,14 @@
         if (back && inView(back) && shown(back)) next = back;
       }
     }
+    // The menu is always one Left away from the content, and Right from the menu always returns to it, even when
+    // nothing lines up geometrically (a short rail beside a tall card).
+    if (!next && dir === "left" && zone !== "rail" && zone !== "dialog") {
+      next = remembered("rail") || document.querySelector('.tv-item[aria-current="page"]');
+      if (next && !shown(next)) next = null;
+    }
+    if (!next && dir === "right" && zone === "rail") next = remembered("panel") || remembered("player") || document.getElementById("play");
+    if (next && !shown(next)) next = null;
     if (next) focusEl(next);
     return true;  // at an edge the key is still ours: the page must not scroll or lose focus
   }
@@ -386,6 +394,15 @@
       syncRail();
     });
     act("desktop", function () { setMode("desktop"); });
+    // Log out asks first. The remote starts on Cancel, Back cancels, and the dialog keeps focus inside it.
+    // Confirming takes the app's own sign-out path (/auth/logout ends the Authelia session too) back to the QR sign-in.
+    act("logout", function () {
+      if (typeof window.openModal !== "function") { location.href = "/auth/logout"; return; }
+      window.openModal("delete", { title: "Log out of radio?", body: "You'll be back on the sign-in screen with its QR code.",
+        go: "Log out", cancel: "Cancel", danger: true, onYes: function () { location.href = "/auth/logout"; } });
+      var c = document.getElementById("sheet-cancel");
+      if (c) setTimeout(function () { focusEl(c); }, 0);
+    });
     var open = document.getElementById("tv-open");
     if (open) open.addEventListener("click", function () { setMode("tv"); });
     var tabs = document.querySelector(".tabs"), st = document.getElementById("station");
@@ -407,6 +424,9 @@
       if (ringed) { ringed.classList.remove("tv-focus"); ringed = null; }
       Array.prototype.forEach.call(document.querySelectorAll("[data-tv-ro]"), releaseText);
     }
+    // On a TV the job status is plain text: its details are noise from the couch, so it is out of the focus order.
+    var status = document.getElementById("status");
+    if (status) { if (isTv()) { status.tabIndex = -1; status.setAttribute("aria-disabled", "true"); } else status.removeAttribute("tabindex"); }
     var bar = document.getElementById("bar");
     if (bar) { if (isTv()) { bar.tabIndex = 0; bar.setAttribute("aria-valuetext", "Seek, left and right"); } else { bar.removeAttribute("tabindex"); } }
     fit();

@@ -1616,7 +1616,7 @@ function init() {
   $("#settings-open").onclick = () => openSettings();
   $("#ticket-new").onclick = () => newTicket();
   for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
-  $("#status").onclick = () => openJob();
+  $("#status").onclick = () => { if (document.documentElement.dataset.ui !== "tv") openJob(); };
   $("#library-search").onsubmit = e => { e.preventDefault(); $("#library-q").blur(); };
   $("#library-q").addEventListener("input", () => { syncFilterChrome(); queueLibrary(); });
   $("#library-sort").onchange = () => { S.libSort = $("#library-sort").value; restartLibrary(); };

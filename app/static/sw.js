@@ -1,14 +1,16 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v13";
+const VERSION = "radio-v14";
+// index.html loads app.css, app.js and tv.js with ?v=<release>, so a page and its scripts always come from one release.
+const ASSET_V = "?v=0.19.2";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
-const SHELL_FILES = ["/", "/static/app.css", "/static/app.js", "/static/tv.js", "/manifest.webmanifest",
+const SHELL_FILES = ["/", "/static/app.css" + ASSET_V, "/static/app.js" + ASSET_V, "/static/tv.js" + ASSET_V, "/manifest.webmanifest",
   "/static/fonts/fraunces.woff2", "/static/fonts/jakarta.woff2",
   "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/radio-icon.svg", "/static/icons/placeholder.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { credentials: "same-origin" })))).catch(() => {}));
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { credentials: "same-origin", cache: "reload" })))).catch(() => {}));
   self.skipWaiting();
 });
 
