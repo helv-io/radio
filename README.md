@@ -58,6 +58,20 @@ Desktop view), the player, and the open panel side by side, with large type, saf
 - **Scaling**: the TV layout is drawn on a 1280x720 canvas and scaled with CSS zoom, so a 960x540 WebView and a 4K panel
   look the same. The wrappers' injected remote script (`tv/`) stands down on Radio pages and still drives the sign-in pages.
 
+### Synced lyrics
+
+Synced lyrics turn like a drum: the active line sits centred and frontmost at full size, and the lines above and below
+tilt back, shrink and fade with their distance from the centre. The scrollbar is hidden on every engine. Wheel, touch and
+the remote still scroll it; after 2.5 s without input it turns back to the active line. With reduced motion it is a plain
+centred fade.
+
+### No tickets or sharing on a TV
+
+The TV interface has no tickets and no sharing: share buttons, the share sheet, and ticket and invite links are absent,
+so the remote never lands on them (desktop and mobile keep them). The job status under the player is plain text there,
+and it always holds two lines so the card never jumps. Log out sits under Desktop view in the menu; it asks first (focus
+on Cancel, Back cancels) and then signs out through /auth/logout, back to the QR sign-in.
+
 ## Configuration (orchestrator)
 
 | Variable | Default | |
