@@ -17,6 +17,14 @@
   if (qr) {
     var code = $("qr-code"), entry = $("qr-entry"), msg = $("qr-msg"), again = $("qr-new");
     var timer = null, deadline = 0, next = data().next || "/";
+    var reviveProxy = function () {
+      if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname) || typeof PalmServiceBridge !== "function") return;
+      try {
+        var b = new PalmServiceBridge();
+        b.onservicecallback = function () {};
+        b.call("luna://io.helv.radio.service/start", "{}");
+      } catch (e) {}
+    };
     var stop = function () { if (timer) { clearTimeout(timer); timer = null; } };
     var ended = function (text) {
       stop();
@@ -34,7 +42,12 @@
         if (d.status === "denied") return ended("Sign-in was denied.");
         if (d.status === "expired") return ended("That code expired.");
         timer = setTimeout(poll, d.slow ? 6000 : 2000);
-      }).catch(function () { timer = setTimeout(poll, 4000); });
+      }).catch(function () {
+        // On the LG app the page is served by a local proxy. If that proxy is gone,
+        // ask the app's local service to start it again before the next poll.
+        reviveProxy();
+        timer = setTimeout(poll, 4000);
+      });
     };
     var start = function () {
       stop();

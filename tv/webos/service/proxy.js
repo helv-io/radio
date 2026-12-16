@@ -170,3 +170,4 @@ function start(cb) {
 exports.start = start;
 exports.PORT = PORT;
 exports._handle = handle;
+exports.log = log;

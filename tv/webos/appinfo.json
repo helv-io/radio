@@ -1,6 +1,6 @@
 {
   "id": "io.helv.radio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "vendor": "helv.io",
   "type": "web",
   "main": "index.html",
