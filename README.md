@@ -31,6 +31,26 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 - **Sharing**: the Share button on a song makes a public, read-only link (`/s/<token>`) to that one song.
   These routes are public in the app's own gate; see [docs/SHARING.md](docs/SHARING.md).
 
+## TV experience
+
+TVs get a 10-foot layout driven by the remote: a menu rail (Tune, Lyrics, Library, History, Settings, Theme,
+Desktop view), the player, and the open panel side by side, with large type, safe-area margins and one clear focus ring.
+
+- **Who gets it**: decided before first paint in `index.html`. A saved choice wins (`localStorage` `radio-ui` =
+  `tv` | `desktop`; `?ui=tv`, `?ui=desktop` or `?ui=auto` sets or clears it). Otherwise TVs are detected: the Radio TV
+  wrappers (`RadioTV/` in the user agent), TV user agents (webOS, Tizen, BRAVIA, Fire TV `AFT*`, Chromecast `CrKey`,
+  Android/Google TV, HbbTV, Roku, VIDAA and others), or a big screen with no touch and no pointer at all. Anything with
+  touch or a mobile user agent is never sent to TV on its own, so phones and tablets keep the regular layout.
+- **Switching**: Desktop view in the TV menu goes back to the desktop layout; the TV button between Settings and Themes
+  in the desktop header (desktop only, hidden on phones and tablets) switches to TV. The choice is remembered.
+- **Remote** (`app/static/tv.js`): arrows move focus spatially, inside the current column first, and re-entering a
+  column returns to the item used last there. OK presses, Back closes a dialog, stops typing, closes filters, then goes
+  to the menu (from the menu the Android TV app exits). Text fields only raise the on-screen keyboard after OK. On the
+  seek bar Left/Right skip 10 seconds. Focus is never lost: if the focused item re-renders or disappears, the nearest
+  replacement takes it. Media keys play, pause, skip and go back.
+- **Scaling**: the TV layout is drawn on a 1280x720 canvas and scaled with CSS zoom, so a 960x540 WebView and a 4K panel
+  look the same. The wrappers' injected remote script (`tv/`) stands down on Radio pages and still drives the sign-in pages.
+
 ## Configuration (orchestrator)
 
 | Variable | Default | |

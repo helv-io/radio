@@ -1364,7 +1364,8 @@ function openModal(mode, opts) {
   if (mode === "job") fillJob();
   if (mode === "settings") { renderFormat(); renderVibe(); }
   const sheet = $("#sheet");
-  if (!sheet.open) sheet.showModal();
+  const body = $(".sheet-body", sheet);
+  if (!sheet.open) { sheet.showModal(); if (body) body.scrollTop = 0; }
   $("#sheet-go").focus();
 }
 
@@ -1601,7 +1602,11 @@ function init() {
     if (sheet.open) {
       if (e.key === "Escape") { e.preventDefault(); modalConfirmed = false; sheet.close(); return; }
       const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, .invite-new button, a.signout");
-      if (e.key === "Enter" && !typing) { e.preventDefault(); modalConfirmed = true; sheet.close(); }
+      // Enter confirms, unless the keyboard or a TV remote is on another control (a chip, Keep it): then it presses that.
+      const ctl = e.target.closest && e.target.closest("button, a, select, summary, [role=button]");
+      let keyed = false;
+      if (ctl && ctl.id !== "sheet-go") { try { keyed = ctl.matches(":focus-visible"); } catch (x) { keyed = document.documentElement.dataset.remote === "1"; } }
+      if (e.key === "Enter" && !typing && !keyed) { e.preventDefault(); modalConfirmed = true; sheet.close(); }
       return;
     }
     if (e.key === "Escape") {

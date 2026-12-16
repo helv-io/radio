@@ -1,9 +1,9 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v10";
+const VERSION = "radio-v11";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
-const SHELL_FILES = ["/", "/static/app.css", "/static/app.js", "/manifest.webmanifest",
+const SHELL_FILES = ["/", "/static/app.css", "/static/app.js", "/static/tv.js", "/manifest.webmanifest",
   "/static/fonts/fraunces.woff2", "/static/fonts/jakarta.woff2",
   "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/radio-icon.svg", "/static/icons/placeholder.png"];
 

@@ -14,5 +14,6 @@ Fullscreen wrappers that show https://radio.helv.io on a TV.
 - `android/assets/tv-nav.js`: shared remote-control script. D-pad moves focus spatially,
   the focused item gets a visible ring, OK clicks it, Back closes a dialog or goes back,
   and media keys map to play/pause, next and previous. It also zooms pages out when the
-  CSS viewport is smaller than 1280x720, so pages fit with an overscan margin.
+  CSS viewport is smaller than 1280x720, so pages fit with an overscan margin. Radio's own pages bring their own TV
+  experience (`app/static/tv.js`) and set `window.__radioTv` first, so this script only runs on the sign-in pages.
   The webOS package copies it from the Android assets at build time.

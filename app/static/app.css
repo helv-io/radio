@@ -247,7 +247,10 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .sheet[open]{display:flex;align-items:center;justify-content:center}
 .sheet::backdrop{background:rgba(45,34,28,.42)}
 :root[data-theme=dark] .sheet::backdrop{background:rgba(0,0,0,.55)}
-.sheet-card{background:var(--surface);color:var(--ink);border-radius:28px;box-shadow:var(--shadow);width:min(520px, 100%);max-height:min(86vh, 760px);max-height:min(86dvh, 760px);overflow:auto;padding:22px 22px 16px;-webkit-overflow-scrolling:touch}
+/* The card is a column: only .sheet-body scrolls, and the actions row sits below it, outside the scroll area, so
+   nothing scrolls under (or peeks out around) the Done button. */
+.sheet-card{background:var(--surface);color:var(--ink);border-radius:28px;box-shadow:var(--shadow);width:min(520px, 100%);max-height:min(86vh, 760px);max-height:min(86dvh, 760px);overflow:hidden;padding:0;display:flex;flex-direction:column}
+.sheet-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:22px 22px 6px}
 .sheet-card h2{font-family:"Fraunces",serif;font-weight:600;font-size:28px;line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
 .sheet-lead{margin:0 0 4px;color:var(--muted);font-size:15px}
 .ask{margin-top:22px}
@@ -259,13 +262,15 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 .job-label{font-size:13px;font-weight:700;color:var(--muted);margin:16px 0 6px}
 .job-prompt{margin:0;white-space:pre-wrap;font-size:15px}
 .job-gap{height:8px}
-.sheet-actions{display:flex;justify-content:flex-end;gap:8px;position:sticky;bottom:0;background:var(--surface);padding:14px 0 4px}
+.sheet-actions{flex:none;display:flex;justify-content:flex-end;gap:8px;background:var(--surface);padding:12px 22px 18px}
 .sheet-go,.sheet-cancel{border-radius:999px;padding:10px 18px;font-weight:600;font-size:15px}
 .sheet-go{border:0;background:var(--coral);color:#fff}
 .sheet-cancel{border:1.5px solid var(--line);background:var(--field);color:var(--ink)}
 #delete-copy{margin:8px 0 0;font-size:16px}
 @media (max-width:520px){
-  .sheet-card{padding:18px 16px 12px;border-radius:24px}
+  .sheet-card{border-radius:24px}
+  .sheet-body{padding:18px 16px 4px}
+  .sheet-actions{padding:10px 16px 14px}
   .sheet-card h2{font-size:24px}
   .sheet-actions{flex-wrap:wrap}
   .sheet-go,.sheet-cancel{flex:1}
@@ -510,3 +515,104 @@ a.signout{text-decoration:none;color:inherit}
 .pick-list li{padding:11px 14px;border-radius:12px;color:var(--ink);font-size:16px;cursor:pointer}
 .pick-list li.on,.pick-list li:hover{background:var(--soft)}
 .pick-list li[aria-selected=true]{font-weight:700;color:var(--coral-ink)}
+/* ---------- TV experience: html[data-ui=tv]. Drawn on a 1280x720 canvas that tv.js scales to the screen. ---------- */
+.tv-rail{display:none}
+/* The "TV experience" button is a desktop thing: never on phones, tablets or narrow windows. */
+@media (max-width:900px),(hover:none) and (pointer:coarse){#tv-open{display:none}}
+html[data-ui=tv] body{overflow:hidden;height:var(--tvh,720px);font-size:20px}
+html[data-ui=tv] .app{max-width:none;width:var(--tvw,1280px);height:var(--tvh,720px);margin:0;padding:36px 56px;
+  grid-template-columns:210px minmax(0,380px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:28px;align-items:stretch;justify-content:stretch}
+html[data-ui=tv] .top{display:none}
+html[data-ui=tv] .tv-rail{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
+.tv-brand{display:flex;align-items:center;gap:12px;padding:6px 8px 22px;min-width:0}
+.tv-brand img{border-radius:11px;flex:none}
+.tv-brand span{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.tv-brand b{font-family:"Fraunces",serif;font-size:26px;font-weight:600;letter-spacing:-.01em}
+.tv-brand small{font-size:15px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-item{display:flex;align-items:center;gap:14px;width:100%;border:0;background:transparent;color:var(--muted);border-radius:18px;
+  padding:12px 16px;font-size:20px;font-weight:600;text-align:left;transition:background .15s,color .15s,transform .15s}
+.tv-item svg{width:26px;height:26px;flex:none;fill:currentColor}
+.tv-item span{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+.tv-item em{font-style:normal;font-weight:500;font-size:15px;color:var(--muted)}
+.tv-item[aria-current=page]{color:var(--ink);background:var(--surface);box-shadow:var(--sel-shadow)}
+.tv-rail-end{margin-top:auto;display:flex;flex-direction:column;gap:4px}
+html[data-ui=tv] .player{position:static;height:100%;min-height:0;padding:24px 26px 20px;gap:16px;overflow:hidden}
+/* Centred with auto margins, which (unlike justify-content:center) never clip the top when space runs short. */
+html[data-ui=tv] .player>.art-wrap{margin-top:auto}
+html[data-ui=tv] .player>.now{margin-bottom:auto}
+html[data-ui=tv] .art-wrap{flex:none;width:min(100%,232px);max-width:232px}
+html[data-ui=tv] .now h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+html[data-ui=tv] .artist{font-size:18px}
+html[data-ui=tv] .meta{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui=tv] .bar{height:8px;margin:16px 0 8px;border-radius:8px}
+html[data-ui=tv] .bar span{border-radius:8px}
+html[data-ui=tv] .bar.tv-focus span::after{opacity:1;width:20px;height:20px;margin-top:-10px;right:-10px}
+html[data-ui=tv] .times{font-size:15px}
+html[data-ui=tv] .transport{gap:12px;margin-top:6px}
+html[data-ui=tv] .icon-btn{width:58px;height:58px}
+html[data-ui=tv] .icon-btn svg{width:27px;height:27px}
+html[data-ui=tv] .play{width:84px;height:84px}
+html[data-ui=tv] .play svg{width:34px;height:34px}
+html[data-ui=tv] .track-actions{display:none}
+html[data-ui=tv] .status{font-size:16px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui=tv] .side{height:100%;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
+html[data-ui=tv] .side .tabs{display:none}
+html[data-ui=tv] .panel{flex:1 1 auto;min-height:0;overflow:auto;padding:26px 34px 48px;scroll-padding:64px 0;scrollbar-width:none}
+html[data-ui=tv] .panel::-webkit-scrollbar{display:none}
+html[data-ui=tv] .panel h2,html[data-ui=tv] .steer label{font-size:17px;margin-bottom:12px}
+html[data-ui=tv] .panel .hint{font-size:15px}
+html[data-ui=tv] .group{margin-top:28px}
+html[data-ui=tv] .chips{gap:12px}
+html[data-ui=tv] .chip{font-size:19px;padding:10px 20px}
+html[data-ui=tv] .chip.ghost{font-size:17px;padding:8px 16px}
+html[data-ui=tv] .chip .emo svg{width:20px;height:20px}
+html[data-ui=tv] .chips-label{font-size:16px}
+html[data-ui=tv] .suggest-x{width:40px;height:40px;font-size:20px}
+html[data-ui=tv] .field{padding:6px 6px 6px 22px}
+html[data-ui=tv] .field input{font-size:20px;padding:12px 0}
+html[data-ui=tv] .send{width:50px;height:50px}
+html[data-ui=tv] .genre-custom input{font-size:19px;padding:12px 20px;max-width:440px}
+html[data-ui=tv] .seg button{font-size:18px;padding:10px 20px}
+html[data-ui=tv] .mood-read,html[data-ui=tv] .history-note,html[data-ui=tv] .hist-stats,html[data-ui=tv] .lib-count{font-size:16px}
+html[data-ui=tv] .lib-tools{gap:12px}
+html[data-ui=tv] .lib-tools button,html[data-ui=tv] .lib-sort,html[data-ui=tv] .lib-sort select{font-size:18px}
+html[data-ui=tv] .history{gap:6px}
+html[data-ui=tv] .history li{grid-template-columns:72px minmax(0,1fr) auto;gap:18px;padding:10px 12px;border-radius:18px}
+html[data-ui=tv] .history img{width:72px;height:72px;border-radius:14px}
+html[data-ui=tv] .h-main b{font-size:20px}
+html[data-ui=tv] .h-main span{font-size:16px}
+html[data-ui=tv] .h-dl a,html[data-ui=tv] .h-dl .share-btn{display:none}
+html[data-ui=tv] .h-dl .remove{width:46px;height:46px}
+html[data-ui=tv] .h-dl .remove svg{width:23px;height:23px}
+html[data-ui=tv] .panel .day h2{font-size:24px}
+html[data-ui=tv] #p-lyrics{overflow:hidden;padding-bottom:0}
+html[data-ui=tv] .lyrics-sync{max-height:calc(var(--tvh,720px) - 130px);gap:18px;padding-bottom:40%}
+html[data-ui=tv] .lyrics-sync p{font-size:27px;line-height:1.35}
+html[data-ui=tv] .lyrics-text p{font-size:24px}
+html[data-ui=tv] .lyrics-text small{font-size:14px}
+html[data-ui=tv] .sheet-card{width:min(780px,100%);max-height:calc(var(--tvh,720px) - 64px)}
+html[data-ui=tv] .sheet-body{padding:30px 38px 8px}
+html[data-ui=tv] .sheet-actions{padding:16px 38px 26px;gap:12px}
+html[data-ui=tv] .sheet-card h2{font-size:36px}
+html[data-ui=tv] .sheet-lead,html[data-ui=tv] .ask>p{font-size:17px}
+html[data-ui=tv] .ask h3{font-size:21px}
+html[data-ui=tv] .ask{margin-top:28px}
+html[data-ui=tv] .sheet .genre-custom input{font-size:19px}
+html[data-ui=tv] .sheet-go,html[data-ui=tv] .sheet-cancel{font-size:19px;padding:12px 28px}
+html[data-ui=tv] .pill,html[data-ui=tv] .ticket-new{font-size:16px;padding:9px 16px}
+html[data-ui=tv] .ticket-new svg{width:18px;height:18px}
+html[data-ui=tv] .share-pill svg{width:16px;height:16px}
+html[data-ui=tv] .toast[popover],html[data-ui=tv] .toast{font-size:19px;padding:14px 26px}
+/* Remote focus: always visible, one consistent coral ring, a gentle lift on chips and buttons (no layout shift). */
+html[data-remote] .tv-focus{outline:3px solid var(--coral)!important;outline-offset:3px;box-shadow:0 0 0 8px var(--coral-soft)}
+html[data-remote] .field input.tv-focus,html[data-remote] .genre-custom input.tv-focus{outline-offset:6px}
+html[data-remote] .field input.tv-focus{outline:0!important;box-shadow:none}
+html[data-remote] .field:focus-within{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft),0 0 0 7px var(--coral)}
+html[data-ui=tv] .chip.tv-focus,html[data-ui=tv] .seg button.tv-focus,html[data-ui=tv] .icon-btn.tv-focus,html[data-ui=tv] .play.tv-focus,
+html[data-ui=tv] .pill.tv-focus,html[data-ui=tv] .sheet-go.tv-focus,html[data-ui=tv] .sheet-cancel.tv-focus,html[data-ui=tv] .send.tv-focus{transform:scale(1.07)}
+html[data-ui=tv] .icon-btn.tv-focus{background:var(--soft)}
+html[data-ui=tv] .tv-item.tv-focus{background:var(--coral-soft);color:var(--coral-ink);box-shadow:none}
+html[data-ui=tv] .tv-item.tv-focus em{color:inherit}
+html[data-ui=tv] .history li.tv-focus{background:var(--bg)}
+html[data-ui=tv] .lyrics-sync p.tv-focus{border-radius:8px;outline-offset:4px;box-shadow:none}
+html[data-ui=tv] .chip,html[data-ui=tv] .seg button,html[data-ui=tv] .pill,html[data-ui=tv] .sheet-go,html[data-ui=tv] .sheet-cancel,html[data-ui=tv] .send{transition:transform .12s ease,background .15s,border-color .15s}
