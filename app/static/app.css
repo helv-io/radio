@@ -590,6 +590,10 @@ html[data-ui=tv] .history img{width:72px;height:72px;border-radius:14px}
 html[data-ui=tv] .h-main b{font-size:20px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 html[data-ui=tv] .h-main span{font-size:16px}
 html[data-ui=tv] .h-dl a,html[data-ui=tv] .h-dl .share-btn{display:none}
+/* No tickets and no sharing on a TV: share buttons, the share sheet, ticket and invite links (copy and share) are absent,
+   so they never enter the remote's focus order. Desktop and mobile keep them. QR sign-in is not sharing and stays. */
+html[data-ui=tv] #share,html[data-ui=tv] .share-btn,html[data-ui=tv] #sheet-share,html[data-ui=tv] #ticket-ask,
+html[data-ui=tv] #invite-ask,html[data-ui=tv] .t-btn,html[data-ui=tv] #guest-section .history-note{display:none!important}
 html[data-ui=tv] .h-dl .remove{width:48px;height:48px;aspect-ratio:1}
 html[data-ui=tv] .h-dl .remove svg{width:23px;height:23px}
 html[data-ui=tv] .panel .day h2{font-size:24px}

@@ -1419,6 +1419,7 @@ async function copyText(text) {
 }
 
 async function shareTrack(t) {
+  if (document.documentElement.dataset.ui === "tv") return;   // no sharing on a TV
   if (!t || !t.id) return;
   let link;
   try { link = (await api("/api/tracks/" + encodeURIComponent(t.id) + "/share", {})).data; }
@@ -1500,6 +1501,7 @@ async function loadTickets() {
 }
 
 async function newTicket() {
+  if (document.documentElement.dataset.ui === "tv") return;   // no tickets on a TV
   try {
     const t = (await api("/api/tickets", {})).data;
     await loadTickets();
@@ -1549,6 +1551,7 @@ async function loadInvites() {
 }
 
 async function newInvite(days) {
+  if (document.documentElement.dataset.ui === "tv") return;   // no invite links on a TV
   try {
     const t = (await api("/api/invites", { days })).data;
     await loadInvites();
