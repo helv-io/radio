@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Radio</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0A0E1A; color: #F7EFE6; font-family: sans-serif; }
+    body { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 32px; }
+    img { width: 160px; height: 160px; }
+    p { opacity: .8; }
+  </style>
+</head>
+<body>
+  <div>
+    <img src="icon.png" alt="">
+    <p id="msg">Starting Radio…</p>
+  </div>
+  <script>
+    // Ask the local proxy service for its address, then hand the screen to Radio.
+    (function () {
+      var msg = document.getElementById("msg");
+      var tries = 0;
+      function go(port) { location.replace("http://127.0.0.1:" + port + "/"); }
+      function fail(text) { tries++; if (tries < 20) { setTimeout(start, 500); } else { msg.textContent = text; } }
+      function start() {
+        try {
+          var b = new PalmServiceBridge();
+          b.onservicecallback = function (m) {
+            var r = {};
+            try { r = JSON.parse(m); } catch (e) {}
+            if (r.returnValue && r.port) go(r.port); else fail("Radio's local service didn't start.");
+          };
+          b.call("luna://io.helv.radio.service/start", "{}");
+        } catch (e) { fail("Radio's local service isn't available."); }
+      }
+      start();
+    })();
+  </script>
+</body>
+</html>

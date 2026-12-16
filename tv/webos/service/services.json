@@ -1,0 +1,10 @@
+{
+  "id": "io.helv.radio.service",
+  "description": "Radio local proxy",
+  "services": [
+    {
+      "name": "io.helv.radio.service",
+      "description": "Local proxy that adds remote-control navigation to Radio"
+    }
+  ]
+}

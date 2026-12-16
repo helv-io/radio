@@ -1,0 +1,14 @@
+#!/bin/sh
+# One install step: point Luna at the Homebrew Channel's unjailed runner so this
+# service can listen on a loopback port. dev/install does not run IPK maintainer
+# scripts, so run it once after installing:
+#   /media/developer/apps/usr/palm/services/io.helv.radio.service/elevate-service
+SVC="io.helv.radio.service"
+HB="/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service"
+if [ -x "$HB" ]; then
+  "$HB" "$SVC" || true
+fi
+if [ -x /usr/sbin/ls-control ]; then
+  /usr/sbin/ls-control scan-services >/dev/null 2>&1 || true
+fi
+exit 0

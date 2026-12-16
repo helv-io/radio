@@ -1,0 +1,16 @@
+{
+  "id": "io.helv.radio",
+  "version": "1.0.0",
+  "vendor": "helv.io",
+  "type": "web",
+  "main": "index.html",
+  "title": "Radio",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "splashBackground": "splash.png",
+  "bgColor": "#0A0E1A",
+  "iconColor": "#0A0E1A",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "requiredMemory": 120
+}
