@@ -31,6 +31,13 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 - **Sharing**: the Share button on a song makes a public, read-only link (`/s/<token>`) to that one song.
   These routes are public in the app's own gate; see [docs/SHARING.md](docs/SHARING.md).
 
+## Synced lyrics
+
+Synced lyrics turn like a drum: the active line sits centred and frontmost at full size, and the lines above and below tilt
+back, shrink and fade with their distance from the centre. The scrollbar is hidden on every engine. Wheel, touch and the
+remote still scroll it; after 2.5 s without input it turns back to the active line. With reduced motion it is a plain
+centred fade.
+
 ## TV experience
 
 TVs get a 10-foot layout driven by the remote: a menu rail (Tune, Lyrics, Library, History, Settings, Theme,

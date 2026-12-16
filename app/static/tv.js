@@ -36,7 +36,7 @@
     var r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
-      if (n.hidden || n.hasAttribute("inert") || n.getAttribute("aria-hidden") === "true") return false;
+      if (n.hasAttribute("inert") || n.getAttribute("aria-hidden") === "true") return false;
       var s = getComputedStyle(n);
       if (s.display === "none" || s.visibility === "hidden" || (n === el && s.pointerEvents === "none")) return false;
     }
@@ -166,7 +166,8 @@
   }
   function reveal(el) {
     // Keep the item comfortably inside its scroll area (scroll-padding gives the margin).
-    try { el.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { try { el.scrollIntoView(false); } catch (e2) {} }
+    var drum = el.parentElement && el.parentElement.classList && el.parentElement.classList.contains("lyrics-sync");
+    try { el.scrollIntoView({ block: drum ? "center" : "nearest", inline: "nearest" }); } catch (e) { try { el.scrollIntoView(false); } catch (e2) {} }
   }
 
   function ring() {

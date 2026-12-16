@@ -60,14 +60,14 @@ body.playing .art{transform:scale(1.04)}
 .bar:hover span::after{opacity:1}
 .times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .transport{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:10px}
-.icon-btn{width:50px;height:50px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;color:var(--ink);transition:background .2s,color .2s,transform .1s}
+.icon-btn{flex:none;aspect-ratio:1;padding:0;min-width:0;width:50px;height:50px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;color:var(--ink);transition:background .2s,color .2s,transform .1s}
 .icon-btn:hover{background:var(--soft)}
 .icon-btn:active,.play:active{transform:scale(.94)}
 .icon-btn svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 #skip svg,#prev svg{fill:currentColor;stroke:none}
 #like[aria-pressed=true]{color:var(--coral)} #like[aria-pressed=true] svg{fill:currentColor}
 #dislike[aria-pressed=true]{color:var(--ink);background:var(--soft)} #dislike[aria-pressed=true] svg{fill:currentColor}
-.play{width:76px;height:76px;border-radius:50%;border:0;display:grid;place-items:center;color:#fff;
+.play{flex:none;aspect-ratio:1;padding:0;min-width:0;width:76px;height:76px;border-radius:50%;border:0;display:grid;place-items:center;color:#fff;
   background:linear-gradient(145deg,#f08a6a,#e2654e);box-shadow:0 10px 24px -8px rgba(226,101,78,.7);transition:transform .1s}
 .play svg{width:30px;height:30px}
 .play .i-pause{display:none}.play.is-playing .i-pause{display:block}.play.is-playing .i-play{display:none}
@@ -83,7 +83,7 @@ body.playing .art{transform:scale(1.04)}
 .field:focus-within{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
 .field input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:9px 0;font-size:16px}
 .field input::placeholder{color:var(--placeholder)}
-.send{width:42px;height:42px;border-radius:50%;border:0;background:var(--coral);color:#fff;display:grid;place-items:center}
+.send{flex:none;aspect-ratio:1;padding:0;width:42px;height:42px;border-radius:50%;border:0;background:var(--coral);color:#fff;display:grid;place-items:center}
 .send svg{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;width:20px;height:20px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 #steer-recent{margin-top:10px}
@@ -105,8 +105,13 @@ body.playing .art{transform:scale(1.04)}
 .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 body:not(.has-track) #dl{opacity:.45;pointer-events:none}
 
-.lyrics-sync{position:relative;max-height:min(52vh,440px);overflow:auto;scroll-behavior:smooth;display:flex;flex-direction:column;gap:12px;padding:4px 2px 28px}
-.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease;cursor:pointer}
+/* Synced lyrics: a drum. Native scrolling (so wheel, touch and keys still work) with the scrollbar hidden on every engine;
+   app.js tilts, scales and fades each line by its distance from the centre, where the active line sits. */
+.lyrics-sync{position:relative;height:min(52vh,440px);overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:12px;padding:0 6px;
+  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior:contain;touch-action:pan-y;perspective:900px}
+.lyrics-sync::-webkit-scrollbar{display:none;width:0;height:0;background:transparent}
+.lyrics-sync::before,.lyrics-sync::after{content:"";flex:none;height:calc(50% - 1.2em)}
+.lyrics-sync p{margin:0;font-size:18px;line-height:1.4;color:var(--muted);text-align:center;transition:color .3s ease,font-weight .3s ease;cursor:pointer;transform-origin:50% 50%;will-change:transform,opacity;backface-visibility:hidden}
 .lyrics-sync p:focus-visible{outline:2px solid var(--coral);outline-offset:3px;border-radius:4px}
 .lyrics-sync p.on{color:var(--ink);font-weight:600}
 .lyrics-text p{margin:0 0 18px;display:flex;flex-direction:column;font-size:17px;line-height:1.6}
@@ -178,13 +183,16 @@ body:not(.has-track) .track-actions{display:none}
 .eq i:nth-child(2){animation-delay:-.2s}.eq i:nth-child(3){animation-delay:-.45s}.eq i:nth-child(4){animation-delay:-.7s}.eq i:nth-child(5){animation-delay:-.9s}
 @keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 body.waiting .eq{display:flex}
-body:not(.has-track) .player .bar,body:not(.has-track) .player .times{opacity:.5}
+body:not(.has-track) .player .bar{opacity:.5}
+/* Times only once a track with a known length is loaded; they keep their space, so nothing moves when they fade in. */
+.player .times{transition:opacity .4s ease}
+body:not(.has-dur) .player .times{opacity:0;visibility:hidden}
 body:not(.has-track) #like,body:not(.has-track) #dislike,body:not(.has-track) #skip,body:not(.has-track) #prev{opacity:.35;pointer-events:none}
 @media (max-width:420px){
   .transport{gap:8px}
   .icon-btn{width:44px;height:44px}
 }
-@media (prefers-reduced-motion:reduce){.eq i,.node::before,.status::before{animation:none}.art,.lyrics-sync p{transition:none}.lyrics-sync{scroll-behavior:auto}}
+@media (prefers-reduced-motion:reduce){.eq i,.node::before,.status::before{animation:none}.art,.lyrics-sync p{transition:none}.lyrics-sync{scroll-behavior:auto}.lyrics-sync p{will-change:opacity}}
 
 .chips-label{font-size:13px;color:var(--muted);align-self:center;margin-right:2px}
 @media (max-width:520px){
@@ -211,10 +219,10 @@ h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--mu
 .chip{display:inline-flex;align-items:center}
 
 /* Settings sits with the theme switch: a real control, same soft pill. */
-.theme-gear{flex:none;width:36px;height:32px;border:0;border-radius:999px;background:var(--soft);color:var(--muted);display:grid;place-items:center;padding:0}
+.theme-gear{flex:none;aspect-ratio:1;width:34px;height:34px;border:0;border-radius:50%;background:var(--soft);color:var(--muted);display:grid;place-items:center;padding:0}
 .theme-gear:hover{color:var(--ink)}
 .theme-gear svg{width:18px;height:18px;fill:currentColor;stroke:none}
-@media (max-width:900px){.theme-gear{width:38px;height:34px}}
+@media (max-width:900px){.theme-gear{width:36px;height:36px}}
 
 /* The status line is a button only while a song is actually being made. */
 button.status{display:block;width:100%;border:0;background:transparent;font:inherit;color:var(--muted);padding:6px 10px;cursor:default}
@@ -523,7 +531,7 @@ html[data-ui=tv] body{overflow:hidden;height:var(--tvh,720px);font-size:20px}
 html[data-ui=tv] .app{max-width:none;width:var(--tvw,1280px);height:var(--tvh,720px);margin:0;padding:36px 56px;
   grid-template-columns:210px minmax(0,380px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:28px;align-items:stretch;justify-content:stretch}
 html[data-ui=tv] .top{display:none}
-html[data-ui=tv] .tv-rail{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
+html[data-ui=tv] .tv-rail,html[data-ui=tv] .tv-rail[hidden]{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
 .tv-brand{display:flex;align-items:center;gap:12px;padding:6px 8px 22px;min-width:0}
 .tv-brand img{border-radius:11px;flex:none}
 .tv-brand span{display:flex;flex-direction:column;min-width:0;line-height:1.2}
@@ -540,21 +548,21 @@ html[data-ui=tv] .player{position:static;height:100%;min-height:0;padding:24px 2
 /* Centred with auto margins, which (unlike justify-content:center) never clip the top when space runs short. */
 html[data-ui=tv] .player>.art-wrap{margin-top:auto}
 html[data-ui=tv] .player>.now{margin-bottom:auto}
-html[data-ui=tv] .art-wrap{flex:none;width:min(100%,232px);max-width:232px}
-html[data-ui=tv] .now h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+html[data-ui=tv] .art-wrap{flex:0 1 auto;height:232px;width:auto;max-width:100%;min-height:132px;aspect-ratio:1;align-self:center;margin-left:auto;margin-right:auto}
+html[data-ui=tv] .now h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 html[data-ui=tv] .artist{font-size:18px}
-html[data-ui=tv] .meta{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui=tv] .meta{font-size:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 html[data-ui=tv] .bar{height:8px;margin:16px 0 8px;border-radius:8px}
 html[data-ui=tv] .bar span{border-radius:8px}
 html[data-ui=tv] .bar.tv-focus span::after{opacity:1;width:20px;height:20px;margin-top:-10px;right:-10px}
 html[data-ui=tv] .times{font-size:15px}
-html[data-ui=tv] .transport{gap:12px;margin-top:6px}
-html[data-ui=tv] .icon-btn{width:58px;height:58px}
+html[data-ui=tv] .transport{gap:8px;margin-top:6px}
+html[data-ui=tv] .icon-btn{width:52px;height:52px}
 html[data-ui=tv] .icon-btn svg{width:27px;height:27px}
-html[data-ui=tv] .play{width:84px;height:84px}
+html[data-ui=tv] .play{width:80px;height:80px}
 html[data-ui=tv] .play svg{width:34px;height:34px}
 html[data-ui=tv] .track-actions{display:none}
-html[data-ui=tv] .status{font-size:16px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui=tv] .status{font-size:16px;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 html[data-ui=tv] .side{height:100%;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
 html[data-ui=tv] .side .tabs{display:none}
 html[data-ui=tv] .panel{flex:1 1 auto;min-height:0;overflow:auto;padding:26px 34px 48px;scroll-padding:64px 0;scrollbar-width:none}
@@ -570,7 +578,7 @@ html[data-ui=tv] .chips-label{font-size:16px}
 html[data-ui=tv] .suggest-x{width:40px;height:40px;font-size:20px}
 html[data-ui=tv] .field{padding:6px 6px 6px 22px}
 html[data-ui=tv] .field input{font-size:20px;padding:12px 0}
-html[data-ui=tv] .send{width:50px;height:50px}
+html[data-ui=tv] .send{width:48px;height:48px}
 html[data-ui=tv] .genre-custom input{font-size:19px;padding:12px 20px;max-width:440px}
 html[data-ui=tv] .seg button{font-size:18px;padding:10px 20px}
 html[data-ui=tv] .mood-read,html[data-ui=tv] .history-note,html[data-ui=tv] .hist-stats,html[data-ui=tv] .lib-count{font-size:16px}
@@ -579,15 +587,15 @@ html[data-ui=tv] .lib-tools button,html[data-ui=tv] .lib-sort,html[data-ui=tv] .
 html[data-ui=tv] .history{gap:6px}
 html[data-ui=tv] .history li{grid-template-columns:72px minmax(0,1fr) auto;gap:18px;padding:10px 12px;border-radius:18px}
 html[data-ui=tv] .history img{width:72px;height:72px;border-radius:14px}
-html[data-ui=tv] .h-main b{font-size:20px}
+html[data-ui=tv] .h-main b{font-size:20px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 html[data-ui=tv] .h-main span{font-size:16px}
 html[data-ui=tv] .h-dl a,html[data-ui=tv] .h-dl .share-btn{display:none}
-html[data-ui=tv] .h-dl .remove{width:46px;height:46px}
+html[data-ui=tv] .h-dl .remove{width:48px;height:48px;aspect-ratio:1}
 html[data-ui=tv] .h-dl .remove svg{width:23px;height:23px}
 html[data-ui=tv] .panel .day h2{font-size:24px}
 html[data-ui=tv] #p-lyrics{overflow:hidden;padding-bottom:0}
-html[data-ui=tv] .lyrics-sync{max-height:calc(var(--tvh,720px) - 130px);gap:18px;padding-bottom:40%}
-html[data-ui=tv] .lyrics-sync p{font-size:27px;line-height:1.35}
+html[data-ui=tv] .lyrics-sync{height:calc(var(--tvh,720px) - 230px);gap:18px}
+html[data-ui=tv] .lyrics-sync p{font-size:30px;line-height:1.3}
 html[data-ui=tv] .lyrics-text p{font-size:24px}
 html[data-ui=tv] .lyrics-text small{font-size:14px}
 html[data-ui=tv] .sheet-card{width:min(780px,100%);max-height:calc(var(--tvh,720px) - 64px)}

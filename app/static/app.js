@@ -115,6 +115,9 @@ audio.addEventListener("pause", () => { render(); beat(); tickLyrics(); });
 audio.addEventListener("timeupdate", () => { progress(); tickLyrics(); });
 audio.addEventListener("seeked", () => tickLyrics());
 audio.addEventListener("loadedmetadata", progress);
+// Elapsed and remaining only show once a track with a known length is loaded.
+function markDuration() { document.body.classList.toggle("has-dur", isFinite(audio.duration) && audio.duration > 0); }
+["loadedmetadata", "durationchange", "emptied"].forEach(ev => audio.addEventListener(ev, markDuration));
 audio.addEventListener("error", () => { if (S.track) { toast("That track wouldn't load, moving on"); setTimeout(() => next("error"), 1200); } });
 
 async function preloadNext() {
@@ -915,7 +918,7 @@ function tickLyrics() {
   const box = $(".lyrics-sync");
   if (!lines || !lines.length || !box || S.tab !== "lyrics") return;
   const i = activeLyric(lines, trackOffset());
-  if (i === S.lyricLine) return;
+  if (i === S.lyricLine) { followLyric(box, false); return; }
   S.lyricLine = i;
   $$(".lyrics-sync p").forEach((p, n) => {
     const on = n === i;
@@ -923,11 +926,50 @@ function tickLyrics() {
     if (on) p.setAttribute("aria-current", "true");
     else p.removeAttribute("aria-current");
   });
-  const el = i >= 0 ? box.children[i] : null;
-  if (!el) return;
-  const above = el.offsetTop - (box.clientHeight - el.offsetHeight) / 2;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  box.scrollTo({ top: Math.max(0, above), behavior: reduce ? "auto" : "smooth" });
+  followLyric(box, true);
+}
+
+// ---------- lyrics drum ----------
+// The synced lyrics turn like a drum: the active line is centred, frontmost and full size; lines above and below tilt
+// back (rotateX with perspective), shrink and fade with their distance from the centre. Scrolling stays native, so wheel,
+// touch and keys work; after a short idle the drum turns back to the active line. Reduced motion: a plain centred fade.
+const LYRIC_IDLE = 2500;
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function lyricCenter(box, el) { return el.offsetTop + el.offsetHeight / 2 - box.clientHeight / 2; }
+function followLyric(box, changed) {
+  const i = Math.max(0, S.lyricLine);
+  const el = box.querySelectorAll("p")[i];
+  if (!el || Date.now() - (S.lyricUserAt || 0) < LYRIC_IDLE) return;
+  const target = Math.max(0, lyricCenter(box, el));
+  if (!changed && Math.abs(box.scrollTop - target) < 3) return;
+  if (!changed && Date.now() - (S.lyricAutoAt || 0) < 700) return;   // a smooth turn is still under way
+  S.lyricAutoAt = Date.now();
+  box.scrollTo({ top: target, behavior: reduceMotion() ? "auto" : "smooth" });
+  // A remote or keyboard resting on a line follows the active line, so the focus never ends up off the drum.
+  const a = document.activeElement;
+  if (a && a !== el && a.parentElement === box) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+}
+function paintDrum(box) {
+  box._drumFrame = 0;
+  const lines = box.querySelectorAll("p");
+  const half = Math.max(1, box.clientHeight / 2), mid = box.scrollTop + half, reduce = reduceMotion();
+  for (const p of lines) {
+    const d = Math.max(-1, Math.min(1, (p.offsetTop + p.offsetHeight / 2 - mid) / half));
+    const a = Math.abs(d);
+    const op = Math.max(0, 1 - Math.pow(a, 1.6) * 1.05);
+    p.style.opacity = op.toFixed(3);
+    p.style.visibility = op < 0.02 ? "hidden" : "";
+    p.style.transform = reduce ? "" : "rotateX(" + (-d * 62).toFixed(2) + "deg) scale(" + (1 - a * 0.22).toFixed(3) + ")";
+  }
+}
+function drumFrame(box) { if (!box._drumFrame) box._drumFrame = requestAnimationFrame(() => paintDrum(box)); }
+function mountDrum(box) {
+  const user = () => { S.lyricUserAt = Date.now(); };
+  box.addEventListener("scroll", () => drumFrame(box), { passive: true });
+  ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"].forEach(ev => box.addEventListener(ev, user, { passive: true }));
+  box.addEventListener("focusin", () => { if (Date.now() - (S.lyricAutoAt || 0) > 300) user(); });
+  window.addEventListener("resize", () => drumFrame(box));
+  requestAnimationFrame(() => { followLyric(box, true); paintDrum(box); });
 }
 
 function startLyricClock() {
@@ -994,6 +1036,8 @@ async function loadLyrics() {
       };
       ly.append(p);
     });
+    S.lyricUserAt = 0;
+    mountDrum(ly);
     startLyricClock();
   } else renderPlainLyrics(box, h, data.lyrics);
   const det = h("details", "prompt");
