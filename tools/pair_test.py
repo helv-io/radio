@@ -153,4 +153,10 @@ assert x.post("/auth/pair/start", headers={"Origin": "https://evil.example"}).st
 # public paths stay public
 assert anon.get("/s/-/share.js").status_code == 200
 assert anon.get("/t/" + "A" * 43).status_code == 404
+# code lookups are limited per visitor even when the proxy address rotates (Cloudflare edge addresses)
+pair._hits.clear()
+g = signed_in()
+sts = [g.get("/auth/pair?code=ZZZZ-ZZZ" + ch, headers={"CF-Connecting-IP": "203.0.113.7", "X-Forwarded-For": f"104.28.1.{i}"}).status_code
+       for i, ch in enumerate("23456789ABC")]
+assert sts[-1] == 429 and sts[0] == 410, sts
 print("pair ok")

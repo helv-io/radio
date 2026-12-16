@@ -3,7 +3,7 @@ approves, and the waiting screen gets its own session for that phone's user (dev
 
 The waiting screen holds a long random device secret in an HttpOnly cookie; the QR carries a 256-bit scan token.
 Both are stored hashed. A short typeable code (8 characters, about 40 bits) is the fallback for a phone that can't
-scan; looking codes up is rate-limited per address. A pairing lives PAIR_TTL seconds, is approved or denied once,
+scan; looking codes up is rate-limited per visitor (and overall). A pairing lives PAIR_TTL seconds, is approved or denied once,
 and is claimed once by the waiting screen, which then gets the usual 30-day session.
 """
 from __future__ import annotations
@@ -35,7 +35,8 @@ CODE_LEN = 8
 SCAN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 # Rate limits: (hits allowed, window seconds). In memory; the app runs as one process.
-LIMITS = {"start_ip": (20, 600), "poll_ip": (400, 600), "lookup_ip": (10, 600), "decide_ip": (20, 600), "live": (300, 0)}
+LIMITS = {"start_ip": (20, 600), "poll_ip": (400, 600), "lookup_ip": (10, 600), "decide_ip": (20, 600), "live": (300, 0),
+          "lookup_all": (60, 600)}   # typed-code lookups across all addresses, so no address trick gets around it
 _hits: dict[tuple[str, str], list[float]] = {}
 
 
@@ -44,6 +45,12 @@ def _hash(v: str) -> str:
 
 
 def client_ip(request: Request) -> str:
+    """The visitor's address. Behind the Cloudflare tunnel every visitor shows up as a rotating Cloudflare edge
+    address, so Cloudflare's own header comes first, then the proxy headers."""
+    for h in ("cf-connecting-ip", "x-real-ip"):
+        v = request.headers.get(h, "").strip()
+        if v:
+            return v[:64]
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
         return xff.split(",")[0].strip()[:64]
@@ -261,6 +268,7 @@ def pair_entry(request: Request, code: str = ""):
     c = norm_code(code)
     if c:
         limit("lookup_ip", client_ip(request))
+        limit("lookup_all", "*")
         row = db.one("SELECT * FROM pairings WHERE code_hash=?", _hash(c))
         if not _live(row) or row["status"] != "pending":
             return _gone(row)
@@ -309,6 +317,7 @@ def pair_decide(request: Request, b: Decide):
         c = norm_code(b.pair[5:])
         if c:
             limit("lookup_ip", client_ip(request))
+            limit("lookup_all", "*")
         row = db.one("SELECT * FROM pairings WHERE code_hash=?", _hash(c)) if c else None
     else:
         row = _by_scan(b.pair)

@@ -18,7 +18,7 @@ The app owns its login. There is no forward-auth middleware in front of it.
   lands back on the approve screen ("Sign in this LG TV?", Approve / Deny). Only a signed-in listener can approve,
   and the new session is that listener's, with the usual 30 days. Pairings last 5 minutes, are decided once and
   claimed once. The waiting screen polls GET /auth/pair/status every 2 seconds. Only hashes are stored (table
-  pairings). Starts, polls, code lookups and decisions are rate-limited per client address.
+  pairings). Starts, polls, code lookups and decisions are rate-limited per visitor (Cloudflare's CF-Connecting-IP), with an overall cap on typed-code lookups.
 
 - **Invites** (Settings, owner only): single-use links that last 1, 3 or 7 days, listed with copy, share and revoke.
   The invitee picks a listener name, email and password at /auth/invite/<token>. The app creates the account in
