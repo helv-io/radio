@@ -636,3 +636,23 @@ html[data-ui=tv] .tv-item.tv-focus em{color:inherit}
 html[data-ui=tv] .history li.tv-focus{background:var(--bg)}
 html[data-ui=tv] .lyrics-sync p.tv-focus{border-radius:8px;outline-offset:4px;box-shadow:none}
 html[data-ui=tv] .chip,html[data-ui=tv] .seg button,html[data-ui=tv] .pill,html[data-ui=tv] .sheet-go,html[data-ui=tv] .sheet-cancel,html[data-ui=tv] .send{transition:transform .12s ease,background .15s,border-color .15s}
+
+
+/* Song metadata chips: one pill per item, each kept whole on one line; rows wrap between pills. */
+.song-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 6px}
+.song-meta .h-tag,#library .h-tag,.h-tags .h-tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-ui=tv] .song-meta{gap:6px 8px;display:flex;-webkit-line-clamp:unset;overflow:visible}
+html[data-ui=tv] .song-meta .h-tag{font-size:15px;line-height:22px;padding:2px 11px}
+
+/* Player title on one line (desktop and TV): shrink to fit, then a gentle marquee; phones keep wrapping. */
+.now h1.one-line{white-space:nowrap;overflow:hidden;display:block;-webkit-line-clamp:unset;height:1.12em}
+.now h1.one-line .t-in{display:inline-block;white-space:nowrap;font-size:calc(1em * var(--t-scale,1))}
+.now h1.is-ellipsis .t-in{display:block;overflow:hidden;text-overflow:ellipsis}
+.now h1.is-marquee{text-align:left;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+@media (prefers-reduced-motion:reduce){.now h1 .t-in{animation:none!important;transform:none!important}}
+
+/* TV lyrics: no "Show the prompt", and lines are plain text, not controls. */
+html[data-ui=tv] #p-lyrics details.prompt{display:none}
+html[data-ui=tv] .lyrics-sync p{cursor:default}
+/* TV Library: search only. */
+html[data-ui=tv] #p-library .lib-tools,html[data-ui=tv] #library-filters{display:none!important}

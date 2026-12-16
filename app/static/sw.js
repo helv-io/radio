@@ -1,7 +1,7 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v14";
+const VERSION = "radio-v15";
 // index.html loads app.css, app.js and tv.js with ?v=<release>, so a page and its scripts always come from one release.
-const ASSET_V = "?v=0.19.2";
+const ASSET_V = "?v=0.19.3";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
@@ -78,6 +78,7 @@ self.addEventListener("fetch", e => {
 // The page asks us to keep a copy of each track it plays, so a flaky connection doesn't stop the music.
 self.addEventListener("message", e => {
   const d = e.data || {};
+  if (d.type === "drop-track" && d.url) { e.waitUntil(caches.open(TRACKS).then(c => c.delete(d.url, { ignoreSearch: true })).catch(() => {})); return; }
   if (d.type !== "cache-track" || !d.url) return;
   e.waitUntil((async () => {
     const cache = await caches.open(TRACKS);

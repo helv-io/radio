@@ -79,6 +79,25 @@ function serveTvAsset(req, res, name) {
   });
 }
 
+// Waiting page that retries Radio by itself with backoff (2 s, 4 s, 8 s, 16 s, then every 30 s),
+// so a 404 or 5xx while the server restarts on a deploy, or a network error, never sticks on screen.
+function retryPage(res, status, why, attempt) {
+  var delay = Math.min(30, 2 * Math.pow(2, Math.min(attempt, 4)));
+  var next = "/?__retry=" + (attempt + 1);
+  res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  res.end("<!doctype html><html><head><meta charset='utf-8'><meta http-equiv='refresh' content='" + delay + ";url=" + next + "'></head>" +
+    "<body style='background:#0A0E1A;color:#F7EFE6;font-family:sans-serif;display:flex;" +
+    "align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'><div><h1 style='font-weight:500'>Radio isn't reachable right now</h1><p>" +
+    String(why).replace(/</g, "&lt;") + "</p><p>Trying again in " + delay + " s.</p><p><a href='" + next + "' style='color:#FFC24B'>Try now</a></p>" +
+    '<script>setTimeout(function(){location.replace(' + JSON.stringify(next) + ')},' + (delay * 1000) + ');<\/script>' +
+    '<script src="' + TV_PREFIX + 'tv-nav.js"><\/script></div></body></html>');
+}
+
+function retryAttempt(p) {
+  var m = /[?&]__retry=(\d+)/.exec(p);
+  return m ? Math.min(20, parseInt(m[1], 10) || 0) : 0;
+}
+
 function offlinePage(res, why) {
   res.writeHead(502, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
   res.end("<!doctype html><html><body style='background:#0A0E1A;color:#F7EFE6;font-family:sans-serif;display:flex;" +
@@ -113,7 +132,16 @@ function handle(req, res) {
   if (headers.referer) headers.referer = rewriteBack(headers.referer, origin);
   delete headers["x-forwarded-for"];
 
+  var pageLoad = (req.method === "GET" || req.method === "HEAD") && /text\/html/i.test(String(req.headers.accept || "")) && host === RADIO_HOST;
+  var attempt = retryAttempt(p);
+  if (pageLoad && attempt) upPath = upPath.replace(/([?&])__retry=\d+&?/, "$1").replace(/[?&]$/, "");
+
   var upstream = https.request({ host: host, port: 443, method: req.method, path: upPath, headers: headers }, function (up) {
+    if (pageLoad && (up.statusCode === 404 || up.statusCode >= 500)) {
+      up.resume();
+      log("page error " + up.statusCode + " " + upPath + ", retry " + attempt);
+      return retryPage(res, up.statusCode, "HTTP " + up.statusCode, attempt);
+    }
     var out = {};
     Object.keys(up.headers).forEach(function (k) { out[k] = up.headers[k]; });
     if (out.location) out.location = rewriteLocation(out.location, origin);
@@ -145,7 +173,7 @@ function handle(req, res) {
   });
   upstream.on("error", function (e) {
     log("upstream error " + host + upPath + " " + e.message);
-    if (!res.headersSent) offlinePage(res, e.message); else res.end();
+    if (!res.headersSent) { if (pageLoad) retryPage(res, 502, e.message, attempt); else offlinePage(res, e.message); } else res.end();
   });
   upstream.setTimeout(60000, function () { upstream.destroy(new Error("timeout")); });
   req.pipe(upstream);

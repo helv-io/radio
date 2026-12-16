@@ -7,6 +7,9 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.WebResourceResponse;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -88,15 +91,25 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                if (!loadFailed && url != null && url.startsWith(HOME)) { retries = 0; retryHandler.removeCallbacks(retryRun); }
                 inject();
                 CookieManager.getInstance().flush();
             }
 
+
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) {
-                    loadFailed = true;
-                    showOffline(err.getDescription() == null ? "" : err.getDescription().toString());
+                    scheduleRetry(err.getDescription() == null ? "Network error" : err.getDescription().toString());
+                }
+            }
+
+            // A 404 or 5xx page (for example while the server restarts on a deploy) is not a network error,
+            // so it arrives here instead. Retry it the same way rather than leaving the error page up.
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest req, WebResourceResponse resp) {
+                if (req.isForMainFrame() && (resp.getStatusCode() == 404 || resp.getStatusCode() >= 500)) {
+                    scheduleRetry("HTTP " + resp.getStatusCode());
                 }
             }
         });
@@ -113,6 +126,35 @@ public class MainActivity extends Activity {
 
     private void inject() {
         if (!navJs.isEmpty()) web.evaluateJavascript(navJs, null);
+    }
+
+    private final Handler retryHandler = new Handler(Looper.getMainLooper());
+    private int retries = 0;
+    private String lastError = "";
+    private final Runnable retryRun = new Runnable() {
+        @Override
+        public void run() {
+            if (loadFailed) web.loadUrl(HOME);
+        }
+    };
+
+    // Show a waiting page and try Radio again with backoff: 2 s, 4 s, 8 s, 16 s, then every 30 s.
+    private void scheduleRetry(String why) {
+        loadFailed = true;
+        lastError = why;
+        long delay = Math.min(30000L, 2000L << Math.min(retries, 4));
+        retries++;
+        showOffline(why, delay / 1000);
+        retryHandler.removeCallbacks(retryRun);
+        retryHandler.postDelayed(retryRun, delay);
+    }
+
+    private void showOffline(String why, long secs) {
+        String html = "<html><body style='background:#0A0E1A;color:#F7EFE6;font-family:sans-serif;"
+                + "display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'>"
+                + "<div><h1 style='font-weight:500'>Radio isn't reachable right now</h1><p>" + escape(why)
+                + "</p><p>Trying again in " + secs + " s. Press OK to try now.</p></div></body></html>";
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
     private void showOffline(String why) {

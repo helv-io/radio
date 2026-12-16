@@ -425,6 +425,11 @@
       Array.prototype.forEach.call(document.querySelectorAll("[data-tv-ro]"), releaseText);
     }
     // On a TV the job status is plain text: its details are noise from the couch, so it is out of the focus order.
+    // Lyric lines are plain text on a TV, even when they were drawn before switching to the TV experience.
+    Array.prototype.forEach.call(document.querySelectorAll(".lyrics-sync p"), function (p) {
+      if (isTv()) { if (p.tabIndex >= 0) { p.setAttribute("data-tv-tabbed", "1"); p.removeAttribute("tabindex"); p.removeAttribute("role"); } }
+      else if (p.getAttribute("data-tv-tabbed")) { p.removeAttribute("data-tv-tabbed"); p.tabIndex = 0; p.setAttribute("role", "button"); }
+    });
     var status = document.getElementById("status");
     if (status) { if (isTv()) { status.tabIndex = -1; status.setAttribute("aria-disabled", "true"); } else status.removeAttribute("tabindex"); }
     var bar = document.getElementById("bar");

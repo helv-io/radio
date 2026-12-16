@@ -68,6 +68,7 @@ function load(t, opt) {
   opt = opt || {};
   if (!opt.fromPrev && S.track && S.track.id !== t.id) S.back.push(S.track);
   S.track = t;
+  clearTrackError();
   audio.src = t[S.settings.format] || t.mp3;
   audio.play().catch(() => {});
   setHue(t.hue);
@@ -118,7 +119,32 @@ audio.addEventListener("loadedmetadata", progress);
 // Elapsed and remaining only show once a track with a known length is loaded.
 function markDuration() { document.body.classList.toggle("has-dur", isFinite(audio.duration) && audio.duration > 0); }
 ["loadedmetadata", "durationchange", "emptied"].forEach(ev => audio.addEventListener(ev, markDuration));
-audio.addEventListener("error", () => { if (S.track) { toast("That track wouldn't load, moving on"); setTimeout(() => next("error"), 1200); } });
+// A load error only counts for the track that is current now. Setting a new src aborts the old load, and a late error
+// from that old load (or from a cast URL swap) must not skip the song that is playing. A real failure is retried once,
+// from the network and from the start, before the station moves on; the pending skip is dropped if another song loads.
+let errorTimer = 0, errorRetried = "";
+function trackUrl(t) { return t[S.settings.format] || t.mp3; }
+function clearTrackError() { clearTimeout(errorTimer); errorTimer = 0; }
+audio.addEventListener("error", () => {
+  const t = S.track;
+  if (!t || !audio.error || audio.error.code === MediaError.MEDIA_ERR_ABORTED) return;
+  // An error whose source is no longer the element's source belongs to a load that was replaced.
+  const assigned = audio.getAttribute("src") || "";
+  if (audio.error.src && assigned && new URL(audio.error.src, location.href).pathname !== new URL(assigned, location.href).pathname) return;
+  if (errorRetried !== t.id) {
+    errorRetried = t.id;
+    const at = audio.currentTime || 0;
+    navigator.serviceWorker?.controller?.postMessage({ type: "drop-track", url: trackUrl(t) });
+    audio.src = trackUrl(t);
+    audio.load();
+    if (at > 1) audio.addEventListener("loadedmetadata", () => { try { audio.currentTime = at; } catch (e) {} }, { once: true });
+    audio.play().catch(() => {});
+    return;
+  }
+  toast("That track wouldn't load, moving on");
+  clearTrackError();
+  errorTimer = setTimeout(() => { errorTimer = 0; if (S.track === t) next("error"); }, 1200);
+});
 
 async function preloadNext() {
   try {
@@ -627,16 +653,7 @@ function libraryRow(t) {
   $(".h-dur", li).textContent = t.seconds ? fmt(t.seconds) : "";
   // Tags: one chip per genre (blends are stored as "a + b") and one for the mood, each with its emoji. Plain spans, not buttons.
   const tags = $(".h-tags", li);
-  const chip = (emo, text) => {
-    const c = document.createElement("span");
-    c.className = "h-tag";
-    if (emo) { const e = document.createElement("span"); e.setAttribute("aria-hidden", "true"); e.textContent = emo; c.append(e); }
-    c.append(document.createTextNode(text));
-    tags.append(c);
-  };
-  for (const g of String(t.genre || "").split(/\s*\+\s*/).map(x => x.trim()).filter(Boolean)) chip(genreEmoji(g), g);
-  if (t.mood) chip(moodIcon(t.mood), t.mood);
-  if (t.instrumental) chip("", "Instrumental");
+  fillSongTags(tags, t);
   tags.hidden = !tags.childNodes.length;
   // Meta line, fixed order: rating, date added, BPM, plays.
   const meta = $(".h-meta", li);
@@ -1024,10 +1041,9 @@ async function loadLyrics() {
       const p = document.createElement("p");
       p.dataset.i = String(n);
       p.textContent = line.text;
-      p.tabIndex = 0;
-      p.setAttribute("role", "button");
+      if (document.documentElement.dataset.ui !== "tv") { p.tabIndex = 0; p.setAttribute("role", "button"); }
       const jump = () => { audio.currentTime = Math.max(0, line.t - 1); };
-      p.onclick = jump;
+      p.onclick = () => { if (document.documentElement.dataset.ui !== "tv") jump(); };
       p.onkeydown = e => {
         if (e.key !== "Enter" && e.code !== "Space") return;
         e.preventDefault();
@@ -1195,18 +1211,18 @@ function render() {
   if (st) $("#station").textContent = first(st.display || st.user) + "'s station";
   if (t) {
     $("#art").src = t.cover; $("#art").alt = "Cover art for " + t.title;
-    $("#title").textContent = t.title;
+    setTitle(t.title);
     $("#artist").textContent = t.artist;
-    $("#meta").textContent = [t.genre, t.mood, t.bpm && t.bpm + " BPM", t.key, t.instrumental ? "Instrumental" : null, t.source === "replay" ? "From your library" : null].filter(Boolean).join(" · ");
+    paintSongMeta($("#meta"), t, { player: true });
     $("#like").setAttribute("aria-pressed", t.rating === 1);
     $("#dislike").setAttribute("aria-pressed", t.rating === -1);
     $("#dl-mp3").href = "/api/tracks/" + t.id + "/download?format=mp3";
     $("#dl-flac").href = "/api/tracks/" + t.id + "/download?format=flac";
   } else {
-    $("#title").textContent = S.started ? "Warming up the studio" : "Your own radio station";
+    setTitle(S.started ? "Warming up the studio" : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
-    $("#meta").textContent = S.started ? "Writing and recording your first song. This takes a couple of minutes the first time." : "Original songs written and recorded for you, shaped by what you like.";
+    const meta = $("#meta"); meta.classList.remove("song-meta"); meta.replaceChildren(document.createTextNode(S.started ? "Writing and recording your first song. This takes a couple of minutes the first time." : "Original songs written and recorded for you, shaped by what you like."));
   }
   $$('[data-vocals]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.vocals === "1") === String(!!S.settings.vocals)));
   $$('[data-format]').forEach(b => b.setAttribute("aria-pressed", b.dataset.format === S.settings.format));
@@ -1217,11 +1233,46 @@ function render() {
   renderStatus();
 }
 
+// Concurrent jobs as one sentence: one job "Recording “A” on box", two "Recording “A” and “B” on box",
+// three or more "Recording “A”, “B” and 1 more on box". Jobs on different computers are grouped per computer in the
+// same phrase; writing and recording are named separately. The same job reported twice counts once.
+function joinWords(xs) { return xs.length <= 1 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
+function makingPhrase(jobs) {
+  const seen = new Set(), list = [];
+  for (const m of jobs) {
+    const k = (m.stage === "composing" ? "w" : "r") + "|" + (m.node || "") + "|" + (m.title || "");
+    if (seen.has(k)) continue;
+    seen.add(k); list.push(m);
+  }
+  if (!list.length) return "";
+  const shown = list.length >= 3 ? list.slice(0, 2) : list;
+  const more = list.length - shown.length;
+  const verb = m => m.stage === "composing" ? "Writing" : "Recording";
+  const title = m => m.title ? "“" + m.title + "”" : "a new song";
+  // group the shown jobs by computer, keeping order
+  const groups = [];
+  for (const m of shown) {
+    const g = groups.find(x => x.node === (m.node || ""));
+    if (g) g.items.push(m); else groups.push({ node: m.node || "", items: [m] });
+  }
+  const sameVerb = shown.every(m => verb(m) === verb(shown[0]));
+  const pieces = groups.map((g, gi) => {
+    const byVerb = [];
+    for (const m of g.items) { const b = byVerb.find(x => x.v === verb(m)); if (b) b.t.push(title(m)); else byVerb.push({ v: verb(m), t: [title(m)] }); }
+    const txt = byVerb.map((b, bi) => ((gi === 0 && bi === 0) || !sameVerb ? b.v + " " : "") + joinWords(b.t)).join(" and ");
+    return txt + (g.node ? " on " + g.node : "");
+  });
+  let out = pieces.join(", ");
+  if (more > 0) out += " and " + more + " more";
+  return out;
+}
+
 function renderStatus() {
   const st = S.state; if (!st) return;
   const box = $("#status");
   const parts = [];
-  for (const m of st.making || []) parts.push((m.stage === "composing" ? "Writing " : "Recording ") + (m.title ? "“" + m.title + "”" : "a new song") + " on " + m.node);
+  const making = makingPhrase(st.making || []);
+  if (making) parts.push(making);
   if (S.waiting && !S.track && !parts.length) parts.push("Maestro is writing your first song");
   if (!parts.length) parts.push(st.upcoming ? "Next song is ready" : (st.active ? "Lining up the next song" : "Paused. New songs are made while you listen."));
   const openable = (st.making || []).length > 0;
@@ -1817,4 +1868,86 @@ applyTheme(document.documentElement.dataset.themePref || "system");
       try { await audio.remote.prompt(); } catch (e) { if (audio.remote.state !== "connected") setOn(false); }
     });
   }
+})();
+
+
+// ---------- song metadata: one chip per item, never split mid-item ----------
+// Used by the player card (desktop, TV, mobile) and the Library rows.
+function songChip(emo, text, kind) {
+  const c = document.createElement("span");
+  c.className = "h-tag" + (kind ? " h-tag-" + kind : "");
+  if (emo) { const e = document.createElement("span"); e.setAttribute("aria-hidden", "true"); e.textContent = emo; c.append(e); }
+  c.append(document.createTextNode(text));
+  return c;
+}
+function fillSongTags(box, t, opt) {
+  opt = opt || {};
+  box.replaceChildren();
+  for (const g of String(t.genre || "").split(/\s*\+\s*/).map(x => x.trim()).filter(Boolean)) box.append(songChip(genreEmoji(g), g, "genre"));
+  if (t.mood) box.append(songChip(moodIcon(t.mood), t.mood, "mood"));
+  if (opt.player) {
+    if (t.bpm) box.append(songChip("", t.bpm + " BPM", "bpm"));
+    if (t.key) box.append(songChip("", t.key, "key"));
+  }
+  if (t.instrumental) box.append(songChip("", "Instrumental", "instrumental"));
+  if (opt.player && t.source === "replay") box.append(songChip("", "From your library", "source"));
+}
+function paintSongMeta(box, t, opt) {
+  box.classList.add("song-meta", "h-tags");
+  fillSongTags(box, t, opt);
+}
+
+// ---------- player title: one line ----------
+// Desktop and TV: shrink to fit (down to 75% of the base size), then a slow marquee if it still doesn't fit.
+// Reduced motion: a clean ellipsis instead of the marquee. Phones keep their wrapping title.
+const titleMQ = matchMedia("(min-width: 901px)");
+function titleOneLine() { return titleMQ.matches || document.documentElement.dataset.ui === "tv"; }
+function setTitle(text) {
+  const h1 = $("#title");
+  let inner = h1.querySelector(".t-in");
+  if (!inner) { inner = document.createElement("span"); inner.className = "t-in"; h1.replaceChildren(inner); }
+  if (inner.textContent !== text) inner.textContent = text;
+  fitTitle();
+}
+function fitTitle() {
+  const h1 = $("#title");
+  const inner = h1.querySelector(".t-in");
+  if (!inner) { const txt = h1.textContent; h1.replaceChildren(); const s = document.createElement("span"); s.className = "t-in"; s.textContent = txt; h1.append(s); return fitTitle(); }
+  h1.classList.remove("is-marquee", "is-ellipsis");
+  h1.style.removeProperty("--t-scale");
+  inner.style.removeProperty("transform");
+  if (inner._mq) { inner._mq.cancel(); inner._mq = null; }
+  if (!titleOneLine()) { h1.classList.remove("one-line"); return; }
+  h1.classList.add("one-line");
+  const avail = h1.clientWidth;
+  const need = inner.scrollWidth;
+  if (!avail || need <= avail + 1) return;
+  const scale = Math.max(0.75, avail / need);
+  h1.style.setProperty("--t-scale", scale.toFixed(3));
+  const need2 = inner.scrollWidth * 1;   // scrollWidth is untransformed layout width
+  if (need2 * scale <= avail + 1) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { h1.classList.add("is-ellipsis"); return; }
+  const over = Math.ceil(need2 * scale - avail);
+  h1.classList.add("is-marquee");
+  inner.style.setProperty("--t-shift", -over + "px");
+  const travel = Math.max(3, over / 28);            // gentle: about 28 px a second
+  const total = 2 + travel + 2 + travel;            // pause, scroll, pause, scroll back
+  // pause 2 s, glide to the end, pause 2 s, glide back, loop
+  const end = "translateX(" + (-over) + "px)", ease = "ease-in-out";
+  inner._mq = inner.animate([
+    { transform: "translateX(0)", offset: 0, easing: ease },
+    { transform: "translateX(0)", offset: 2 / total, easing: ease },
+    { transform: end, offset: (2 + travel) / total },
+    { transform: end, offset: (4 + travel) / total, easing: ease },
+    { transform: "translateX(0)", offset: 1 },
+  ], { duration: total * 1000, iterations: Infinity });
+}
+(() => {
+  const h1 = $("#title");
+  if (!h1) return;
+  if (window.ResizeObserver) new ResizeObserver(() => fitTitle()).observe(h1);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitTitle());
+  window.addEventListener("resize", () => fitTitle());
+  new MutationObserver(() => fitTitle()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui"] });
+  titleMQ.addEventListener?.("change", () => fitTitle());
 })();
