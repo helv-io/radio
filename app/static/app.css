@@ -137,8 +137,10 @@ pre{background:var(--soft);border-radius:14px;padding:14px;font-size:12px;overfl
 .pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);text-decoration:none;background:var(--field)}
 .pill:hover{color:var(--ink);border-color:var(--hover-line)}
 
-.toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-b));transform:translate(-50%,20px);background:var(--toast-bg);color:var(--toast-ink);padding:11px 18px;border-radius:999px;font-size:14px;opacity:0;transition:all .3s;pointer-events:none;z-index:9;max-width:calc(100vw - 32px);text-align:center}
+.toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-b));transform:translate(-50%,20px);background:var(--toast-bg);color:var(--toast-ink);padding:11px 18px;border-radius:999px;font-size:14px;opacity:0;transition:all .3s;pointer-events:none;z-index:2147483647;max-width:calc(100vw - 32px);text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+/* The toast is a manual popover, so it lives in the browser top layer, above modal dialogs and their backdrops. */
+.toast[popover]{inset:auto;left:50%;bottom:calc(24px + var(--safe-b));margin:0;border:0;width:max-content;overflow:visible}
 
 @media (max-width:900px){
   .app{grid-template-columns:1fr;gap:18px;padding:calc(12px + var(--safe-t)) 16px calc(28px + var(--safe-b))}

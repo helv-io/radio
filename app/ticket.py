@@ -26,7 +26,7 @@ from .config import settings
 GUEST = "guest"
 KIND = "genpass"
 TICKET_HOURS = 72
-TICKET_OG = "ticket-share-image"   # deploy marker: ticket links carry social share (Open Graph / Twitter) meta
+TICKET_OG = "ticket-share-image"   # deploy marker: ticket share previews, and toasts always on top (popover top layer)
 PROMPT_MAX = 300
 OPEN_CAP = 12          # live tickets one listener can have at once
 STATIC = Path(__file__).parent / "static"

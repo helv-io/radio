@@ -15,9 +15,17 @@ const B = {
   plan: null, poll: null, confirmed: false, pending: null,
 };
 
+// Toasts must always be on top. As a manual popover the toast sits in the top layer; re-showing it moves it above any
+// modal dialog (Settings, delete confirm, record confirm) that was opened after it.
+function raiseToast(t) {
+  if (!t || !t.showPopover) return;
+  try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch (e) { /* not connected yet */ }
+}
+
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
+  raiseToast(t);
   t.classList.add("show");
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove("show"), 2800);

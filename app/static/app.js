@@ -19,8 +19,15 @@ async function api(path, body, method) {
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const first = n => (n || "").split(/[\s@._-]/)[0].replace(/^./, c => c.toUpperCase());
 
+// Toasts must always be on top. As a manual popover the toast sits in the top layer; re-showing it moves it above any
+// modal dialog (Settings, delete confirm, record confirm) that was opened after it.
+function raiseToast(t) {
+  if (!t || !t.showPopover) return;
+  try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch (e) { /* not connected yet */ }
+}
+
 function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  const t = $("#toast"); t.textContent = msg; raiseToast(t); t.classList.add("show");
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
