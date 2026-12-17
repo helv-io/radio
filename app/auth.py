@@ -26,7 +26,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
-from . import db, share
+from . import db, og, share
 from .config import settings
 
 log = logging.getLogger("radio.auth")
@@ -243,7 +243,7 @@ async def login(request: Request, next: str = "/"):
     if not oidc() or session(request):
         return RedirectResponse(nxt, status_code=302)
     body = LOGIN_PAGE.replace("__NEXT__", html.escape(urllib.parse.quote(nxt, safe=""), quote=True))
-    page = _login_assets(share._page(200, "Sign in", body, {"next": nxt}))
+    page = _login_assets(share._page(200, "Sign in", body, {"next": nxt}, site_meta("/auth/login")))
     page.headers["Cache-Control"] = "no-store"
     return page
 
@@ -479,6 +479,19 @@ def _expires_phrase(ts: float) -> str:
     return f"in {h} hours" if h >= 1 else "within the hour"
 
 
+@router.get("/auth/-/site-og.png")
+def site_og():
+    return Response(og.site_card(), media_type="image/png", headers=dict(share.PUBLIC_HEADERS, **PNG_HEADERS))
+
+
+@router.get("/auth/-/invite-og.png")
+def invite_og(by: str = "", exp: str = ""):
+    """Invite preview picture. Only a first name and an expiry phrase, both cleaned; never the token."""
+    by = re.sub(r"[^\w .'-]", "", by)[:40]
+    exp = exp if re.fullmatch(r"(in \d+ (days|hours)|within the hour)", exp or "") else ""
+    return Response(og.invite_card(by, exp), media_type="image/png", headers=dict(share.PUBLIC_HEADERS, **PNG_HEADERS))
+
+
 @router.get("/auth/-/{name}")
 def auth_asset(name: str):
     hit = ASSETS.get(name)
@@ -490,11 +503,13 @@ def auth_asset(name: str):
 @router.get("/auth/invite/{token}")
 def invite_page(token: str):
     if not _invite(token):
-        return _note(404, "This invite isn't valid", "It may have been used, expired or taken back. "
+        page = _note(404, "This invite isn't valid", "It may have been used, expired or taken back. "
                      "Ask whoever sent it for a new one.", "/", "Go to the station")
+        return _with_meta(page, invite_meta(token, None))
+    row = db.one("SELECT * FROM invites WHERE token=?", token)
     body = (INVITE_FORM.replace("__STATION__", html.escape(settings.station_name))
             .replace("__EXPIRES__", html.escape(_expires_phrase(db.one("SELECT expires FROM invites WHERE token=?", token)["expires"]))))
-    page = share._page(200, "You're invited", body)
+    page = share._page(200, "You're invited", body, None, invite_meta(token, row))
     doc = page.body.decode().replace(
         '<script src="/s/-/share.js"></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/invite.css">\n'
@@ -548,3 +563,44 @@ async def invite_join(token: str, b: Join):
     db.ensure_user(uid, uid)
     log.info("invite %s… used by %s", token[:6], uid)
     return {"ok": True, "username": uid, "login": "/auth/login"}
+
+
+# ---------- link previews ----------
+
+PNG_HEADERS = {"Cache-Control": "public, max-age=3600"}
+
+
+def site_meta(path: str = "/") -> dict:
+    """Preview for the station itself: home, sign-in and the TV sign-in pages."""
+    base = public_url()
+    return og.meta(settings.station_name, "Original songs written and recorded for you, shaped by what you like.",
+                   base + path, f"{base}/auth/-/site-og.png")
+
+
+def _who(name: str) -> str:
+    u = db.one("SELECT display FROM users WHERE name=?", name) if name else None
+    disp = (u or {}).get("display") or name or ""
+    return disp.split()[0] if disp.split() else ""
+
+
+def invite_meta(token: str, row: dict | None) -> dict:
+    base = public_url()
+    if row:
+        who = _who(row["created_by"])
+        exp = _expires_phrase(row["expires"])
+        title = f"{who} invited you to {settings.station_name}" if who else f"You're invited to {settings.station_name}"
+        desc = f"Pick a listener name and password to get a station of your own. This invite expires {exp}."
+        img = f"{base}/auth/-/invite-og.png?" + urllib.parse.urlencode({"by": who, "exp": exp})
+    else:
+        title = f"You're invited to {settings.station_name}"
+        desc = "This invite isn't valid anymore. Ask whoever sent it for a new one."
+        img = f"{base}/auth/-/invite-og.png"
+    # og:url without the token: the preview never repeats the invite's secret.
+    return og.meta(title, desc, f"{base}/auth/invite", img, alt=title)
+
+
+def _with_meta(page: Response, m: dict) -> Response:
+    doc = page.body.decode()
+    doc = doc.replace("<title>", og.meta_html(m) + "<title>", 1)
+    return Response(doc, status_code=page.status_code, media_type="text/html; charset=utf-8",
+                    headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})

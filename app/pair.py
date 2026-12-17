@@ -214,7 +214,8 @@ def pair_status(request: Request):
 # ---------- the approving phone ----------
 
 def _page(status: int, title: str, body: str) -> Response:
-    page = share._page(status, title, body)
+    from . import auth
+    page = share._page(status, title, body, None, auth.site_meta("/auth/pair"))
     doc = page.body.decode().replace(
         '<script src="/s/-/share.js"></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/login.css">\n'

@@ -13,11 +13,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, db, maestro, pair, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, og, maestro, pair, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -1124,7 +1124,10 @@ def manifest():
 
 @app.get("/")
 def index(request: Request):
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    doc = (STATIC / "index.html").read_text(encoding="utf-8")
+    if "og:image" not in doc:
+        doc = doc.replace("<title>", og.meta_html(auth.site_meta("/")) + "<title>", 1)
+    return HTMLResponse(doc, headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

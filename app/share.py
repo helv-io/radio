@@ -22,7 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from . import audio, db
+from . import audio, db, og
 from .config import settings
 
 STATIC = Path(__file__).parent / "static"
@@ -210,11 +210,13 @@ def _page(status: int, title: str, body: str, data: dict | None = None, og: dict
 
 
 def _missing(status: int = 404) -> HTMLResponse:
+    from . import auth
+    m = auth.site_meta("/s/")
     if status == 410:
         return _page(410, "This link has expired", '<section class="card note"><h1>This link has expired</h1>'
-                     '<p>Whoever shared this song set it to stop working after a while. Ask them for a fresh link.</p></section>')
+                     '<p>Whoever shared this song set it to stop working after a while. Ask them for a fresh link.</p></section>', None, m)
     return _page(404, "Nothing here", '<section class="card note"><h1>Nothing to play here</h1>'
-                 '<p>This share link doesn\'t exist, or the song was taken down.</p></section>')
+                 '<p>This share link doesn\'t exist, or the song was taken down.</p></section>', None, m)
 
 
 PLAYER = """<section class="card player" aria-label="Shared song">
@@ -263,17 +265,24 @@ def share_page(token: str, request: Request):
         "audio": base + "/audio.mp3", "cover": base + "/cover.png", "lrc": base + "/lyrics.lrc",
         "mp3": base + "/download.mp3", "flac": base + "/download.flac",
     }
-    host = request.headers.get("host") or ""
-    og = {"og:type": "music.song", "og:title": t["title"],
-          "og:description": " · ".join(x for x in (t["genre"], t["mood"]) if x) or settings.station_name,
-          "og:site_name": settings.station_name}
-    if re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", host):
-        og["og:image"] = f"https://{host}{base}/cover.png"
-    return _page(200, f"{t['title']} · {settings.station_name}", PLAYER, data, og)
+    from . import auth
+    pub = auth.public_url()
+    desc = " · ".join(x for x in (t["genre"], t["mood"]) if x) or settings.station_name
+    # A 1200x630 card with the cover and title; og:url leaves the share token out.
+    meta = og.meta(t["title"], desc, f"{pub}/s/", f"{pub}{base}/card.png", alt=t["title"], kind="music.song")
+    return _page(200, f"{t['title']} · {settings.station_name}", PLAYER, data, meta)
 
 
 @router.get("/s/{token}/{name}")
 def share_media(token: str, name: str):
+    if name == "card.png":
+        try:
+            t = resolve(token)
+        except (KeyError, Gone):
+            raise HTTPException(404)
+        detail = " · ".join(x for x in (t["genre"], t["mood"]) if x)
+        png = og.song_card(t["title"], detail, audio.track_paths(t["user"], t["id"])["cover"])
+        return Response(png, media_type="image/png", headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "public, max-age=3600"}))
     kind = MEDIA.get(name)
     if not kind:
         raise HTTPException(404)

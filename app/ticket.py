@@ -175,7 +175,7 @@ def og_meta(token: str) -> dict:
     base = auth.public_url()
     img = f"{base}/t/-/ticket-og.png"
     return {"og:type": "website", "og:site_name": settings.station_name, "og:title": OG_TITLE,
-            "og:description": OG_DESC, "og:url": f"{base}/t/{token}", "og:image": img,
+            "og:description": OG_DESC, "og:url": f"{base}/t/", "og:image": img,
             "og:image:secure_url": img, "og:image:type": "image/png", "og:image:width": "1200",
             "og:image:height": "630", "og:image:alt": OG_TITLE,
             "twitter:card": "summary_large_image", "twitter:title": OG_TITLE, "twitter:description": OG_DESC,
@@ -196,7 +196,7 @@ def ticket_page(token: str):
     row = _row(token)
     if not row:
         return share._page(404, "This ticket isn't valid", '<section class="card note"><h1>This ticket isn\'t valid</h1>'
-                           '<p>It may have expired or been taken back. Ask whoever sent it for a new one.</p></section>')
+                           '<p>It may have expired or been taken back. Ask whoever sent it for a new one.</p></section>', None, og_meta(""))
     st, t, _ = status(row)
     if st == "done":
         return _ticket_page(200, f"{t['title']} · a song for you", share.PLAYER, song_data(t, row["expires"]), og_meta(token))
