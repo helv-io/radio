@@ -235,7 +235,8 @@ button.status.is-openable:hover{color:var(--ink)}
 button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.h-dl .remove:focus-visible,.sheet-go:focus-visible,.sheet-cancel:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 
 /* Again / Ideas: the words still ask for that song, the × only dismisses it. */
-.suggest{display:inline-flex;align-items:center;max-width:100%;border:1.5px dashed var(--line);border-radius:999px;background:transparent}
+/* Fixed corner radius: it never grows with the chip's height, so long multi-line prompts keep square-ish corners and the text stays inside the dashed border. */
+.suggest{display:inline-flex;align-items:center;max-width:100%;border:1.5px dashed var(--line);border-radius:18px;background:transparent}
 .suggest .chip.ghost{border:0;background:transparent;white-space:normal;text-align:left;height:auto;min-width:0}
 .suggest-x{flex:none;width:32px;height:32px;margin-right:2px;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:16px;line-height:1}
 .suggest-x:hover{color:var(--ink);background:var(--soft)}
