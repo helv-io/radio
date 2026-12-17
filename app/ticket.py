@@ -175,7 +175,7 @@ def og_meta(token: str) -> dict:
     base = auth.public_url()
     img = f"{base}/t/-/ticket-og.png"
     return {"og:type": "website", "og:site_name": settings.station_name, "og:title": OG_TITLE,
-            "og:description": OG_DESC, "og:url": f"{base}/t/", "og:image": img,
+            "og:description": OG_DESC, "og:url": f"{base}/t/{token}", "og:image": img,
             "og:image:secure_url": img, "og:image:type": "image/png", "og:image:width": "1200",
             "og:image:height": "630", "og:image:alt": OG_TITLE,
             "twitter:card": "summary_large_image", "twitter:title": OG_TITLE, "twitter:description": OG_DESC,
