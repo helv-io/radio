@@ -29,6 +29,8 @@ import httpx
 
 from . import art, audio, db, filenames, maestro, taste, tuning
 from .config import settings
+from .browser_worker import (BROWSER_ENGINE, BROWSER_JOB_MAX_BYTES, BrowserJob, BrowserWorker,
+                             clean_phase, clean_worker_id, wav_to_flac)
 from .workers import Registry, Worker
 
 log = logging.getLogger("radio")
@@ -103,6 +105,8 @@ class Cluster:
         self.renders: dict[str, dict] = {}
         self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
         self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
+        self.browser_workers: dict[str, BrowserWorker] = {}
+        self.browser_jobs: dict[str, BrowserJob] = {}
 
     @property
     def nodes(self) -> list[Worker]:   # pre-capability name, used by the API
@@ -148,9 +152,49 @@ class Cluster:
 
     OFFLINE = "The studio is offline right now; replaying your library until it's back."
 
-    def pool_online(self) -> bool:
+    def prune_browser_workers(self, now: float | None = None) -> int:
+        """Drop browser workers whose heartbeat TTL expired and requeue any jobs they held."""
+        ts = time.time() if now is None else now
+        expired = [wid for wid, bw in self.browser_workers.items() if bw.expired(ts)]
+        for wid in expired:
+            bw = self.browser_workers.pop(wid, None)
+            if bw:
+                self._release_browser_jobs(wid)
+                log.info("browser worker %s (%s) expired", bw.name, bw.user)
+        orphan_jobs = [jid for jid, j in self.browser_jobs.items() if j.worker_id not in self.browser_workers]
+        for jid in orphan_jobs:
+            self._release_browser_job(jid)
+        return len(expired)
+
+    def _release_browser_job(self, job_id: str):
+        bjob = self.browser_jobs.pop(job_id, None)
+        if not bjob:
+            return
+        st = self.stations.get(bjob.user)
+        if st:
+            if bjob.inflight in st.inflight:
+                st.inflight.remove(bjob.inflight)
+            if bjob.spec.get("epoch") == st.epoch:
+                st.prompts.appendleft(bjob.spec)
+
+    def _release_browser_jobs(self, worker_id: str):
+        jids = [jid for jid, j in self.browser_jobs.items() if j.worker_id == worker_id]
+        for jid in jids:
+            self._release_browser_job(jid)
+
+    def user_browser_workers(self, user: str) -> list[BrowserWorker]:
+        self.prune_browser_workers()
+        return [bw for bw in self.browser_workers.values() if bw.user == user]
+
+    def has_browser_worker(self, user: str | None = None) -> bool:
+        self.prune_browser_workers()
+        if user is None:
+            return bool(self.browser_workers)
+        return any(bw.user == user for bw in self.browser_workers.values())
+
+    def pool_online(self, user: str | None = None) -> bool:
         """New songs need a render_audio worker; compose, art, lyrics and embed only make them better."""
-        return self.registry.online("render_audio")
+        return self.registry.online("render_audio") or self.has_browser_worker(user)
 
     # ---------- workers ----------
     def composer_node(self) -> Worker | None:
@@ -249,13 +293,15 @@ class Cluster:
                 pass
 
     def schedule(self):
-        online = self.pool_online()
+        self.prune_browser_workers()
+        http_online = self.registry.online("render_audio")
         for st in self.stations.values():   # say why nothing new is coming; clear it once the pool is back
-            if not online and st.active() and not st.error:
+            st_online = http_online or self.has_browser_worker(st.user)
+            if not st_online and st.active() and not st.error:
                 st.error = self.OFFLINE
-            elif online and st.error == self.OFFLINE:
+            elif st_online and st.error == self.OFFLINE:
                 st.error = ""
-        if not online:
+        if not http_online:
             return
         want = [st for st in self.stations.values()
                 if st.active() and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
@@ -707,7 +753,7 @@ class Cluster:
             "title": spec["title"], "genre": spec["genre"], "mood": spec["mood"],
             "caption": spec["caption"], "lyrics": spec["lyrics"], "instrumental": spec["instrumental"],
             "composer": spec["composer"], "listener_brief": spec.get("messages_user", ""),
-            "ace": {"engine": "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
+            "ace": {"engine": res.get("engine") or "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
                     "plan": plan, "ace_title": res.get("title"), "gen_seconds": res.get("gen_seconds")},
         }
         engine = (cover or {}).get("engine") or art.ENGINE
@@ -723,6 +769,7 @@ class Cluster:
             "mood": spec["mood"], "caption": spec["caption"], "lyrics": spec["lyrics"],
             "instrumental": spec["instrumental"], "prompt": "",
             "node": node.name, "composer": spec["composer"], "seconds": res.get("seconds"),
+            "engine": res.get("engine") or "ACE Music V1 Flash",
             "gen_seconds": res.get("gen_seconds"), "bpm": plan.get("bpm"), "keyscale": plan.get("keyscale"),
             "seed": res.get("seed"), "hue": spec["hue"], "created": time.time(),
             "cover_prompt": (cover or {}).get("prompt") or "", "cover_engine": engine if cover else "",
@@ -809,6 +856,220 @@ class Cluster:
         finally:
             lease.release()
             self.kick()
+
+    # ---------- opt-in WebGPU browser workers (pull-based render_audio) ----------
+    def register_browser_worker(self, user: str, worker_id: str, label: str = "", gpu: str = "",
+                                phase: str = "idle", ready: bool = False, progress: float | None = None) -> BrowserWorker:
+        self.prune_browser_workers()
+        wid = clean_worker_id(worker_id)
+        existing = self.browser_workers.get(wid)
+        if existing and existing.user != user:
+            raise PermissionError("Browser worker belongs to another user")
+        now = time.time()
+        lbl = (" ".join((label or "").split())[:40]) or "Browser (WebGPU)"
+        gpu_txt = (" ".join((gpu or "").split())[:80]) or "WebGPU"
+        if existing:
+            existing.label_text = lbl
+            existing.gpu = gpu_txt
+            existing.phase = clean_phase(phase, existing.phase)
+            existing.ready = bool(ready)
+            existing.progress = progress
+            existing.last_seen = now
+            bw = existing
+        else:
+            bw = BrowserWorker(
+                id=wid, user=user, label_text=lbl, gpu=gpu_txt,
+                phase=clean_phase(phase, "idle"), ready=bool(ready), progress=progress, last_seen=now,
+            )
+            self.browser_workers[wid] = bw
+            log.info("browser worker %s registered for %s (%s)", bw.name, user, gpu_txt)
+        st = self.stations.get(user)
+        if st and st.error == self.OFFLINE:
+            st.error = ""
+        return bw
+
+    def heartbeat_browser_worker(self, user: str, worker_id: str, phase: str | None = None,
+                                 ready: bool | None = None, progress: float | None = None,
+                                 gpu: str | None = None) -> BrowserWorker:
+        self.prune_browser_workers()
+        wid = clean_worker_id(worker_id)
+        bw = self.browser_workers.get(wid)
+        if not bw:
+            raise KeyError("Browser worker not registered")
+        if bw.user != user:
+            raise PermissionError("Browser worker belongs to another user")
+        bw.last_seen = time.time()
+        if phase is not None:
+            bw.phase = clean_phase(phase, bw.phase)
+        if ready is not None:
+            bw.ready = bool(ready)
+        if progress is not None:
+            bw.progress = progress
+        if gpu:
+            bw.gpu = " ".join(gpu.split())[:80]
+        return bw
+
+    def unregister_browser_worker(self, user: str, worker_id: str) -> bool:
+        wid = clean_worker_id(worker_id)
+        bw = self.browser_workers.get(wid)
+        if not bw:
+            return False
+        if bw.user != user:
+            raise PermissionError("Browser worker belongs to another user")
+        self._release_browser_jobs(wid)
+        self.browser_workers.pop(wid, None)
+        log.info("browser worker %s unregistered for %s", bw.name, user)
+        self.kick()
+        return True
+
+    async def claim_browser_job(self, user: str, worker_id: str) -> dict | None:
+        self.prune_browser_workers()
+        wid = clean_worker_id(worker_id)
+        bw = self.browser_workers.get(wid)
+        if not bw:
+            raise KeyError("Browser worker not registered")
+        if bw.user != user:
+            raise PermissionError("Browser worker belongs to another user")
+        bw.last_seen = time.time()
+        bw.ready = True
+        if bw.current_job and bw.current_job in self.browser_jobs:
+            return self.browser_jobs[bw.current_job].payload()
+        bw.current_job = None
+        st = self.station(user)
+        if not st.active() or st.ahead() >= tuning.get("buffer") + 1 or time.time() <= st.backoff_until:
+            return None
+        # Let a free primary studio worker take the song if one is online and idle.
+        if self.pick_node() is not None:
+            return None
+        job_id = uuid.uuid4().hex[:12]
+        s = db.user_settings(st.user)
+        inflight = {
+            "epoch": st.epoch, "node": bw.name, "title": "", "started": time.time(),
+            "stage": "composing", "browser_job_id": job_id,
+            "wishes": {
+                "genres": list(s.get("genres") or []), "mood": s.get("mood") or "",
+                "vocals": bool(s.get("vocals", True)), "energy": s.get("energy") or "",
+                "scene": s.get("scene") or "", "era": s.get("era") or "",
+                "instruments": list(s.get("instruments") or []),
+            },
+            "vocals": bool(s.get("vocals", True)),
+        }
+        st.inflight.append(inflight)
+        bw.phase = "composing"
+        bw.current_job = job_id
+        try:
+            spec = await self.spec_for(st)
+            if wid not in self.browser_workers:
+                if inflight in st.inflight:
+                    st.inflight.remove(inflight)
+                if spec.get("epoch") == st.epoch:
+                    st.prompts.appendleft(spec)
+                return None
+            seed = tuning.pick_seed()
+            song_sec = int(tuning.get("song_seconds"))
+            duration = min(240, song_sec) if song_sec > 0 else 60
+            inflight.update(
+                title=spec["title"], stage="generating", started=time.time(),
+                genre=spec.get("genre") or "", mood=spec.get("mood") or "",
+                prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
+                vocals=not bool(spec.get("instrumental")), seed=seed,
+                composer=spec.get("composer") or "", bpm=None, key="",
+            )
+            bw.phase = "generating"
+            bw.last_seen = time.time()
+            bjob = BrowserJob(
+                id=job_id, worker_id=wid, user=user, spec=spec, seed=seed,
+                duration=duration, epoch=st.epoch, started=time.time(), inflight=inflight,
+            )
+            self.browser_jobs[job_id] = bjob
+            return bjob.payload()
+        except Exception:
+            if inflight in st.inflight:
+                st.inflight.remove(inflight)
+            bw.current_job = None
+            bw.phase = "idle"
+            raise
+
+    async def complete_browser_job(self, user: str, worker_id: str, job_id: str, raw_audio: bytes,
+                                   gen_seconds: float | None = None, model: str = "") -> tuple[str, str]:
+        wid = clean_worker_id(worker_id)
+        bjob = self.browser_jobs.get(job_id)
+        if not bjob:
+            raise KeyError("No such browser job")
+        if bjob.user != user or bjob.worker_id != wid:
+            raise PermissionError("Browser job belongs to another worker")
+        if not raw_audio:
+            raise ValueError("Empty audio upload")
+        if len(raw_audio) > BROWSER_JOB_MAX_BYTES:
+            raise ValueError("Audio upload exceeds maximum allowed size")
+        self.browser_jobs.pop(job_id, None)
+        bw = self.browser_workers.get(wid) or BrowserWorker(id=wid, user=user)
+        bw.last_seen = time.time()
+        bw.current_job = None
+        bw.phase = "idle"
+        st = self.station(user)
+        bjob.inflight["stage"] = "finishing"
+        t0 = bjob.started
+        audio_done = time.time()
+        try:
+            raw_flac, seconds = await asyncio.to_thread(wav_to_flac, raw_audio)
+            art_w = self.registry.route("render_art") if tuning.get("art") else None
+            cover = await self.paint(bjob.spec, art_w) if art_w else None
+            t_align = time.time()
+            lrc, aligner = await self.align(bjob.spec, raw_flac, st.user, with_worker=True)
+            res = {
+                "seed": bjob.seed,
+                "seconds": round(seconds, 2),
+                "gen_seconds": round(gen_seconds, 1) if gen_seconds is not None else round(audio_done - t0, 1),
+                "engine": (model or "").strip() or BROWSER_ENGINE,
+                "plan": {},
+            }
+            pipeline = {
+                "render_audio": bw.name,
+                "render_art": (cover or {}).get("node"),
+                "align_lyrics": aligner if lrc else None,
+                "audio_seconds": round(audio_done - t0, 1),
+                "art_seconds": (cover or {}).get("seconds"),
+                "align_seconds": round(time.time() - t_align, 1) if lrc else None,
+            }
+            tid = await self.finish(st, bjob.spec, res, raw_flac, bw, cover, lrc, pipeline, t0)
+            bw.jobs += 1
+            bw.fails = 0
+            st.error = ""
+            return tid, bjob.spec.get("title") or ""
+        except Exception:
+            if bjob.spec.get("epoch") == st.epoch:
+                st.prompts.appendleft(bjob.spec)
+            bw.fails += 1
+            raise
+        finally:
+            if bjob.inflight in st.inflight:
+                st.inflight.remove(bjob.inflight)
+            self.kick()
+
+    def fail_browser_job(self, user: str, worker_id: str, job_id: str, error: str = "") -> bool:
+        wid = clean_worker_id(worker_id)
+        bjob = self.browser_jobs.get(job_id)
+        if not bjob:
+            raise KeyError("No such browser job")
+        if bjob.user != user or bjob.worker_id != wid:
+            raise PermissionError("Browser job belongs to another worker")
+        self.browser_jobs.pop(job_id, None)
+        st = self.station(user)
+        if bjob.inflight in st.inflight:
+            st.inflight.remove(bjob.inflight)
+        if bjob.spec.get("epoch") == st.epoch:
+            st.prompts.appendleft(bjob.spec)
+        bw = self.browser_workers.get(wid)
+        if bw:
+            bw.current_job = None
+            bw.phase = "idle"
+            bw.fails += 1
+            bw.last_seen = time.time()
+        st.backoff_until = time.time() + 5
+        log.warning("browser job %s on %s failed: %s", job_id, wid[:8], (error or "")[:200])
+        self.kick()
+        return True
 
     # ---------- playback ----------
     def next_track(self, st: Station) -> tuple[dict | None, str]:

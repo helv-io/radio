@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, browser_worker, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -74,8 +74,16 @@ def readable(user: str, tid: str) -> dict:
 
 def node_label(name: str) -> str:
     """The name a worker reports for itself (RADIO_NODE on its host); the configured name until it has."""
+    if not name:
+        return name
     c = scheduler.cluster
-    return c.registry.label(name) if c and name else name
+    if name.startswith("browser:"):
+        if c:
+            for bw in c.browser_workers.values():
+                if bw.name == name:
+                    return bw.label
+        return "Browser (WebGPU)"
+    return c.registry.label(name) if c else name
 
 
 def node_text(text: str) -> str:
@@ -126,7 +134,7 @@ def state(request: Request):
         "elapsed": round(time.time() - st.track_started, 3) if st.current and st.track_started else None,
         "mp3_bitrate": settings.mp3_bitrate,
         "making": [job_public(j) for j in st.inflight if j["epoch"] == st.epoch],
-        "nodes": [n.public() for n in cl().nodes],
+        "nodes": [n.public() for n in cl().nodes] + [bw.public() for bw in cl().user_browser_workers(user)],
         "version": __version__,
     }
 
@@ -146,6 +154,141 @@ def heartbeat(b: Beat, request: Request):
     if b.playing and not was:
         cl().kick()
     return {"ok": True, "upcoming": len(st.upcoming)}
+
+
+class BrowserWorkerRegister(BaseModel):
+    worker_id: str
+    label: str = "Browser (WebGPU)"
+    gpu: str = "WebGPU"
+    phase: str = "idle"
+    ready: bool = False
+    progress: float | None = None
+
+
+class BrowserWorkerHeartbeat(BaseModel):
+    worker_id: str
+    phase: str | None = None
+    ready: bool | None = None
+    progress: float | None = None
+    gpu: str | None = None
+
+
+class BrowserWorkerClaim(BaseModel):
+    worker_id: str
+
+
+class BrowserWorkerFail(BaseModel):
+    worker_id: str
+    error: str = ""
+
+
+@app.post("/api/browser-worker/register")
+def browser_worker_register(b: BrowserWorkerRegister, request: Request):
+    user = user_of(request)
+    try:
+        bw = cl().register_browser_worker(
+            user, b.worker_id, label=b.label, gpu=b.gpu, phase=b.phase, ready=b.ready, progress=b.progress,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True, "worker": bw.public(), "ttl": browser_worker.BROWSER_WORKER_TTL}
+
+
+@app.post("/api/browser-worker/heartbeat")
+def browser_worker_heartbeat(b: BrowserWorkerHeartbeat, request: Request):
+    user = user_of(request)
+    try:
+        bw = cl().heartbeat_browser_worker(
+            user, b.worker_id, phase=b.phase, ready=b.ready, progress=b.progress, gpu=b.gpu,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True, "worker": bw.public(), "ttl": browser_worker.BROWSER_WORKER_TTL}
+
+
+@app.post("/api/browser-worker/unregister")
+async def browser_worker_unregister(request: Request):
+    user = user_of(request)
+    raw = await request.body()
+    worker_id = ""
+    if raw:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                worker_id = str(data.get("worker_id") or "")
+        except Exception:
+            pass
+    if not worker_id:
+        worker_id = request.query_params.get("worker_id") or ""
+    try:
+        removed = cl().unregister_browser_worker(user, worker_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True, "removed": removed}
+
+
+@app.post("/api/browser-worker/claim")
+async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
+    user = user_of(request)
+    try:
+        job = await cl().claim_browser_job(user, b.worker_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"job": job}
+
+
+@app.post("/api/browser-worker/jobs/{job_id}/upload")
+async def browser_worker_upload(
+    job_id: str,
+    request: Request,
+    worker_id: str = Query(...),
+    gen_seconds: float | None = Query(None),
+    model: str = Query(""),
+):
+    user = user_of(request)
+    clen = request.headers.get("content-length")
+    if clen and clen.isdigit() and int(clen) > browser_worker.BROWSER_JOB_MAX_BYTES:
+        raise HTTPException(413, "Audio upload too large")
+    raw = await request.body()
+    if len(raw) > browser_worker.BROWSER_JOB_MAX_BYTES:
+        raise HTTPException(413, "Audio upload too large")
+    try:
+        tid, title = await cl().complete_browser_job(
+            user, worker_id, job_id, raw, gen_seconds=gen_seconds, model=model,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True, "track_id": tid, "title": title}
+
+
+@app.post("/api/browser-worker/jobs/{job_id}/fail")
+def browser_worker_fail(job_id: str, b: BrowserWorkerFail, request: Request):
+    user = user_of(request)
+    try:
+        cl().fail_browser_job(user, b.worker_id, job_id, b.error)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True}
 
 
 @app.post("/api/next")

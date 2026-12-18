@@ -1288,6 +1288,7 @@ function renderStatus() {
     s.textContent = n.name; s.title = (n.gpu || "") + (n.online ? " · " + n.phase : " · offline");
     $("#nodes").append(s);
   }
+  renderStudioOffline(st);
 }
 
 async function refresh() {
@@ -1504,10 +1505,15 @@ function openJob() {
   openModal("job", { title: "What's being made", go: "Close" });
 }
 
-function openSettings() {
+function openSettings(focusSelector) {
   openModal("settings", { title: "Your station", go: "Done" });
   loadTickets();
   loadInvites();
+  refreshBrowserWorkerUi();
+  if (focusSelector) {
+    const el = $(focusSelector);
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 // ---------- tickets: one free song for someone without an account ----------
@@ -1665,6 +1671,10 @@ function init() {
     $("#instrument-custom").value = "";
   };
   $("#settings-open").onclick = () => openSettings();
+  const bwToggle = $("#bw-toggle");
+  if (bwToggle) bwToggle.onclick = () => toggleBrowserWorker();
+  const offlineBw = $("#studio-offline-bw");
+  if (offlineBw) offlineBw.onclick = () => openSettings("#browser-worker-ask");
   $("#ticket-new").onclick = () => newTicket();
   for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
   $("#status").onclick = () => { if (document.documentElement.dataset.ui !== "tv") openJob(); };
@@ -1699,7 +1709,7 @@ function init() {
   document.addEventListener("keydown", e => {
     if (sheet.open) {
       if (e.key === "Escape") { e.preventDefault(); modalConfirmed = false; sheet.close(); return; }
-      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, .invite-new button, a.signout");
+      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, #bw-toggle, .invite-new button, a.signout");
       // Enter confirms, unless the keyboard or a TV remote is on another control (a chip, Keep it): then it presses that.
       const ctl = e.target.closest && e.target.closest("button, a, select, summary, [role=button]");
       let keyed = false;
@@ -1951,3 +1961,144 @@ function fitTitle() {
   new MutationObserver(() => fitTitle()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui"] });
   titleMQ.addEventListener?.("change", () => fitTitle());
 })();
+
+
+// ---------- opt-in WebGPU Browser Worker (lazy-loaded ES module) ----------
+const BW_PREF_KEY = "radio-browser-worker";
+const BW = {
+  instance: null,
+  checked: false,
+  supported: false,
+  reason: "",
+  state: { phase: "idle", label: "Off", progress: null, error: "", ready: false },
+};
+
+function isDesktopWebGpuEnv() {
+  if (document.documentElement.dataset.ui === "tv") return false;
+  const ua = navigator.userAgent || "";
+  if (/Mobile|iPhone|iPad|iPod|Android/i.test(ua)) return false;
+  try { if (matchMedia("(pointer: coarse)").matches) return false; } catch {}
+  return typeof navigator !== "undefined" && !!navigator.gpu;
+}
+
+function getBwOptInPref() {
+  try { return localStorage.getItem(BW_PREF_KEY) === "1"; } catch { return false; }
+}
+
+function setBwOptInPref(on) {
+  try { localStorage.setItem(BW_PREF_KEY, on ? "1" : "0"); } catch {}
+}
+
+function renderStudioOffline(st) {
+  const bar = $("#studio-offline");
+  if (!bar) return;
+  const err = (st && st.error) || "";
+  if (!err) { bar.hidden = true; return; }
+  $("#studio-offline-text").textContent = err;
+  const btn = $("#studio-offline-bw");
+  const isOfflineMsg = /studio is offline/i.test(err);
+  const running = !!(BW.instance && BW.instance.isRunning());
+  if (btn) btn.hidden = !(isOfflineMsg && isDesktopWebGpuEnv() && !running);
+  bar.hidden = false;
+}
+
+function paintBrowserWorkerUi() {
+  const ask = $("#browser-worker-ask");
+  if (!ask) return;
+  if (document.documentElement.dataset.ui === "tv") { ask.hidden = true; return; }
+  ask.hidden = false;
+  const statusEl = $("#bw-status");
+  const btn = $("#bw-toggle");
+  const bar = $("#bw-progress");
+  const note = $("#bw-note");
+  const running = !!(BW.instance && BW.instance.isRunning());
+  if (BW.checked && !BW.supported) {
+    statusEl.textContent = "Unavailable";
+    statusEl.className = "bw-status";
+    btn.textContent = "Enable browser worker";
+    btn.disabled = true;
+    bar.hidden = true;
+    note.textContent = BW.reason || "Requires a WebGPU-capable desktop browser.";
+    note.hidden = false;
+    return;
+  }
+  btn.disabled = false;
+  const st = BW.state;
+  statusEl.textContent = st.label || (running ? "Starting…" : (getBwOptInPref() ? "Paused (click to start in this tab)" : "Off"));
+  statusEl.className = "bw-status" + (st.phase === "error" ? " is-error" : "");
+  btn.textContent = running ? "Stop browser worker" : (getBwOptInPref() ? "Resume browser worker" : "Enable browser worker");
+  if (typeof st.progress === "number" && Number.isFinite(st.progress) && running) {
+    const pct = Math.max(0, Math.min(100, Math.round(st.progress * 100)));
+    bar.hidden = false;
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.firstElementChild.style.width = pct + "%";
+  } else {
+    bar.hidden = true;
+  }
+  if (st.phase === "error" && st.error) {
+    note.textContent = st.error;
+    note.hidden = false;
+  } else if (running && st.ready) {
+    note.textContent = "Active while this tab stays open and your station is playing.";
+    note.hidden = false;
+  } else {
+    note.hidden = true;
+  }
+}
+
+async function refreshBrowserWorkerUi() {
+  if (document.documentElement.dataset.ui === "tv") return;
+  if (!BW.checked) {
+    if (!isDesktopWebGpuEnv()) {
+      BW.checked = true;
+      BW.supported = false;
+      BW.reason = "Requires a WebGPU-capable desktop browser.";
+    } else {
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        BW.checked = true;
+        BW.supported = !!adapter;
+        BW.reason = adapter ? "" : "No WebGPU graphics adapter was found on this device.";
+      } catch {
+        BW.checked = true;
+        BW.supported = false;
+        BW.reason = "Requires a WebGPU-capable desktop browser.";
+      }
+    }
+  }
+  paintBrowserWorkerUi();
+}
+
+async function toggleBrowserWorker() {
+  if (document.documentElement.dataset.ui === "tv") return;
+  if (BW.instance && BW.instance.isRunning()) {
+    setBwOptInPref(false);
+    await BW.instance.stop();
+    paintBrowserWorkerUi();
+    if (S.state) renderStudioOffline(S.state);
+    return;
+  }
+  await refreshBrowserWorkerUi();
+  if (!BW.supported) return;
+  setBwOptInPref(true);
+  BW.state = { phase: "loading", label: "Loading browser worker…", progress: null, error: "", ready: false };
+  paintBrowserWorkerUi();
+  try {
+    if (!BW.instance) {
+      const ver = (S.state && S.state.version) ? ("?v=" + encodeURIComponent(S.state.version)) : "";
+      const mod = await import("/static/browser-worker.js" + ver);
+      BW.instance = mod.createBrowserWorker({
+        onStatus: (st) => {
+          BW.state = st;
+          paintBrowserWorkerUi();
+          if (S.state) renderStudioOffline(S.state);
+        },
+        onTrackReady: () => { refresh(); },
+      });
+    }
+    await BW.instance.start();
+  } catch (e) {
+    BW.state = { phase: "error", label: "Could not start browser worker", progress: null, error: (e && e.message) || String(e), ready: false };
+    paintBrowserWorkerUi();
+  }
+}
