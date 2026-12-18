@@ -630,6 +630,49 @@ def run_all() -> None:
             for k, v in orig.items():
                 setattr(c, k, v)
 
+        # 14. Browser LRC arrives CRLF-normalized by multipart/form-data: it must still be saved (regression: 500 "LRC sidecar missing")
+        client.post("/api/browser-worker/unregister", json={"worker_id": "bw_alice_3stage"}, headers=_headers("alice"))
+        client.post(
+            "/api/browser-worker/register",
+            json={"worker_id": "bw_alice_crlf", "capabilities": ["compose", "render_audio", "render_art", "align_lyrics"]},
+            headers=_headers("alice"),
+        )
+        st.prompts.clear()
+        st.upcoming.clear()
+        st.inflight.clear()
+        st.backoff_until = 0
+        st.prompts.append({
+            "title": "Carriage Return Song", "genre": "Folk", "mood": "Cozy",
+            "caption": "Warm acoustic folk with fingerpicked guitar and soft vocals, 90 BPM",
+            "lyrics": "[Verse 1]\nCopper lanterns on the porch tonight\nRain taps gentle on the window pane",
+            "instrumental": False, "hue": 30, "epoch": st.epoch, "composer": "Maestro",
+        })
+        r = client.post("/api/browser-worker/claim", json={"worker_id": "bw_alice_crlf"}, headers=_headers("alice"))
+        cj = r.json()["job"]
+        assert cj is not None and cj["kind"] == "render", cj
+        crlf_lrc = sample_lrc.replace("\r\n", "\n").replace("\n", "\r\n")
+        assert "\r\n" in crlf_lrc
+        mp_crlf, mp_crlf_ct = encode_multipart(
+            fields={"worker_id": "bw_alice_crlf", "lrc": crlf_lrc, "align_model": browser_worker.BROWSER_ALIGN_ENGINE},
+            files={"audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.0))},
+        )
+        r = client.post(
+            f"/api/browser-worker/jobs/{cj['id']}/upload",
+            content=mp_crlf,
+            headers={**_headers("alice"), "Content-Type": mp_crlf_ct},
+        )
+        assert r.status_code == 200, r.text
+        t_crlf = db.track(r.json()["track_id"])
+        p_crlf = audio.track_paths("alice", t_crlf["id"], t_crlf["filename"])
+        side = p_crlf["flac"].with_suffix(".lrc")
+        assert side.is_file()
+        assert b"\r" not in side.read_bytes()
+        assert "[00:00.10] Copper lanterns on the porch tonight" in side.read_text(encoding="utf-8")
+        assert ID3(p_crlf["mp3"]).getall("SYLT")
+        client.post("/api/browser-worker/unregister", json={"worker_id": "bw_alice_crlf"}, headers=_headers("alice"))
+        st.prompts.clear()
+        st.upcoming.clear()
+
     print("browser_worker ok")
 
 

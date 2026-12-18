@@ -1160,7 +1160,8 @@ class Cluster:
                 art_w = self.registry.route("render_art") if tuning.get("art") else None
                 cover = await self.paint(bjob.spec, art_w) if art_w else None
             lrc, aligner, align_dur = None, None, None
-            cand_lrc = (raw_lrc or "").strip()
+            # multipart/form-data normalizes text fields to CRLF; the sidecar check compares exact bytes-as-text.
+            cand_lrc = (raw_lrc or "").replace("\r\n", "\n").replace("\r", "\n").strip()
             if (cand_lrc and len(cand_lrc.encode("utf-8")) <= BROWSER_LRC_MAX_BYTES
                     and not bjob.spec.get("instrumental") and audio.parse_lrc(cand_lrc)):
                 lrc = cand_lrc
