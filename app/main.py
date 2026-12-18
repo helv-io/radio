@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, browser_worker, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -74,16 +74,8 @@ def readable(user: str, tid: str) -> dict:
 
 def node_label(name: str) -> str:
     """The name a worker reports for itself (RADIO_NODE on its host); the configured name until it has."""
-    if not name:
-        return name
     c = scheduler.cluster
-    if name.startswith("browser:"):
-        if c:
-            for bw in c.browser_workers.values():
-                if bw.name == name:
-                    return bw.label
-        return "Browser (WebGPU)"
-    return c.registry.label(name) if c else name
+    return c.registry.label(name) if c and name else name
 
 
 def node_text(text: str) -> str:
@@ -134,7 +126,7 @@ def state(request: Request):
         "elapsed": round(time.time() - st.track_started, 3) if st.current and st.track_started else None,
         "mp3_bitrate": settings.mp3_bitrate,
         "making": [job_public(j) for j in st.inflight if j["epoch"] == st.epoch],
-        "nodes": [n.public() for n in cl().nodes] + [bw.public() for bw in cl().user_browser_workers(user)],
+        "nodes": [n.public() for n in cl().nodes],
         "version": __version__,
     }
 
@@ -154,224 +146,6 @@ def heartbeat(b: Beat, request: Request):
     if b.playing and not was:
         cl().kick()
     return {"ok": True, "upcoming": len(st.upcoming)}
-
-
-class BrowserWorkerRegister(BaseModel):
-    worker_id: str
-    label: str = "Browser (WebGPU)"
-    gpu: str = "WebGPU"
-    phase: str = "idle"
-    ready: bool = False
-    progress: float | None = None
-    capabilities: list[str] = ["render_audio"]
-    local_only: bool | None = None
-
-
-class BrowserWorkerHeartbeat(BaseModel):
-    worker_id: str
-    phase: str | None = None
-    ready: bool | None = None
-    progress: float | None = None
-    gpu: str | None = None
-    local_only: bool | None = None
-
-
-class BrowserWorkerClaim(BaseModel):
-    worker_id: str
-    supports_compose: bool = False
-    supports_art: bool = False
-    supports_align: bool = False
-    local_only: bool | None = None
-
-
-class BrowserWorkerComposed(BaseModel):
-    worker_id: str
-    content: str = ""
-    model: str = ""
-    fallback: bool = False
-    supports_art: bool = True
-    supports_align: bool = True
-
-
-class BrowserWorkerFail(BaseModel):
-    worker_id: str
-    error: str = ""
-
-
-@app.post("/api/browser-worker/register")
-def browser_worker_register(b: BrowserWorkerRegister, request: Request):
-    user = user_of(request)
-    try:
-        bw = cl().register_browser_worker(
-            user, b.worker_id, label=b.label, gpu=b.gpu, phase=b.phase, ready=b.ready,
-            progress=b.progress, capabilities=b.capabilities, local_only=b.local_only,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True, "worker": bw.public(), "ttl": browser_worker.BROWSER_WORKER_TTL}
-
-
-@app.post("/api/browser-worker/heartbeat")
-def browser_worker_heartbeat(b: BrowserWorkerHeartbeat, request: Request):
-    user = user_of(request)
-    try:
-        bw = cl().heartbeat_browser_worker(
-            user, b.worker_id, phase=b.phase, ready=b.ready, progress=b.progress, gpu=b.gpu,
-            local_only=b.local_only,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except KeyError as e:
-        raise HTTPException(404, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True, "worker": bw.public(), "ttl": browser_worker.BROWSER_WORKER_TTL}
-
-
-@app.post("/api/browser-worker/unregister")
-async def browser_worker_unregister(request: Request):
-    user = user_of(request)
-    raw = await request.body()
-    worker_id = ""
-    if raw:
-        try:
-            data = json.loads(raw.decode("utf-8"))
-            if isinstance(data, dict):
-                worker_id = str(data.get("worker_id") or "")
-        except Exception:
-            pass
-    if not worker_id:
-        worker_id = request.query_params.get("worker_id") or ""
-    try:
-        removed = cl().unregister_browser_worker(user, worker_id)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True, "removed": removed}
-
-
-@app.post("/api/browser-worker/claim")
-async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
-    user = user_of(request)
-    try:
-        job = await cl().claim_browser_job(
-            user, b.worker_id, supports_compose=b.supports_compose, supports_art=b.supports_art,
-            supports_align=b.supports_align, local_only=b.local_only,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except KeyError as e:
-        raise HTTPException(404, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"job": job}
-
-
-@app.post("/api/browser-worker/jobs/{job_id}/composed")
-async def browser_worker_composed(job_id: str, b: BrowserWorkerComposed, request: Request):
-    user = user_of(request)
-    try:
-        job = await cl().submit_browser_composed(
-            user, b.worker_id, job_id, content=b.content, model=b.model,
-            fallback=b.fallback, supports_art=b.supports_art, supports_align=b.supports_align,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except KeyError as e:
-        raise HTTPException(404, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True, "job": job}
-
-
-def _opt_float(raw: str | None) -> float | None:
-    if raw is None or raw == "":
-        return None
-    try:
-        return float(raw)
-    except ValueError:
-        return None
-
-
-@app.post("/api/browser-worker/jobs/{job_id}/upload")
-async def browser_worker_upload(
-    job_id: str,
-    request: Request,
-    worker_id: str = Query(""),
-    gen_seconds: float | None = Query(None),
-    model: str = Query(""),
-    art_seconds: float | None = Query(None),
-    art_model: str = Query(""),
-    align_seconds: float | None = Query(None),
-    align_model: str = Query(""),
-):
-    user = user_of(request)
-    clen = request.headers.get("content-length")
-    if clen and clen.isdigit() and int(clen) > browser_worker.BROWSER_JOB_MAX_BYTES:
-        raise HTTPException(413, "Audio upload too large")
-    raw = await request.body()
-    if len(raw) > browser_worker.BROWSER_JOB_MAX_BYTES:
-        raise HTTPException(413, "Audio upload too large")
-    ctype = request.headers.get("content-type") or ""
-    raw_audio = raw
-    raw_cover: bytes | None = None
-    raw_lrc = ""
-    if ctype.lower().startswith("multipart/form-data"):
-        try:
-            fields, files = browser_worker.parse_multipart(ctype, raw)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        worker_id = fields.get("worker_id") or worker_id
-        raw_audio = files.get("audio") or b""
-        raw_cover = files.get("cover") or None
-        if "lrc" in fields:
-            raw_lrc = fields.get("lrc") or ""
-        elif "lrc" in files:
-            raw_lrc = files["lrc"].decode("utf-8", errors="replace")
-        if gen_seconds is None:
-            gen_seconds = _opt_float(fields.get("gen_seconds"))
-        if not model:
-            model = fields.get("model") or ""
-        if art_seconds is None:
-            art_seconds = _opt_float(fields.get("art_seconds"))
-        if not art_model:
-            art_model = fields.get("art_model") or ""
-        if align_seconds is None:
-            align_seconds = _opt_float(fields.get("align_seconds"))
-        if not align_model:
-            align_model = fields.get("align_model") or ""
-    if not worker_id:
-        raise HTTPException(400, "Missing worker_id")
-    try:
-        tid, title = await cl().complete_browser_job(
-            user, worker_id, job_id, raw_audio, gen_seconds=gen_seconds, model=model,
-            raw_cover=raw_cover, art_seconds=art_seconds, art_model=art_model,
-            raw_lrc=raw_lrc, align_seconds=align_seconds, align_model=align_model,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except KeyError as e:
-        raise HTTPException(404, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True, "track_id": tid, "title": title}
-
-
-@app.post("/api/browser-worker/jobs/{job_id}/fail")
-def browser_worker_fail(job_id: str, b: BrowserWorkerFail, request: Request):
-    user = user_of(request)
-    try:
-        cl().fail_browser_job(user, b.worker_id, job_id, b.error)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except KeyError as e:
-        raise HTTPException(404, str(e))
-    except PermissionError as e:
-        raise HTTPException(403, str(e))
-    return {"ok": True}
 
 
 @app.post("/api/next")

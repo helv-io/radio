@@ -172,7 +172,7 @@ def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes, lrc_text: str | None 
         "RADIO_NODE": t.get("node") or "",
         "RADIO_COMPOSER": t.get("composer") or "",
         "SEED": str(t.get("seed") or ""),
-        "ENGINE": t.get("engine") or "ACE Music V1 Flash",
+        "ENGINE": "ACE Music V1 Flash",
         "COVER_PROMPT": t.get("cover_prompt") or "",
         "COVER_ENGINE": t.get("cover_engine") or "",
     }

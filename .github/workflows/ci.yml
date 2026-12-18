@@ -27,8 +27,6 @@ jobs:
         run: python tools/smoke_test.py
       - name: Filenames test (safe charset, per-author uniqueness, backfill)
         run: python tools/filenames_test.py
-      - name: Browser worker test (WebGPU pull worker, WAV upload, TTL, auth)
-        run: python tools/browser_worker_test.py
       - name: API test (library, delete, settings, song brief)
         run: python tools/api_test.py
       - name: Capability scheduler test (registry, parallel art + audio, embeddings, degradation)
@@ -42,7 +40,7 @@ jobs:
       - name: Sign in with another device (QR pairing)
         run: python tools/pair_test.py
       - name: JavaScript syntax
-        run: node --check app/static/app.js && node --check app/static/tv.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js && node --check app/static/login.js && node --check app/static/browser-worker.js
+        run: node --check app/static/app.js && node --check app/static/tv.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js && node --check app/static/login.js
 
   docker:
     runs-on: ubuntu-latest

@@ -57,7 +57,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.25.2">
+<link rel="stylesheet" href="/static/app.css?v=0.26.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -126,10 +126,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 4h19A1.5 1.5 0 0 1 23 5.5v11a1.5 1.5 0 0 1-1.5 1.5h-4.6a7 7 0 0 0-.6-2h4.7a.5.5 0 0 0 .5-.5v-10a.5.5 0 0 0-.5-.5h-18a.5.5 0 0 0-.5.5v10a.5.5 0 0 0 .5.5h4.7a7 7 0 0 0-.6 2H2.5A1.5 1.5 0 0 1 1 16.5v-11A1.5 1.5 0 0 1 2.5 4z"/><path d="M1 18.5A4.5 4.5 0 0 1 5.5 23H1z"/><path d="M1 14.6a8.4 8.4 0 0 1 8.4 8.4H7.2A6.2 6.2 0 0 0 1 16.8z"/><path d="M1 10.7A12.3 12.3 0 0 1 13.3 23h-2.2A10.1 10.1 0 0 0 1 12.9z"/></svg>Cast</button>
       </div>
       <button type="button" id="status" class="status" aria-disabled="true"></button>
-      <div id="studio-offline" class="studio-offline" hidden>
-        <span id="studio-offline-text"></span>
-        <button type="button" id="studio-offline-bw" class="pill share-pill" hidden>Use this browser</button>
-      </div>
     </div>
   </section>
 
@@ -300,31 +296,6 @@
         <div id="vibe-instruments" class="chips"></div>
         <form id="instrument-form" class="genre-custom"><input id="instrument-custom" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Or something else you love"></form>
       </div>
-      <div class="ask" id="browser-worker-ask">
-        <div class="bw-title-row">
-          <h3>Browser worker</h3>
-          <div class="bw-title-actions">
-            <span id="bw-status" class="bw-status">Off</span>
-            <button type="button" id="bw-toggle" class="pill share-pill ticket-new">Enable</button>
-          </div>
-        </div>
-        <div id="bw-progress" class="bw-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span></span></div>
-        <label id="bw-local" class="bw-model-label bw-local" hidden><input type="checkbox" id="bw-local-toggle"><span>100% Local</span></label>
-        <div id="bw-storage" class="bw-card" hidden>
-          <div class="bw-storage-head">
-            <span id="bw-storage-text" class="bw-meta">0 B cached</span>
-            <button type="button" id="bw-persist" class="pill share-pill bw-btn-sm" hidden>Keep cached</button>
-            <span id="bw-persisted-tag" class="bw-meta" hidden>Persisted</span>
-          </div>
-          <div id="bw-storage-bar" class="bw-bar"><span></span></div>
-          <div class="bw-storage-actions">
-            <button type="button" id="bw-dl-all" class="pill share-pill bw-btn-sm">Download all</button>
-            <button type="button" id="bw-del-all" class="pill share-pill bw-btn-sm">Delete all</button>
-          </div>
-        </div>
-        <div id="bw-models" class="bw-models" hidden></div>
-        <p id="bw-note" class="bw-note" hidden></p>
-      </div>
       <div class="ask" id="ticket-ask">
         <h3>Ticket for a free song</h3>
         <p>Give someone one song of their own, no account needed. The link works once and lasts 3 days, and their song lands in Guest songs in everyone's Library.</p>
@@ -355,8 +326,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.25.2" defer></script>
-<script src="/static/tv.js?v=0.25.2" defer></script>
+<script src="/static/app.js?v=0.26.0" defer></script>
+<script src="/static/tv.js?v=0.26.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

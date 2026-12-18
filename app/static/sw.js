@@ -1,7 +1,7 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v24";
+const VERSION = "radio-v25";
 // index.html loads app.css, app.js and tv.js with ?v=<release>, so a page and its scripts always come from one release.
-const ASSET_V = "?v=0.25.2";
+const ASSET_V = "?v=0.26.0";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;
@@ -71,7 +71,7 @@ self.addEventListener("fetch", e => {
   if (/^\/media\/.+\.png$/.test(url.pathname)) return e.respondWith(staleWhileRevalidate(e.request));
   if (e.request.mode === "navigate" || url.pathname === "/") return e.respondWith(shellFirstNetwork(e.request));
   // App code is network first, so new HTML never runs with a stale stylesheet or script.
-  if (/^\/static\/(app\.css|app\.js|dev\.js|browser-worker\.js)$/.test(url.pathname) || url.pathname === "/manifest.webmanifest") return e.respondWith(shellFirstNetwork(e.request));
+  if (/^\/static\/(app\.css|app\.js|dev\.js)$/.test(url.pathname) || url.pathname === "/manifest.webmanifest") return e.respondWith(shellFirstNetwork(e.request));
   if (url.pathname.startsWith("/static/")) return e.respondWith(staleWhileRevalidate(e.request));
 });
 
