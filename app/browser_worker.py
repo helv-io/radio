@@ -117,6 +117,7 @@ class BrowserWorker:
     last_job: dict = field(default_factory=dict)
     current_job: str | None = None
     capabilities: list[str] = field(default_factory=lambda: ["render_audio"])
+    local_only: bool = False
 
     @property
     def name(self) -> str:
@@ -148,6 +149,7 @@ class BrowserWorker:
             "lent": False,
             "ready": self.ready,
             "progress": self.progress,
+            "local_only": self.local_only,
         }
 
 

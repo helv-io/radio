@@ -194,6 +194,10 @@ class Cluster:
             return bool(self.browser_workers)
         return any(bw.user == user for bw in self.browser_workers.values())
 
+    def user_local_only(self, user: str) -> bool:
+        """True while this listener has a live browser worker with 100% Local on: no cluster worker gets their songs."""
+        return any(bw.local_only for bw in self.user_browser_workers(user))
+
     def pool_online(self, user: str | None = None) -> bool:
         """New songs need a render_audio worker; compose, art, lyrics and embed only make them better."""
         return self.registry.online("render_audio") or self.has_browser_worker(user)
@@ -243,8 +247,9 @@ class Cluster:
                         spec["epoch"] = st.epoch
                         res = rec["result"]
                         raw, cover, lrc = await self.collect(node, spec, res)
-                        cover = await self.paint(spec) if (tuning.get("art") and not cover) else cover
-                        lrc = lrc or await self.align(spec, raw, st.user)
+                        local = self.user_local_only(st.user)
+                        cover = await self.paint(spec) if (tuning.get("art") and not cover and not local) else cover
+                        lrc = lrc or (None if local else await self.align(spec, raw, st.user))
                         await self.finish(st, spec, res, raw, node, cover, lrc)
                         log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
                     finally:
@@ -306,7 +311,8 @@ class Cluster:
         if not http_online:
             return
         want = [st for st in self.stations.values()
-                if st.active() and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
+                if st.active() and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until
+                and not self.user_local_only(st.user)]
         want.sort(key=lambda s: (s.ahead(), s.last_seen))
         for st in want:
             node = self.pick_node()
@@ -818,6 +824,8 @@ class Cluster:
     def begin_render(self, user: str, spec: dict) -> str:
         """Take a free render_audio worker the way the scheduler does (available()) and record one already-planned
         song. The song is filed in that listener's library and does not cut into the one that is playing."""
+        if self.user_local_only(user):
+            raise StudioBusy()
         node = self.pick_node()
         if not node:
             raise StudioBusy()
@@ -862,7 +870,8 @@ class Cluster:
     # ---------- opt-in WebGPU browser workers (pull-based render_audio) ----------
     def register_browser_worker(self, user: str, worker_id: str, label: str = "", gpu: str = "",
                                 phase: str = "idle", ready: bool = False, progress: float | None = None,
-                                capabilities: list[str] | None = None) -> BrowserWorker:
+                                capabilities: list[str] | None = None,
+                                local_only: bool | None = None) -> BrowserWorker:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         existing = self.browser_workers.get(wid)
@@ -881,12 +890,14 @@ class Cluster:
             existing.progress = progress
             existing.capabilities = caps
             existing.last_seen = now
+            if local_only is not None:
+                existing.local_only = bool(local_only)
             bw = existing
         else:
             bw = BrowserWorker(
                 id=wid, user=user, label_text=lbl, gpu=gpu_txt,
                 phase=clean_phase(phase, "idle"), ready=bool(ready), progress=progress,
-                last_seen=now, capabilities=caps,
+                last_seen=now, capabilities=caps, local_only=bool(local_only),
             )
             self.browser_workers[wid] = bw
             log.info("browser worker %s registered for %s (%s) [%s]", bw.name, user, gpu_txt, ",".join(caps))
@@ -897,7 +908,7 @@ class Cluster:
 
     def heartbeat_browser_worker(self, user: str, worker_id: str, phase: str | None = None,
                                  ready: bool | None = None, progress: float | None = None,
-                                 gpu: str | None = None) -> BrowserWorker:
+                                 gpu: str | None = None, local_only: bool | None = None) -> BrowserWorker:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         bw = self.browser_workers.get(wid)
@@ -914,6 +925,8 @@ class Cluster:
             bw.progress = progress
         if gpu:
             bw.gpu = " ".join(gpu.split())[:80]
+        if local_only is not None:
+            bw.local_only = bool(local_only)
         return bw
 
     def unregister_browser_worker(self, user: str, worker_id: str) -> bool:
@@ -931,7 +944,7 @@ class Cluster:
 
     async def claim_browser_job(self, user: str, worker_id: str,
                                 supports_compose: bool = False, supports_art: bool = False,
-                                supports_align: bool = False) -> dict | None:
+                                supports_align: bool = False, local_only: bool | None = None) -> dict | None:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         bw = self.browser_workers.get(wid)
@@ -941,14 +954,17 @@ class Cluster:
             raise PermissionError("Browser worker belongs to another user")
         bw.last_seen = time.time()
         bw.ready = True
+        if local_only is not None:
+            bw.local_only = bool(local_only)
+        local = bool(bw.local_only)
         if bw.current_job and bw.current_job in self.browser_jobs:
             return self.browser_jobs[bw.current_job].payload()
         bw.current_job = None
         st = self.station(user)
         if not st.active() or st.ahead() >= tuning.get("buffer") + 1 or time.time() <= st.backoff_until:
             return None
-        # Let a free primary studio worker take the song if one is online and idle.
-        if self.pick_node() is not None:
+        # Let a free primary studio worker take the song if one is online and idle (never in 100% Local).
+        if not local and self.pick_node() is not None:
             return None
         job_id = uuid.uuid4().hex[:12]
         s = db.user_settings(st.user)
@@ -969,7 +985,7 @@ class Cluster:
         try:
             has_queued = bool(st.prompts and st.prompts[0]["epoch"] == st.epoch)
             # Stage 1 (browser Maestro): when server Maestro is offline and no spec is queued yet.
-            if supports_compose and not has_queued and self.composer_node() is None:
+            if supports_compose and not has_queued and (local or self.composer_node() is None):
                 msgs = maestro.browser_messages(st.user, s)
                 bjob = BrowserJob(
                     id=job_id, worker_id=wid, user=user, epoch=st.epoch, started=time.time(),
@@ -980,7 +996,13 @@ class Cluster:
                 self.browser_jobs[job_id] = bjob
                 return bjob.payload()
 
-            spec = await self.spec_for(st)
+            if local and not has_queued:
+                # 100% Local with Stage 1 off: a local stand-in plan, never the cluster composer.
+                spec = (await self.dedupe_titles(st.user, maestro.fallback(s, 1), None))[0]
+                spec["epoch"] = st.epoch
+                spec["composer"] = "fallback"
+            else:
+                spec = await self.spec_for(st)
             if wid not in self.browser_workers:
                 if inflight in st.inflight:
                     st.inflight.remove(inflight)
@@ -990,7 +1012,7 @@ class Cluster:
             seed = tuning.pick_seed()
             song_sec = int(tuning.get("song_seconds"))
             duration = min(240, song_sec) if song_sec > 0 else 60
-            need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+            need_art = bool(supports_art and tuning.get("art") and (local or self.registry.route("render_art") is None))
             need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
             art_prompt = art.prompt(spec, spec.get("art", ""))
             art_seed = tuning.pick_seed()
@@ -1030,6 +1052,9 @@ class Cluster:
             return bjob.payload()
         bw = self.browser_workers.get(wid) or BrowserWorker(id=wid, user=user)
         bw.last_seen = time.time()
+        local = bool(bw.local_only)
+        if fallback and local:
+            raise ValueError("Stage 1 failed in 100% Local mode")
         st = self.station(user)
         s = db.user_settings(user)
         if fallback:
@@ -1061,7 +1086,7 @@ class Cluster:
         seed = tuning.pick_seed()
         song_sec = int(tuning.get("song_seconds"))
         duration = min(240, song_sec) if song_sec > 0 else 60
-        need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+        need_art = bool(supports_art and tuning.get("art") and (local or self.registry.route("render_art") is None))
         need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
         art_prompt = art.prompt(spec, spec.get("art", ""))
         art_seed = tuning.pick_seed()
@@ -1106,6 +1131,7 @@ class Cluster:
         bw.last_seen = time.time()
         bw.current_job = None
         bw.phase = "idle"
+        local = bool(bw.local_only) or self.user_local_only(user)
         st = self.station(user)
         bjob.inflight["stage"] = "finishing"
         t0 = bjob.started
@@ -1130,7 +1156,7 @@ class Cluster:
                         log.warning("browser cover from %s unusable, falling back: %s", bw.name, e)
                 else:
                     log.warning("browser cover from %s exceeded max size, falling back", bw.name)
-            if cover is None:
+            if cover is None and not local:
                 art_w = self.registry.route("render_art") if tuning.get("art") else None
                 cover = await self.paint(bjob.spec, art_w) if art_w else None
             lrc, aligner, align_dur = None, None, None
@@ -1140,7 +1166,7 @@ class Cluster:
                 lrc = cand_lrc
                 aligner = bw.name
                 align_dur = round(align_seconds, 1) if align_seconds is not None else None
-            else:
+            elif not local:
                 t_align = time.time()
                 lrc, aligner = await self.align(bjob.spec, raw_flac, st.user, with_worker=True)
                 align_dur = round(time.time() - t_align, 1) if lrc else None

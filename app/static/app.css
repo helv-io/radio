@@ -691,6 +691,8 @@ html[data-ui=tv] #settings-open{display:none!important}
 .bw-model-actions{display:flex;align-items:center;gap:6px}
 .bw-btn-sm{padding:4px 11px;font-size:12px}
 .bw-btn-confirm{color:var(--coral-ink,var(--coral));border-color:var(--coral)}
+.bw-local{margin:0 0 10px}
+.bw-local[hidden]{display:none}
 .bw-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 .bw-note[hidden]{display:none}
 #bw-toggle:disabled,.bw-btn-sm:disabled{opacity:.5;cursor:not-allowed}

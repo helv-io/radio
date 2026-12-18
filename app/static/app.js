@@ -1967,6 +1967,7 @@ function fitTitle() {
 // ---------- opt-in WebGPU Browser Worker & Model Management ----------
 const BW_PREF_KEY = "radio-browser-worker";
 const BW_STAGES_KEY = "radio-browser-worker-stages";
+const BW_LOCAL_KEY = "radio-browser-worker-local-only";
 const BW_MODEL_META = [
   { key: "text", title: "Maestro · Text", approx: "~2.5 GB", required: false },
   { key: "audio", title: "ACE-Step · Audio", approx: "~10.8 GB", required: true },
@@ -2013,6 +2014,17 @@ function getBwStages() {
   }
 }
 
+function getBwLocalOnly() {
+  try { return localStorage.getItem(BW_LOCAL_KEY) === "1"; } catch { return false; }
+}
+
+function setBwLocalOnly(on) {
+  try { localStorage.setItem(BW_LOCAL_KEY, on ? "1" : "0"); } catch {}
+  if (on) setBwStages({ text: true, audio: true, art: true, align: true });
+  if (BW.instance && BW.instance.setLocalOnly) BW.instance.setLocalOnly(on);
+  paintBrowserWorkerUi();
+}
+
 function setBwStages(next) {
   const clean = { text: next.text !== false, audio: true, art: next.art !== false, align: next.align !== false };
   try { localStorage.setItem(BW_STAGES_KEY, JSON.stringify(clean)); } catch {}
@@ -2049,6 +2061,7 @@ async function ensureBwModule() {
   if (!BW.instance) {
     BW.instance = BW.mod.createBrowserWorker({
       getStages: getBwStages,
+      getLocalOnly: getBwLocalOnly,
       onStatus: (st) => {
         BW.state = st;
         paintBrowserWorkerUi();
@@ -2084,7 +2097,7 @@ function renderStudioOffline(st) {
 function paintStorageUi() {
   const box = $("#bw-storage");
   if (!box) return;
-  if (!BW.supported) { box.hidden = true; return; }
+  if (!BW.supported) { box.hidden = true; const lr = $("#bw-local"); if (lr) lr.hidden = true; return; }
   box.hidden = false;
   const info = BW.storage;
   const textEl = $("#bw-storage-text");
@@ -2127,6 +2140,12 @@ function paintModelsUi() {
   if (!list) return;
   if (!BW.supported) { list.hidden = true; return; }
   list.hidden = false;
+  const localRow = $("#bw-local");
+  if (localRow) {
+    localRow.hidden = false;
+    const localCb = $("#bw-local-toggle");
+    if (localCb) localCb.checked = getBwLocalOnly();
+  }
   const stages = getBwStages();
   const storageModels = (BW.storage && BW.storage.models) || {};
   list.replaceChildren();
@@ -2375,6 +2394,8 @@ async function toggleBrowserWorker() {
     const inst = await ensureBwModule();
     inst.downloadAll();
   };
+  const localCb = $("#bw-local-toggle");
+  if (localCb) localCb.onchange = () => { clearConfirm(); setBwLocalOnly(localCb.checked); };
   const delAll = $("#bw-del-all");
   if (delAll) delAll.onclick = async () => {
     if (BW.confirmDelete !== "__all__") { armConfirm("__all__"); return; }

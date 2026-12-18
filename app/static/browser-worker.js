@@ -585,7 +585,7 @@ function makeSpeedMeter() {
   };
 }
 
-export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackReady, getStages } = {}) {
+export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackReady, getStages, getLocalOnly } = {}) {
   let running = false;
   let registered = false;
   let unloaded = false;
@@ -603,6 +603,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
   let stages = typeof getStages === "function"
     ? { ...getStages() }
     : { text: true, audio: true, art: true, align: true };
+  let localOnly = typeof getLocalOnly === "function" ? !!getLocalOnly() : false;
   let state = { phase: "idle", label: "Off", progress: null, error: "", ready: false };
   const modelState = {
     text: blankModelRuntime(),
@@ -629,10 +630,24 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
 
   function activeCaps() {
     const caps = ["render_audio"];
-    if (stages.text && !textOomDisabled) caps.push("compose");
+    if (stages.text && (localOnly || !textOomDisabled)) caps.push("compose");
     if (stages.art) caps.push("render_art");
-    if (stages.align && !alignOomDisabled) caps.push("align_lyrics");
+    if (stages.align && (localOnly || !alignOomDisabled)) caps.push("align_lyrics");
     return caps;
+  }
+
+  function syncRegistration() {
+    if (!running || !registered || !workerId) return;
+    postJson("/api/browser-worker/register", {
+      worker_id: workerId,
+      label: "Browser (WebGPU)",
+      gpu: gpuName,
+      phase: state.phase === "ready" ? "idle" : state.phase,
+      ready: state.ready,
+      progress: state.progress,
+      capabilities: activeCaps(),
+      local_only: localOnly,
+    }).catch(() => {});
   }
 
   async function disposeActive() {
@@ -676,6 +691,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         ready: state.ready,
         progress: state.progress,
         gpu: gpuName,
+        local_only: localOnly,
       });
     } catch (e) {
       if (running && String((e && e.message) || "").includes("404")) {
@@ -688,6 +704,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
             ready: state.ready,
             progress: state.progress,
             capabilities: activeCaps(),
+            local_only: localOnly,
           });
         } catch {}
       }
@@ -923,17 +940,12 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     };
     if (stages.text && !prevText) textOomDisabled = false;
     if (stages.align && !prevAlign) alignOomDisabled = false;
-    if (running && registered && workerId) {
-      postJson("/api/browser-worker/register", {
-        worker_id: workerId,
-        label: "Browser (WebGPU)",
-        gpu: gpuName,
-        phase: state.phase === "ready" ? "idle" : state.phase,
-        ready: state.ready,
-        progress: state.progress,
-        capabilities: activeCaps(),
-      }).catch(() => {});
-    }
+    syncRegistration();
+  }
+
+  function setLocalOnly(on) {
+    localOnly = !!on;
+    syncRegistration();
   }
 
   async function runStage1Compose(job) {
@@ -974,11 +986,12 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         speedBps: 0,
         error: oom ? "WebGPU OOM — skipped" : String((stageErr && stageErr.message) || stageErr).slice(0, 120),
       });
+      if (localOnly) throw stageErr;
       const fb = await postJson("/api/browser-worker/jobs/" + encodeURIComponent(job.id) + "/composed", {
         worker_id: workerId,
         fallback: true,
         supports_art: !!stages.art,
-        supports_align: !!(stages.align && !alignOomDisabled),
+        supports_align: !!(stages.align && (localOnly || !alignOomDisabled)),
       });
       return fb && fb.job ? fb.job : null;
     }
@@ -989,15 +1002,16 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         content,
         model: TEXT_ENGINE_LABEL,
         supports_art: !!stages.art,
-        supports_align: !!(stages.align && !alignOomDisabled),
+        supports_align: !!(stages.align && (localOnly || !alignOomDisabled)),
       });
       return resp && resp.job ? resp.job : null;
-    } catch {
+    } catch (composedErr) {
+      if (!running || localOnly) throw composedErr;
       const fb = await postJson("/api/browser-worker/jobs/" + encodeURIComponent(job.id) + "/composed", {
         worker_id: workerId,
         fallback: true,
         supports_art: !!stages.art,
-        supports_align: !!(stages.align && !alignOomDisabled),
+        supports_align: !!(stages.align && (localOnly || !alignOomDisabled)),
       });
       return fb && fb.job ? fb.job : null;
     }
@@ -1156,9 +1170,10 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     try {
       const data = await postJson("/api/browser-worker/claim", {
         worker_id: workerId,
-        supports_compose: !!(stages.text && !textOomDisabled),
+        supports_compose: !!(stages.text && (localOnly || !textOomDisabled)),
         supports_art: !!stages.art,
-        supports_align: !!(stages.align && !alignOomDisabled),
+        supports_align: !!(stages.align && (localOnly || !alignOomDisabled)),
+        local_only: localOnly,
       });
       job = data && data.job ? data.job : null;
     } catch (e) {
@@ -1196,7 +1211,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
       }
 
       let alignOut = null;
-      if (renderJob.need_align && stages.align && !alignOomDisabled && !renderJob.instrumental && (renderJob.lyrics || "").trim()) {
+      if (renderJob.need_align && stages.align && (localOnly || !alignOomDisabled) && !renderJob.instrumental && (renderJob.lyrics || "").trim()) {
         alignOut = await runStage4Align(renderJob, audioOut.rawAudio);
         if (!running) return;
       }
@@ -1209,6 +1224,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
       form.append("worker_id", workerId);
       form.append("gen_seconds", audioOut.genSeconds.toFixed(1));
       form.append("model", ENGINE_LABEL);
+      form.append("local_only", localOnly ? "1" : "0");
       form.append("audio", audioOut.wavBlob, "track.wav");
       if (artOut && artOut.coverBlob) {
         form.append("cover", artOut.coverBlob, "cover.png");
@@ -1281,6 +1297,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         phase: "idle",
         ready: true,
         capabilities: activeCaps(),
+        local_only: localOnly,
       });
       registered = true;
       bindUnload();
@@ -1324,6 +1341,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     getState: () => state,
     getModels: () => ({ ...modelState }),
     setStages,
+    setLocalOnly,
     downloadModel,
     cancelDownload,
     downloadAll,

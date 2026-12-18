@@ -57,7 +57,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.24.0">
+<link rel="stylesheet" href="/static/app.css?v=0.25.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -309,6 +309,7 @@
           </div>
         </div>
         <div id="bw-progress" class="bw-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span></span></div>
+        <label id="bw-local" class="bw-model-label bw-local" hidden><input type="checkbox" id="bw-local-toggle"><span>100% Local</span></label>
         <div id="bw-storage" class="bw-card" hidden>
           <div class="bw-storage-head">
             <span id="bw-storage-text" class="bw-meta">0 B cached</span>
@@ -354,8 +355,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.24.0" defer></script>
-<script src="/static/tv.js?v=0.24.0" defer></script>
+<script src="/static/app.js?v=0.25.0" defer></script>
+<script src="/static/tv.js?v=0.25.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

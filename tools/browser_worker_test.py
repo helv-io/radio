@@ -417,6 +417,219 @@ def run_all() -> None:
         assert sjob is not None and sjob["kind"] == "render" and sjob["title"] == "Precomposed Song"
         assert sjob["need_align"] is False  # instrumental track skips Stage 4
 
+        # 13. 100% Local: no cluster worker (compose, render_audio, render_art, align_lyrics) gets this listener's songs
+        calls = {"ask_maestro": 0, "paint": 0, "align": 0, "produce": 0}
+        orig = {k: getattr(c, k) for k in ("ask_maestro", "paint", "align", "produce")}
+
+        async def spy_ask_maestro(messages, n):
+            calls["ask_maestro"] += 1
+            raise RuntimeError("cluster compose must not be called")
+
+        async def spy_paint(spec, w=None):
+            calls["paint"] += 1
+            return None
+
+        async def spy_align(spec, raw, user, with_worker=False):
+            calls["align"] += 1
+            return (None, None) if with_worker else None
+
+        async def spy_produce(st_, lease, job):
+            calls["produce"] += 1
+            lease.release()
+
+        c.ask_maestro, c.paint, c.align, c.produce = spy_ask_maestro, spy_paint, spy_align, spy_produce
+        real_create_task = scheduler.asyncio.create_task
+
+        def sync_create_task(coro):
+            coro.close()   # record scheduling decisions without needing a running loop here
+            class _Done:
+                def add_done_callback(self, cb):
+                    pass
+
+                def cancel(self):
+                    pass
+            return _Done()
+
+        scheduler.asyncio.create_task = sync_create_task
+        try:
+            # Cluster workers for every capability online.
+            studio = c.nodes[0]
+            studio.healthy = True
+            studio.caps = {"render_audio", "compose", "render_art", "align_lyrics", "embed"}
+            studio.cooldown.clear()
+            assert c.pick_node() is not None and c.composer_node() is not None
+            assert c.registry.route("render_art") is not None and c.registry.route("align_lyrics") is not None
+
+            st.prompts.clear()
+            st.upcoming.clear()
+            st.inflight.clear()
+            st.backoff_until = 0
+            st.playing, st.last_seen = True, time.time()
+            r = client.post(
+                "/api/browser-worker/register",
+                json={"worker_id": "bw_alice_local", "capabilities": ["compose", "render_audio", "render_art", "align_lyrics"],
+                      "local_only": True},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 200 and r.json()["worker"]["local_only"] is True
+            s_alice = client.get("/api/state", headers=_headers("alice")).json()
+            assert any(n.get("kind") == "browser" and n.get("local_only") is True for n in s_alice["nodes"])
+
+            # Station loop skips alice even though the cluster render worker is free.
+            c.schedule()
+            assert calls["produce"] == 0, "cluster render dispatched for a 100% Local listener"
+            assert not st.inflight
+
+            # Other listeners are unaffected: bob's station is still scheduled on the cluster.
+            client.post("/api/heartbeat", json={"playing": True}, headers=_headers("bob"))
+            stb = c.station("bob")
+            stb.playing, stb.last_seen = True, time.time()
+            c.schedule()
+            assert stb.inflight and not stb.inflight[-1].get("browser_job_id"), "bob should still be scheduled on the cluster"
+            stb.inflight.clear()
+            stb.playing = False
+            studio.inflight.clear()
+            calls["produce"] = 0
+
+            # Claim hands alice a full local compose job although the cluster composer is online.
+            r = client.post(
+                "/api/browser-worker/claim",
+                json={"worker_id": "bw_alice_local", "supports_compose": True, "supports_art": True,
+                      "supports_align": True, "local_only": True},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 200, r.text
+            lj = r.json()["job"]
+            assert lj is not None and lj["kind"] == "compose", lj
+            assert calls["ask_maestro"] == 0
+
+            # Stage 1 failure with fallback=True is rejected, never handed to the cluster composer.
+            r = client.post(
+                f"/api/browser-worker/jobs/{lj['id']}/composed",
+                json={"worker_id": "bw_alice_local", "fallback": True, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 400, r.text
+            assert calls["ask_maestro"] == 0
+            r = client.post(
+                f"/api/browser-worker/jobs/{lj['id']}/fail",
+                json={"worker_id": "bw_alice_local", "error": "Stage 1 failed"},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 200
+            assert not st.inflight
+
+            # Compose locally, then render: browser is asked for art even though a cluster art worker is online.
+            st.prompts.clear()
+            st.backoff_until = 0
+            r = client.post(
+                "/api/browser-worker/claim",
+                json={"worker_id": "bw_alice_local", "supports_compose": True, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            lj = r.json()["job"]
+            assert lj is not None and lj["kind"] == "compose"
+            r = client.post(
+                f"/api/browser-worker/jobs/{lj['id']}/composed",
+                json={"worker_id": "bw_alice_local", "content": raw_llm, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 200, r.text
+            rj = r.json()["job"]
+            assert rj["kind"] == "render" and rj["need_art"] is True and rj["need_align"] is True
+
+            # Upload without cover/LRC: no cluster paint or align; procedural cover, unsynced lyrics.
+            mp_local, mp_local_ct = encode_multipart(
+                fields={"worker_id": "bw_alice_local", "gen_seconds": "8.0", "local_only": "1"},
+                files={"audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.0))},
+            )
+            r = client.post(
+                f"/api/browser-worker/jobs/{rj['id']}/upload",
+                content=mp_local,
+                headers={**_headers("alice"), "Content-Type": mp_local_ct},
+            )
+            assert r.status_code == 200, r.text
+            t_local = db.track(r.json()["track_id"])
+            assert t_local is not None and t_local["node"].startswith("browser:")
+            p_local = audio.track_paths("alice", t_local["id"], t_local["filename"])
+            assert p_local["cover"].is_file()
+            assert not p_local["flac"].with_suffix(".lrc").exists()
+            assert calls["paint"] == 0 and calls["align"] == 0 and calls["ask_maestro"] == 0
+
+            # Uploaded browser art + LRC are kept as-is.
+            st.upcoming.clear()
+            st.backoff_until = 0
+            r = client.post(
+                "/api/browser-worker/claim",
+                json={"worker_id": "bw_alice_local", "supports_compose": True, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            lj2 = r.json()["job"]
+            assert lj2 is not None and lj2["kind"] == "compose"
+            r = client.post(
+                f"/api/browser-worker/jobs/{lj2['id']}/composed",
+                json={"worker_id": "bw_alice_local", "content": raw_llm, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            rj2 = r.json()["job"]
+            mp_full, mp_full_ct = encode_multipart(
+                fields={"worker_id": "bw_alice_local", "lrc": sample_lrc, "align_model": browser_worker.BROWSER_ALIGN_ENGINE},
+                files={
+                    "audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.0)),
+                    "cover": ("cover.png", "image/png", make_test_png(256)),
+                },
+            )
+            r = client.post(
+                f"/api/browser-worker/jobs/{rj2['id']}/upload",
+                content=mp_full,
+                headers={**_headers("alice"), "Content-Type": mp_full_ct},
+            )
+            assert r.status_code == 200, r.text
+            t_full = db.track(r.json()["track_id"])
+            p_full = audio.track_paths("alice", t_full["id"], t_full["filename"])
+            assert p_full["flac"].with_suffix(".lrc").is_file()
+            assert FLAC(p_full["flac"]).get("COVER_ENGINE") == [browser_worker.BROWSER_ART_ENGINE]
+            assert calls["paint"] == 0 and calls["align"] == 0
+
+            # 100% Local with Stage 1 off: local stand-in plan, never the cluster composer.
+            st.prompts.clear()
+            st.upcoming.clear()
+            st.backoff_until = 0
+            r = client.post(
+                "/api/browser-worker/claim",
+                json={"worker_id": "bw_alice_local", "supports_compose": False, "supports_art": True, "supports_align": True},
+                headers=_headers("alice"),
+            )
+            lj3 = r.json()["job"]
+            assert lj3 is not None and lj3["kind"] == "render", lj3
+            assert calls["ask_maestro"] == 0
+            client.post(
+                f"/api/browser-worker/jobs/{lj3['id']}/fail",
+                json={"worker_id": "bw_alice_local", "error": "test cleanup"},
+                headers=_headers("alice"),
+            )
+
+            # Turning 100% Local off (heartbeat) restores normal cluster priority.
+            r = client.post(
+                "/api/browser-worker/heartbeat",
+                json={"worker_id": "bw_alice_local", "local_only": False},
+                headers=_headers("alice"),
+            )
+            assert r.status_code == 200 and r.json()["worker"]["local_only"] is False
+            assert not c.user_local_only("alice")
+            st.backoff_until = 0
+            r = client.post("/api/browser-worker/claim", json={"worker_id": "bw_alice_local"}, headers=_headers("alice"))
+            assert r.status_code == 200 and r.json()["job"] is None, "browser should defer to the online studio again"
+            client.post("/api/browser-worker/unregister", json={"worker_id": "bw_alice_local"}, headers=_headers("alice"))
+            studio.healthy = False
+            st.prompts.clear()
+            st.inflight.clear()
+            st.upcoming.clear()
+        finally:
+            scheduler.asyncio.create_task = real_create_task
+            for k, v in orig.items():
+                setattr(c, k, v)
+
     print("browser_worker ok")
 
 

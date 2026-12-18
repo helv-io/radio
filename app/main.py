@@ -164,6 +164,7 @@ class BrowserWorkerRegister(BaseModel):
     ready: bool = False
     progress: float | None = None
     capabilities: list[str] = ["render_audio"]
+    local_only: bool | None = None
 
 
 class BrowserWorkerHeartbeat(BaseModel):
@@ -172,6 +173,7 @@ class BrowserWorkerHeartbeat(BaseModel):
     ready: bool | None = None
     progress: float | None = None
     gpu: str | None = None
+    local_only: bool | None = None
 
 
 class BrowserWorkerClaim(BaseModel):
@@ -179,6 +181,7 @@ class BrowserWorkerClaim(BaseModel):
     supports_compose: bool = False
     supports_art: bool = False
     supports_align: bool = False
+    local_only: bool | None = None
 
 
 class BrowserWorkerComposed(BaseModel):
@@ -201,7 +204,7 @@ def browser_worker_register(b: BrowserWorkerRegister, request: Request):
     try:
         bw = cl().register_browser_worker(
             user, b.worker_id, label=b.label, gpu=b.gpu, phase=b.phase, ready=b.ready,
-            progress=b.progress, capabilities=b.capabilities,
+            progress=b.progress, capabilities=b.capabilities, local_only=b.local_only,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -216,6 +219,7 @@ def browser_worker_heartbeat(b: BrowserWorkerHeartbeat, request: Request):
     try:
         bw = cl().heartbeat_browser_worker(
             user, b.worker_id, phase=b.phase, ready=b.ready, progress=b.progress, gpu=b.gpu,
+            local_only=b.local_only,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -255,7 +259,7 @@ async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
     try:
         job = await cl().claim_browser_job(
             user, b.worker_id, supports_compose=b.supports_compose, supports_art=b.supports_art,
-            supports_align=b.supports_align,
+            supports_align=b.supports_align, local_only=b.local_only,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
