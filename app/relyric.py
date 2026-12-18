@@ -14,7 +14,7 @@ import time
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, SYLT, USLT, ID3NoHeaderError
 
-from .audio import lrc_path, parse_lrc, safe
+from .audio import lrc_path, parse_lrc, track_paths
 from .config import settings
 from .maestro import _split_line, is_tag, tidy_lyrics
 
@@ -43,10 +43,10 @@ def tidy_lrc(text: str) -> str:
     return "\n".join(out)
 
 
-def retag(user: str, tid: str, lyrics: str, instrumental: bool, lrc_text: str | None, lrc_changed: bool) -> list[str]:
-    d = settings.data / "tracks" / safe(user)
+def retag(user: str, tid: str, filename: str, lyrics: str, instrumental: bool, lrc_text: str | None, lrc_changed: bool) -> list[str]:
+    p = track_paths(user, tid, filename or None)
     done = []
-    flac, mp3 = d / f"{tid}.flac", d / f"{tid}.mp3"
+    flac, mp3 = p["flac"], p["mp3"]
     if flac.exists() and not instrumental:
         f = FLAC(flac)
         f["UNSYNCEDLYRICS"] = lyrics
@@ -82,13 +82,15 @@ def run(apply: bool, examples: int = 50) -> dict:
         con.backup(dst)
         dst.close()
         print(f"backup: {bak}")
-    rows = con.execute("SELECT id, user, lyrics, instrumental FROM tracks ORDER BY created").fetchall()
+    cols = {r[1] for r in con.execute("PRAGMA table_info(tracks)").fetchall()}
+    sel = "SELECT id, user, filename, lyrics, instrumental FROM tracks ORDER BY created" if "filename" in cols else "SELECT id, user, '' as filename, lyrics, instrumental FROM tracks ORDER BY created"
+    rows = con.execute(sel).fetchall()
     stats = {"scanned": len(rows), "lyrics_fixed": 0, "lrc_fixed": 0, "files_retagged": 0, "skipped_unsafe": [],
              "examples": []}
-    for tid, user, old, instrumental in rows:
+    for tid, user, filename, old, instrumental in rows:
         old = old or ""
         new = tidy_lyrics(old)
-        lp = lrc_path(user, tid)
+        lp = lrc_path(user, tid, filename or None)
         lrc_old = lp.read_text(encoding="utf-8") if lp.exists() else None
         lrc_new = tidy_lrc(lrc_old) if lrc_old else None
         if words(new) != words(old) or (lrc_old and words(lrc_new) != words(lrc_old)):
@@ -110,7 +112,7 @@ def run(apply: bool, examples: int = 50) -> dict:
         if lyr_changed:
             con.execute("UPDATE tracks SET lyrics=? WHERE id=?", (new, tid))
             con.commit()
-        stats["files_retagged"] += len(retag(user, tid, new, bool(instrumental), lrc_new, lrc_changed))
+        stats["files_retagged"] += len(retag(user, tid, filename, new, bool(instrumental), lrc_new, lrc_changed))
     con.close()
     return stats
 

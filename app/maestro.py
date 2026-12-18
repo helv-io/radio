@@ -326,7 +326,7 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
     if fresh:
         # A bench can try a newest ask without writing an event. Same line shape as a saved steer.
         steers = [{"value": fresh, "ts": time.time()}, *steers][:6]
-    recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 30", user)
+    recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 200", user)
     now = now or datetime.now(ZoneInfo(settings.tz))
     lines = [clock_line(user, now)]
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
@@ -367,7 +367,8 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
         lines.append("Just served, back-to-back (do NOT serve these same genres/moods again right now — "
                      "rotate to a different corner of their taste): " + "; ".join(served_bits) + ".")
     if recent:
-        lines.append("Already played, do not reuse these titles: " + "; ".join(x["title"] for x in recent))
+        titles_str = "; ".join(x["title"] for x in recent)[:3000]
+        lines.append("Already in this listener's library, NEVER reuse any of these titles (same names are forbidden per author): " + titles_str)
     if gs and s.get("mood"):
         lines.append("Genre and mood are both pinned: honor both in every song, and vary tempo, voice "
                      "and instrumentation from song to song.")

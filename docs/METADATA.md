@@ -1,6 +1,6 @@
 # Track metadata
 
-A finished song lives under `/data/tracks/<user>/` as `<id>.flac`, `<id>.mp3`, and `<id>.png`. Line-level timing, when it exists, is a sidecar `<id>.lrc` next to those files. The unsynced lyric text also stays in the `tracks.lyrics` column.
+A finished song lives under `/data/tracks/<user>/` as `<filename>.flac`, `<filename>.mp3`, and `<filename>.png`, where `<filename>` is a safe lowercase ASCII slug derived from the title and unique per author (`tracks.filename`). Line-level timing, when it exists, is a sidecar `<filename>.lrc` next to those files. The unsynced lyric text also stays in the `tracks.lyrics` column.
 
 The live GPU worker aligns the lines and returns the LRC with the render. This tree writes the sidecar and embeds the same timing (MP3 SYLT, FLAC `LYRICS`) when that text arrives, and falls back to plain lyrics when it does not. It does not align lyrics itself.
 
@@ -10,7 +10,7 @@ Line-level [LRC](https://en.wikipedia.org/wiki/LRC_(file_format)): each sung lin
 
 | Where | What |
 | --- | --- |
-| Sidecar | `/data/tracks/<user>/<id>.lrc` — the file the player reads. `GET /api/tracks/<id>/lyrics.lrc` returns it as `text/plain`, or an empty body when there is no sidecar. That is not an error. |
+| Sidecar | `/data/tracks/<user>/<filename>.lrc` — the file the player reads. `GET /api/tracks/<id>/lyrics.lrc` returns it as `text/plain`, or an empty body when there is no sidecar. That is not an error. |
 | MP3 | ID3v2 **SYLT** (synchronized lyrics), same line times as the sidecar. |
 | FLAC | Vorbis comment **`LYRICS`**, value is the LRC text itself. |
 
@@ -50,7 +50,7 @@ Anything that is not a standard tag above is a custom field in the `RADIO_*` nam
 | `RADIO_HUE` | Cover hue, 0–359. |
 | `RADIO_NODE` | GPU node that rendered the audio. |
 | `RADIO_GENERATOR` | Who wrote the plan (Maestro, or the stand-in). |
-| `RADIO_TRACK_ID` | The track id. The file name is the same id. |
+| `RADIO_TRACK_ID` | The track id. |
 | `RADIO_USER` | The listener the song belongs to. |
 | `RADIO_CREATED` | When the track was stored, Unix epoch seconds. |
 | `RADIO_BPM_SOURCE` | `declared` when the tempo was given, `estimated` when it was measured after the fact. |

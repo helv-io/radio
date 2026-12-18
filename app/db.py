@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   id TEXT PRIMARY KEY,
   user TEXT NOT NULL,
   title TEXT NOT NULL,
+  filename TEXT NOT NULL DEFAULT '',
   genre TEXT,
   mood TEXT,
   caption TEXT NOT NULL,
@@ -127,6 +128,10 @@ def conn() -> sqlite3.Connection:
         _conn = sqlite3.connect(settings.data / "radio.db", check_same_thread=False, isolation_level=None)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        cols = {r["name"] for r in _conn.execute("PRAGMA table_info(tracks)").fetchall()}
+        if "filename" not in cols:
+            _conn.execute("ALTER TABLE tracks ADD COLUMN filename TEXT NOT NULL DEFAULT ''")
+        _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS tracks_user_filename ON tracks(user, filename) WHERE filename <> ''")
     return _conn
 
 
@@ -253,3 +258,18 @@ def event(user: str, kind: str, value: str | None = None, track_id: str | None =
 
 def track(tid: str) -> dict | None:
     return one("SELECT * FROM tracks WHERE id=?", tid)
+
+
+def taken_filenames(user: str) -> set[str]:
+    from . import filenames
+    out: set[str] = set()
+    for r in q("SELECT title, filename FROM tracks WHERE user=?", user):
+        fn = (r.get("filename") or "").strip()
+        out.add(fn if fn else filenames.track_stem(r["title"]))
+    return out
+
+
+def filename_taken(user: str, filename: str, *, exclude_id: str | None = None) -> bool:
+    if exclude_id:
+        return bool(one("SELECT 1 FROM tracks WHERE user=? AND filename=? AND id<>? LIMIT 1", user, filename, exclude_id))
+    return bool(one("SELECT 1 FROM tracks WHERE user=? AND filename=? LIMIT 1", user, filename))

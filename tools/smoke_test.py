@@ -14,6 +14,7 @@ t = {"id": "smoketest01", "user": "ci-user", "artist": "ci-user", "title": "Smok
      "composer": "Maestro", "seconds": 3, "gen_seconds": 1, "bpm": 100, "keyscale": "C major", "seed": 1, "hue": 20,
      "created": time.time()}
 p = audio.finish(raw.read_bytes(), t)
+assert p["mp3"].name == "smoke-signal.mp3" and p["flac"].name == "smoke-signal.flac" and p["cover"].name == "smoke-signal.png", p
 for f in ("mp3", "flac"):
     tags = audio.read_tags(p[f])
     assert tags["title"] == "Smoke Signal" and tags["artist"] == "ci-user", tags
@@ -34,7 +35,7 @@ assert pr.startswith("a sunlit window") and "album" not in pr.lower(), pr
 buf = io.BytesIO(); Image.new("RGB", (768, 768), (200, 120, 80)).save(buf, "PNG")
 cover = art.normalize(buf.getvalue())
 assert Image.open(io.BytesIO(cover)).size == (1000, 1000)
-t2 = dict(t, id="smoketest02", cover_prompt=pr, cover_engine=art.ENGINE)
+t2 = dict(t, id="smoketest02", title="Smoke Signal Art", filename="", cover_prompt=pr, cover_engine=art.ENGINE)
 p2 = audio.finish(raw.read_bytes(), t2, cover)
 assert p2["cover"].read_bytes() == cover
 assert FLAC(p2["flac"]).pictures[0].data == cover
@@ -45,9 +46,10 @@ print("art ok")
 # A vocal render that arrives with LRC gets a sidecar plus embedded SYLT / Vorbis LYRICS.
 lrc = "[ti:Smoke Signal]\n[ar:ci-user]\n[by:Maestro]\n[00:00.50] la la la\n[00:01.25] again\n"
 assert audio.parse_lrc("[length:0:03]\n[offset:+1000]\n[00:00.50][00:02.00] hello\n") == [(1500, "hello"), (3000, "hello")]
-t3 = dict(t, id="smoketest03")
+t3 = dict(t, id="smoketest03", title="Smoke Signal Synced", filename="")
 p3 = audio.finish(raw.read_bytes(), t3, None, lrc)
-assert audio.lrc_path("ci-user", "smoketest03").read_text(encoding="utf-8") == lrc
+assert p3["mp3"].name == "smoke-signal-synced.mp3", p3
+assert audio.lrc_path("ci-user", "smoketest03", t3["filename"]).read_text(encoding="utf-8") == lrc
 assert FLAC(p3["flac"])["LYRICS"][0] == lrc
 assert FLAC(p3["flac"])["UNSYNCEDLYRICS"][0] == t["lyrics"]
 sylt = ID3(p3["mp3"]).getall("SYLT")[0]
@@ -56,8 +58,9 @@ assert sylt.text == [("la la la", 500), ("again", 1250)]
 assert ID3(p3["mp3"]).getall("USLT")[0].text == t["lyrics"]
 assert "[00:" not in audio.read_tags(p3["flac"])["lyrics"]
 assert not ID3(p["mp3"]).getall("SYLT")
-ti = dict(t, id="smoketest04", instrumental=True, lyrics="")
-audio.finish(raw.read_bytes(), ti, lrc_text=lrc)
-assert not audio.lrc_path("ci-user", "smoketest04").exists()
-assert not ID3(audio.track_paths("ci-user", "smoketest04")["mp3"]).getall("SYLT")
+ti = dict(t, id="smoketest04", title="Smoke Signal Instrumental", filename="", instrumental=True, lyrics="")
+pi = audio.finish(raw.read_bytes(), ti, lrc_text=lrc)
+assert pi["mp3"].name == "smoke-signal-instrumental.mp3", pi
+assert not audio.lrc_path("ci-user", "smoketest04", ti["filename"]).exists()
+assert not ID3(audio.track_paths("ci-user", "smoketest04", ti["filename"])["mp3"]).getall("SYLT")
 print("lrc ok")

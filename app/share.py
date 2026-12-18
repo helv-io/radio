@@ -22,7 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from . import audio, db, og
+from . import audio, db, filenames, og
 from .config import settings
 
 STATIC = Path(__file__).parent / "static"
@@ -281,7 +281,7 @@ def share_media(token: str, name: str):
         except (KeyError, Gone):
             raise HTTPException(404)
         detail = " · ".join(x for x in (t["genre"], t["mood"]) if x)
-        png = og.song_card(t["title"], detail, audio.track_paths(t["user"], t["id"])["cover"])
+        png = og.song_card(t["title"], detail, audio.track_paths(t["user"], t["id"], t.get("filename"))["cover"])
         return Response(png, media_type="image/png", headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "public, max-age=3600"}))
     kind = MEDIA.get(name)
     if not kind:
@@ -291,7 +291,7 @@ def share_media(token: str, name: str):
     except (KeyError, Gone):
         raise HTTPException(404)
     if kind == "lrc":
-        p = audio.lrc_path(t["user"], t["id"])
+        p = audio.lrc_path(t["user"], t["id"], t.get("filename"))
         text = ""
         if p.is_file():
             try:
@@ -300,11 +300,11 @@ def share_media(token: str, name: str):
                 text = ""
         return Response(text, media_type="text/plain; charset=utf-8",
                         headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "no-cache"}))
-    p = audio.track_paths(t["user"], t["id"])[kind]
+    p = audio.track_paths(t["user"], t["id"], t.get("filename"))[kind]
     if not p.is_file():
         raise HTTPException(404)
     headers = dict(PUBLIC_HEADERS, **{"Cache-Control": "private, max-age=300"})
     if name.startswith("download."):
-        fname = f"{t['title']}.{kind}"
-        headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(fname)
+        fname = filenames.download_filename(t["title"], None, kind, stem=t.get("filename"))
+        headers["Content-Disposition"] = filenames.content_disposition(fname)
     return FileResponse(p, media_type=MIME[kind], headers=headers)

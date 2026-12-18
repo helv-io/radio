@@ -16,6 +16,7 @@ from mutagen.id3 import (APIC, COMM, ID3, SYLT, TALB, TBPM, TCON, TDRC, TENC, TI
                          USLT, WOAS)
 from PIL import Image, ImageDraw, ImageFilter
 
+from . import filenames
 from .config import settings
 
 
@@ -65,15 +66,27 @@ def cover_png(hue: int, seed: int, size: int = 1000) -> bytes:
     return buf.getvalue()
 
 
-def track_paths(user: str, tid: str) -> dict[str, pathlib.Path]:
+def _resolve_stem(tid: str, filename: str | None = None) -> str:
+    if filename and filename.strip():
+        return filename.strip()
+    from . import db
+    row = db.track(tid)
+    if row and (row.get("filename") or "").strip():
+        return row["filename"].strip()
+    return tid
+
+
+def track_paths(user: str, tid: str, filename: str | None = None) -> dict[str, pathlib.Path]:
     d = settings.data / "tracks" / safe(user)
     d.mkdir(parents=True, exist_ok=True)
-    return {"flac": d / f"{tid}.flac", "mp3": d / f"{tid}.mp3", "cover": d / f"{tid}.png"}
+    stem = _resolve_stem(tid, filename)
+    return {"flac": d / f"{stem}.flac", "mp3": d / f"{stem}.mp3", "cover": d / f"{stem}.png"}
 
 
-def lrc_path(user: str, tid: str) -> pathlib.Path:
+def lrc_path(user: str, tid: str, filename: str | None = None) -> pathlib.Path:
     """Line-level LRC sidecar. Reading must not create directories; the writer mkdirs."""
-    return settings.data / "tracks" / safe(user) / f"{tid}.lrc"
+    stem = _resolve_stem(tid, filename)
+    return settings.data / "tracks" / safe(user) / f"{stem}.lrc"
 
 
 _LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)\]")
@@ -105,7 +118,7 @@ def parse_lrc(text: str) -> list[tuple[int, str]]:
 
 
 def safe(s: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in s)[:64] or "_"
+    return filenames.safe_user(s)
 
 
 def readable_prompt(t: dict) -> str:
@@ -122,7 +135,9 @@ def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str |
     `lrc_text` is the worker's line-level LRC. Vocal tracks with it get a sidecar and synced tags.
     Instrumentals, and vocals the worker did not time, are left unsynced.
     """
-    p = track_paths(t["user"], t["id"])
+    stem = (t.get("filename") or "").strip() or filenames.track_stem(t["title"])
+    t["filename"] = stem
+    p = track_paths(t["user"], t["id"], stem)
     tmp = p["flac"].with_suffix(".raw.flac")
     tmp.write_bytes(raw_flac)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-map_metadata", "-1",
@@ -135,7 +150,7 @@ def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str |
     p["cover"].write_bytes(cover)
     synced = lrc_text if lrc_text and str(lrc_text).strip() and not t.get("instrumental") else None
     if synced:
-        side = lrc_path(t["user"], t["id"])
+        side = lrc_path(t["user"], t["id"], stem)
         side.parent.mkdir(parents=True, exist_ok=True)
         side.write_text(synced, encoding="utf-8")
     tag(p, t, cover, synced)
@@ -243,7 +258,7 @@ def verify(p: dict[str, pathlib.Path], t: dict, lrc_text: str | None = None) -> 
     assert m.getall("USLT"), "MP3 lyrics missing"
     if not lrc_text:
         return
-    side = lrc_path(t["user"], t["id"])
+    side = lrc_path(t["user"], t["id"], t.get("filename"))
     assert side.is_file() and side.read_text(encoding="utf-8") == lrc_text, "LRC sidecar missing"
     assert (f.get("LYRICS") or [""])[0] == lrc_text, "FLAC LYRICS is not the LRC"
     assert (f.get("UNSYNCEDLYRICS") or [""])[0] == (t.get("lyrics") or ""), "FLAC unsynced lyrics changed"

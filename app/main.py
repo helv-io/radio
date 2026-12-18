@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, db, og, maestro, pair, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -96,7 +96,7 @@ def track_json(t: dict | None, source: str = "fresh") -> dict | None:
 def cover_url(t: dict) -> str:
     """Versioned by the file's mtime, so a repainted cover is a new URL (covers are cached as immutable)."""
     try:
-        v = int(audio.track_paths(t["user"], t["id"])["cover"].stat().st_mtime)
+        v = int(audio.track_paths(t["user"], t["id"], t.get("filename"))["cover"].stat().st_mtime)
         return f"/media/{t['id']}~{v}.png"
     except OSError:
         return f"/media/{t['id']}.png"
@@ -603,9 +603,9 @@ def delete_track(tid: str, request: Request):
     """Remove one of the caller's songs: the row, its plays, and the audio and cover files."""
     user = user_of(request)
     t = owned(user, tid)
-    for p in audio.track_paths(user, t["id"]).values():
+    for p in audio.track_paths(user, t["id"], t.get("filename")).values():
         p.unlink(missing_ok=True)
-    audio.lrc_path(user, t["id"]).unlink(missing_ok=True)
+    audio.lrc_path(user, t["id"], t.get("filename")).unlink(missing_ok=True)
     db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM tracks WHERE id=? AND user=?", t["id"], user)
@@ -643,7 +643,7 @@ def lyrics_lrc(tid: str, request: Request):
     """Line-level LRC sidecar. Empty text when this song has no synced lyrics yet."""
     user = user_of(request)
     t = readable(user, tid)
-    p = audio.lrc_path(t["user"], t["id"])
+    p = audio.lrc_path(t["user"], t["id"], t.get("filename"))
     text = ""
     if p.is_file():
         try:
@@ -658,7 +658,7 @@ def lyrics_lrc(tid: str, request: Request):
 def tags(tid: str, request: Request, format: str = "mp3"):
     user = user_of(request)
     t = readable(user, tid)
-    p = audio.track_paths(t["user"], tid)["flac" if format == "flac" else "mp3"]
+    p = audio.track_paths(t["user"], tid, t.get("filename"))["flac" if format == "flac" else "mp3"]
     if not p.exists():
         raise HTTPException(404, "File missing")
     tags = audio.read_tags(p)
@@ -693,10 +693,10 @@ def download(tid: str, request: Request, format: str = "mp3"):
     user = user_of(request)
     t = readable(user, tid)
     fmt = "flac" if format == "flac" else "mp3"
-    p = audio.track_paths(t["user"], tid)[fmt]
-    name = f"{t['title']} - {t['user']}.{fmt}"
+    p = audio.track_paths(t["user"], tid, t.get("filename"))[fmt]
+    name = filenames.download_filename(t["title"], t["user"], fmt, stem=t.get("filename"))
     return FileResponse(p, media_type="audio/flac" if fmt == "flac" else "audio/mpeg",
-                        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
+                        headers={"Content-Disposition": filenames.content_disposition(name)})
 
 
 @app.post("/api/tracks/{tid}/cast")
@@ -765,7 +765,7 @@ def media(name: str, request: Request):
     t = readable(user, tid)
     if ext not in ("mp3", "flac", "png"):
         raise HTTPException(404)
-    p = audio.track_paths(t["user"], tid)["cover" if ext == "png" else ext]
+    p = audio.track_paths(t["user"], tid, t.get("filename"))["cover" if ext == "png" else ext]
     if not p.exists():
         raise HTTPException(404)
     mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
@@ -1104,7 +1104,7 @@ def dev_preview(name: str, request: Request):
     t = db.track(rec["track_id"])
     if not t or t["user"] != rec["user"]:
         raise HTTPException(404, "No such preview")
-    p = audio.track_paths(t["user"], t["id"])["cover" if ext == "png" else ext]
+    p = audio.track_paths(t["user"], t["id"], t.get("filename"))["cover" if ext == "png" else ext]
     if not p.exists():
         raise HTTPException(404, "File missing")
     mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]

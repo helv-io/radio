@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import art, audio, db, maestro, taste, tuning
+from . import art, audio, db, filenames, maestro, taste, tuning
 from .config import settings
 from .workers import Registry, Worker
 
@@ -483,34 +483,46 @@ class Cluster:
         st.prompts.extend(specs[1:])
         return specs[0]
 
-    async def fresh_title(self, comp: Worker, sp: dict, taken: set[str]) -> str | None:
+    async def fresh_title(self, comp: Worker, sp: dict, taken_stems: set[str], taken_titles: set[str] | None = None) -> str | None:
+        avoid = taken_titles if taken_titles is not None else taken_stems
         try:
             r = await self.post(comp, "/compose", json={"messages": [
                 {"role": "system", "content": "You are Maestro, a radio station's music director. You name songs."},
                 {"role": "user", "content": "Give this song a new short, evocative Title Case title (1-4 words) that is NOT any of: "
-                 + "; ".join(sorted(taken))[:3000] + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
+                 + "; ".join(sorted(avoid))[:3000] + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
                  + '\n\nReply as JSON: {"title": "..."}'}],
                 "temperature": float(tuning.get("title_temperature")), "max_tokens": 60, "response_format": {"type": "json_object"}}, timeout=120)
             r.raise_for_status()
             t = maestro.clean_title(str(json.loads(r.json()["choices"][0]["message"]["content"]).get("title") or ""))
-            return t if t and t != "Untitled" and t.lower() not in taken else None
+            return t if t and t != "Untitled" and filenames.track_stem(t) not in taken_stems else None
         except Exception as e:
             log.warning("retitle failed: %s", e)
             return None
 
     async def dedupe_titles(self, user: str, specs: list[dict], comp: Node | None = None) -> list[dict]:
-        """Qwen sometimes reuses a title despite being told not to: ask Maestro again, else use the chorus hook."""
-        taken = {r["title"].lower() for r in db.q("SELECT title FROM tracks WHERE user=?", user)}
-        taken |= {p["title"].lower() for p in self.station(user).prompts}
+        """Ensure every planned song has a unique normalized filename stem for this author."""
+        taken_stems = db.taken_filenames(user)
+        taken_titles = {r["title"] for r in db.q("SELECT title FROM tracks WHERE user=?", user)}
+        for p in self.station(user).prompts:
+            if p.get("title"):
+                taken_stems.add(filenames.track_stem(p["title"]))
+                taken_titles.add(p["title"])
+        for rec in self.renders.values():
+            if rec.get("user") == user and rec.get("status") == "recording" and rec.get("title"):
+                taken_stems.add(filenames.track_stem(rec["title"]))
+                taken_titles.add(rec["title"])
         for sp in specs:
-            if sp["title"].lower() not in taken:
-                taken.add(sp["title"].lower())
+            stem = filenames.track_stem(sp["title"])
+            if stem not in taken_stems:
+                taken_stems.add(stem)
+                taken_titles.add(sp["title"])
                 continue
-            new = await self.fresh_title(comp, sp, taken) if comp else None
+            new = await self.fresh_title(comp, sp, taken_stems, taken_titles) if comp else None
             if new:
                 log.info("retitled duplicate '%s' -> '%s' (Maestro)", sp["title"], new)
                 sp["title"] = new
-                taken.add(new.lower())
+                taken_stems.add(filenames.track_stem(new))
+                taken_titles.add(new)
                 continue
             lines = (sp.get("lyrics") or "").splitlines()
             cands = []
@@ -528,13 +540,18 @@ class Cluster:
                 if len(words) < 2 or len(" ".join(words)) < 6:
                     continue
                 t = maestro.clean_title(" ".join(words))
-                if t.lower() not in taken:
+                if filenames.track_stem(t) not in taken_stems:
                     log.info("retitled duplicate '%s' -> '%s'", sp["title"], t)
                     sp["title"] = t
                     break
-            if sp["title"].lower() in taken:
-                sp["title"] = maestro.clean_title(sp["title"] + " (Reprise)")
-            taken.add(sp["title"].lower())
+            if filenames.track_stem(sp["title"]) in taken_stems:
+                reprise = maestro.clean_title(sp["title"] + " (Reprise)")
+                if filenames.track_stem(reprise) not in taken_stems:
+                    sp["title"] = reprise
+                else:
+                    sp["title"], _ = filenames.disambiguate_title(sp["title"], taken_stems)
+            taken_stems.add(filenames.track_stem(sp["title"]))
+            taken_titles.add(sp["title"])
         return specs
 
     async def produce(self, st: Station, lease: Lease, job: dict):
@@ -698,9 +715,11 @@ class Cluster:
             prompt["art"] = {"engine": engine, "idea": spec.get("art", ""), "prompt": cover.get("prompt"),
                              "seed": cover.get("seed"), "backend": cover.get("backend"), "seconds": cover.get("seconds"),
                              "node": cover.get("node")}
-        title = spec["title"] or maestro.clean_title(res.get("title") or "")
+        raw_title = spec["title"] or maestro.clean_title(res.get("title") or "")
+        title, filename = filenames.disambiguate_title(raw_title, db.taken_filenames(st.user))
+        prompt["title"] = title
         t = {
-            "id": tid, "user": st.user, "artist": st.user, "title": title, "genre": spec["genre"],
+            "id": tid, "user": st.user, "artist": st.user, "title": title, "filename": filename, "genre": spec["genre"],
             "mood": spec["mood"], "caption": spec["caption"], "lyrics": spec["lyrics"],
             "instrumental": spec["instrumental"], "prompt": "",
             "node": node.name, "composer": spec["composer"], "seconds": res.get("seconds"),
@@ -713,9 +732,9 @@ class Cluster:
             prompt["pipeline"] = pipeline
         t["prompt"] = json.dumps(prompt, ensure_ascii=False, indent=1)
         await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"), lrc_text)
-        db.ex("""INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
-                 seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-              tid, st.user, title, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
+        db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+                 seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              tid, st.user, title, filename, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
               t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
               t["seed"], t["hue"], t["created"])
         node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}

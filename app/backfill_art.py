@@ -39,7 +39,7 @@ def idea(client: httpx.Client, comp: workers.Worker | None, t: dict) -> str:
 
 
 def retag(t: dict, cover: bytes, info: dict) -> None:
-    p = audio.track_paths(t["user"], t["id"])
+    p = audio.track_paths(t["user"], t["id"], t.get("filename"))
     prompt = json.loads(t["prompt"] or "{}")
     prompt["art"] = info
     tt = dict(t, artist=t["user"], prompt=json.dumps(prompt, ensure_ascii=False, indent=1),
@@ -71,7 +71,7 @@ def main(argv=None) -> int:
     rows = db.q("SELECT * FROM tracks ORDER BY created")
     rows = [r for r in rows if (not ids or r["id"] in ids)
             and (a.force or a.out or "art" not in json.loads(r["prompt"] or "{}"))
-            and audio.track_paths(r["user"], r["id"])["flac"].exists()]
+            and audio.track_paths(r["user"], r["id"], r.get("filename"))["flac"].exists()]
     if a.limit:
         rows = rows[:a.limit]
     print(f"{len(rows)} track(s) to paint", flush=True)
