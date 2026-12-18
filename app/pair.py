@@ -217,9 +217,9 @@ def _page(status: int, title: str, body: str) -> Response:
     from . import auth
     page = share._page(status, title, body, None, auth.site_meta("/auth/pair"))
     doc = page.body.decode().replace(
-        '<script src="/s/-/share.js"></script>',
+        '<script src="/s/-/share.js" defer></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/login.css">\n'
-        '<script src="/s/-/share.js"></script>\n<script src="/auth/-/login.js"></script>')
+        '<script src="/s/-/share.js" defer></script>\n<script src="/auth/-/login.js" defer></script>')
     return Response(doc, status_code=status, media_type="text/html; charset=utf-8",
                     headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})
 

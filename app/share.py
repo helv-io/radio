@@ -194,7 +194,7 @@ def _page(status: int, title: str, body: str, data: dict | None = None, og: dict
 <title>{html.escape(title)}</title>
 {meta}<link rel="icon" href="/s/-/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/s/-/share.css">
-<script src="/s/-/share.js"></script>
+<script src="/s/-/share.js" defer></script>
 </head>
 <body>
 <div class="glow"></div>

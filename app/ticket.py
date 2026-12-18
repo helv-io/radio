@@ -185,8 +185,8 @@ def og_meta(token: str) -> dict:
 def _ticket_page(status_code: int, title: str, body: str, data: dict, og: dict | None = None) -> Response:
     page = share._page(status_code, title, body, data, og)
     doc = page.body.decode().replace(
-        '<script src="/s/-/share.js"></script>',
-        '<link rel="stylesheet" href="/t/-/ticket.css">\n<script src="/s/-/share.js"></script>\n<script src="/t/-/ticket.js"></script>')
+        '<script src="/s/-/share.js" defer></script>',
+        '<link rel="stylesheet" href="/t/-/ticket.css">\n<script src="/s/-/share.js" defer></script>\n<script src="/t/-/ticket.js" defer></script>')
     return Response(doc, status_code=status_code, media_type="text/html; charset=utf-8",
                     headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})
 

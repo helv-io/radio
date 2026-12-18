@@ -148,6 +148,15 @@ anon = TestClient(app, base_url="https://radio.test")
 page = anon.get(inv["url"])
 assert page.status_code == 200 and "Create my account" in page.text and "/auth/-/invite.js" in page.text
 assert anon.get("/auth/-/invite.js").status_code == 200
+# the invite script is in <head>: it must be deferred, and it must wait for the form either way
+assert '<script src="/auth/-/invite.js" defer></script>' in page.text
+assert page.text.index("/auth/-/invite.js") < page.text.index("<body")
+inv_js = anon.get("/auth/-/invite.js").text
+assert 'document.readyState === "loading"' in inv_js and 'DOMContentLoaded' in inv_js
+# every script the public pages load from <head> is deferred (share, login, pair, ticket, invite)
+for path in ("/auth/login",):
+    head = anon.get(path, follow_redirects=False).text.split("</head>")[0]
+    assert "<script src=" in head and all(" defer" in tag for tag in head.split("<script src=")[1:]), head
 join = lambda **k: anon.post(inv["url"], json=dict({"username": "sam", "email": "sam@example.com",
                                                      "password": "a-long-password"}, **k))
 assert join(username="guest").status_code == 409

@@ -229,9 +229,9 @@ LOGIN_PAGE = """<section class="card login">
 
 def _login_assets(page: Response) -> Response:
     doc = page.body.decode().replace(
-        '<script src="/s/-/share.js"></script>',
+        '<script src="/s/-/share.js" defer></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/login.css">\n'
-        '<script src="/s/-/share.js"></script>\n<script src="/auth/-/login.js"></script>')
+        '<script src="/s/-/share.js" defer></script>\n<script src="/auth/-/login.js" defer></script>')
     return Response(doc, status_code=page.status_code, media_type="text/html; charset=utf-8",
                     headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})
 
@@ -511,9 +511,9 @@ def invite_page(token: str):
             .replace("__EXPIRES__", html.escape(_expires_phrase(db.one("SELECT expires FROM invites WHERE token=?", token)["expires"]))))
     page = share._page(200, "You're invited", body, None, invite_meta(token, row))
     doc = page.body.decode().replace(
-        '<script src="/s/-/share.js"></script>',
+        '<script src="/s/-/share.js" defer></script>',
         '<link rel="stylesheet" href="/t/-/ticket.css">\n<link rel="stylesheet" href="/auth/-/invite.css">\n'
-        '<script src="/auth/-/invite.js"></script>')
+        '<script src="/auth/-/invite.js" defer></script>')
     return Response(doc, status_code=200, media_type="text/html; charset=utf-8",
                     headers={k: v for k, v in page.headers.items() if k.lower() not in ("content-length", "content-type")})
 
