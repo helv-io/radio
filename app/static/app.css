@@ -675,5 +675,5 @@ html[data-ui=tv] #settings-open{display:none!important}
 .bw-note{margin:0;font-size:13px;color:var(--muted)}
 .bw-note[hidden]{display:none}
 #bw-toggle:disabled{opacity:.5;cursor:not-allowed}
-.node.downloading::before,.node.loading::before,.node.uploading::before{background:var(--coral);animation:pulse 1.4s ease-in-out infinite}
+.node.downloading::before,.node.loading::before,.node.painting::before,.node.uploading::before{background:var(--coral);animation:pulse 1.4s ease-in-out infinite}
 html[data-ui=tv] #browser-worker-ask,html[data-ui=tv] #studio-offline-bw{display:none!important}

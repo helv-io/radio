@@ -29,8 +29,9 @@ import httpx
 
 from . import art, audio, db, filenames, maestro, taste, tuning
 from .config import settings
-from .browser_worker import (BROWSER_ENGINE, BROWSER_JOB_MAX_BYTES, BrowserJob, BrowserWorker,
-                             clean_phase, clean_worker_id, wav_to_flac)
+from .browser_worker import (BROWSER_ART_ENGINE, BROWSER_COVER_MAX_BYTES, BROWSER_ENGINE,
+                             BROWSER_JOB_MAX_BYTES, BROWSER_TEXT_ENGINE, BrowserJob, BrowserWorker,
+                             clean_phase, clean_worker_id, strip_llm_noise, wav_to_flac)
 from .workers import Registry, Worker
 
 log = logging.getLogger("radio")
@@ -174,7 +175,7 @@ class Cluster:
         if st:
             if bjob.inflight in st.inflight:
                 st.inflight.remove(bjob.inflight)
-            if bjob.spec.get("epoch") == st.epoch:
+            if bjob.spec and bjob.spec.get("epoch") == st.epoch:
                 st.prompts.appendleft(bjob.spec)
 
     def _release_browser_jobs(self, worker_id: str):
@@ -859,7 +860,8 @@ class Cluster:
 
     # ---------- opt-in WebGPU browser workers (pull-based render_audio) ----------
     def register_browser_worker(self, user: str, worker_id: str, label: str = "", gpu: str = "",
-                                phase: str = "idle", ready: bool = False, progress: float | None = None) -> BrowserWorker:
+                                phase: str = "idle", ready: bool = False, progress: float | None = None,
+                                capabilities: list[str] | None = None) -> BrowserWorker:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         existing = self.browser_workers.get(wid)
@@ -868,21 +870,25 @@ class Cluster:
         now = time.time()
         lbl = (" ".join((label or "").split())[:40]) or "Browser (WebGPU)"
         gpu_txt = (" ".join((gpu or "").split())[:80]) or "WebGPU"
+        allowed = {"compose", "render_audio", "render_art"}
+        caps = sorted(({c for c in (capabilities or []) if c in allowed} | {"render_audio"}))
         if existing:
             existing.label_text = lbl
             existing.gpu = gpu_txt
             existing.phase = clean_phase(phase, existing.phase)
             existing.ready = bool(ready)
             existing.progress = progress
+            existing.capabilities = caps
             existing.last_seen = now
             bw = existing
         else:
             bw = BrowserWorker(
                 id=wid, user=user, label_text=lbl, gpu=gpu_txt,
-                phase=clean_phase(phase, "idle"), ready=bool(ready), progress=progress, last_seen=now,
+                phase=clean_phase(phase, "idle"), ready=bool(ready), progress=progress,
+                last_seen=now, capabilities=caps,
             )
             self.browser_workers[wid] = bw
-            log.info("browser worker %s registered for %s (%s)", bw.name, user, gpu_txt)
+            log.info("browser worker %s registered for %s (%s) [%s]", bw.name, user, gpu_txt, ",".join(caps))
         st = self.stations.get(user)
         if st and st.error == self.OFFLINE:
             st.error = ""
@@ -922,7 +928,8 @@ class Cluster:
         self.kick()
         return True
 
-    async def claim_browser_job(self, user: str, worker_id: str) -> dict | None:
+    async def claim_browser_job(self, user: str, worker_id: str,
+                                supports_compose: bool = False, supports_art: bool = False) -> dict | None:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         bw = self.browser_workers.get(wid)
@@ -958,6 +965,19 @@ class Cluster:
         bw.phase = "composing"
         bw.current_job = job_id
         try:
+            has_queued = bool(st.prompts and st.prompts[0]["epoch"] == st.epoch)
+            # Stage 1 (browser Maestro): when server Maestro is offline and no spec is queued yet.
+            if supports_compose and not has_queued and self.composer_node() is None:
+                msgs = maestro.messages(st.user, s, 1, semantic=None)
+                bjob = BrowserJob(
+                    id=job_id, worker_id=wid, user=user, epoch=st.epoch, started=time.time(),
+                    inflight=inflight, kind="compose", compose_messages=msgs,
+                    temperature=float(tuning.get("compose_temperature")),
+                    max_new_tokens=int(tuning.get("tokens_per_song")),
+                )
+                self.browser_jobs[job_id] = bjob
+                return bjob.payload()
+
             spec = await self.spec_for(st)
             if wid not in self.browser_workers:
                 if inflight in st.inflight:
@@ -968,6 +988,9 @@ class Cluster:
             seed = tuning.pick_seed()
             song_sec = int(tuning.get("song_seconds"))
             duration = min(240, song_sec) if song_sec > 0 else 60
+            need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+            art_prompt = art.prompt(spec, spec.get("art", ""))
+            art_seed = tuning.pick_seed()
             inflight.update(
                 title=spec["title"], stage="generating", started=time.time(),
                 genre=spec.get("genre") or "", mood=spec.get("mood") or "",
@@ -978,8 +1001,9 @@ class Cluster:
             bw.phase = "generating"
             bw.last_seen = time.time()
             bjob = BrowserJob(
-                id=job_id, worker_id=wid, user=user, spec=spec, seed=seed,
-                duration=duration, epoch=st.epoch, started=time.time(), inflight=inflight,
+                id=job_id, worker_id=wid, user=user, epoch=st.epoch, started=time.time(),
+                inflight=inflight, kind="render", spec=spec, seed=seed, duration=duration,
+                need_art=need_art, art_prompt=art_prompt, art_seed=art_seed,
             )
             self.browser_jobs[job_id] = bjob
             return bjob.payload()
@@ -990,14 +1014,82 @@ class Cluster:
             bw.phase = "idle"
             raise
 
-    async def complete_browser_job(self, user: str, worker_id: str, job_id: str, raw_audio: bytes,
-                                   gen_seconds: float | None = None, model: str = "") -> tuple[str, str]:
+    async def submit_browser_composed(self, user: str, worker_id: str, job_id: str, content: str = "",
+                                      model: str = "", fallback: bool = False, supports_art: bool = True) -> dict:
         wid = clean_worker_id(worker_id)
         bjob = self.browser_jobs.get(job_id)
         if not bjob:
             raise KeyError("No such browser job")
         if bjob.user != user or bjob.worker_id != wid:
             raise PermissionError("Browser job belongs to another worker")
+        if bjob.kind != "compose":
+            return bjob.payload()
+        bw = self.browser_workers.get(wid) or BrowserWorker(id=wid, user=user)
+        bw.last_seen = time.time()
+        st = self.station(user)
+        s = db.user_settings(user)
+        if fallback:
+            specs, mood = maestro.fallback(s, 1), {}
+        else:
+            cleaned = strip_llm_noise(content)
+            if not cleaned:
+                raise ValueError("Empty compose output")
+            try:
+                specs, mood = maestro.parse(cleaned, s)
+            except Exception as e:
+                raise ValueError(f"Invalid Maestro JSON: {str(e)[:160]}")
+            if not specs:
+                raise ValueError("Compose output contained no valid song spec")
+        specs = await self.dedupe_titles(user, specs[:1], None)
+        spec = specs[0]
+        # Preview per-author unique title/filename immediately (finish() also enforces atomically on save).
+        unique_title, _ = filenames.disambiguate_title(spec["title"], db.taken_filenames(user))
+        spec["title"] = unique_title
+        if mood:
+            cur = db.user_settings(user)
+            cur.update(mood)
+            db.save_settings(user, cur)
+        spec["epoch"] = bjob.epoch
+        model_label = (model or "").strip() or BROWSER_TEXT_ENGINE
+        spec["composer"] = "fallback" if spec.get("fallback") else f"Maestro ({model_label} on {bw.name})"
+        spec["messages_user"] = maestro.taste_brief(user, s)
+
+        seed = tuning.pick_seed()
+        song_sec = int(tuning.get("song_seconds"))
+        duration = min(240, song_sec) if song_sec > 0 else 60
+        need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+        art_prompt = art.prompt(spec, spec.get("art", ""))
+        art_seed = tuning.pick_seed()
+        bjob.kind = "render"
+        bjob.spec = spec
+        bjob.seed = seed
+        bjob.duration = duration
+        bjob.need_art = need_art
+        bjob.art_prompt = art_prompt
+        bjob.art_seed = art_seed
+        bjob.started = time.time()
+        bjob.inflight.update(
+            title=spec["title"], stage="generating", started=bjob.started,
+            genre=spec.get("genre") or "", mood=spec.get("mood") or "",
+            prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
+            vocals=not bool(spec.get("instrumental")), seed=seed,
+            composer=spec.get("composer") or "", bpm=None, key="",
+        )
+        bw.phase = "generating"
+        return bjob.payload()
+
+    async def complete_browser_job(self, user: str, worker_id: str, job_id: str, raw_audio: bytes,
+                                   gen_seconds: float | None = None, model: str = "",
+                                   raw_cover: bytes | None = None, art_seconds: float | None = None,
+                                   art_model: str = "") -> tuple[str, str]:
+        wid = clean_worker_id(worker_id)
+        bjob = self.browser_jobs.get(job_id)
+        if not bjob:
+            raise KeyError("No such browser job")
+        if bjob.user != user or bjob.worker_id != wid:
+            raise PermissionError("Browser job belongs to another worker")
+        if bjob.kind != "render" or not bjob.spec:
+            raise ValueError("Browser job has no composed song spec yet")
         if not raw_audio:
             raise ValueError("Empty audio upload")
         if len(raw_audio) > BROWSER_JOB_MAX_BYTES:
@@ -1013,8 +1105,27 @@ class Cluster:
         audio_done = time.time()
         try:
             raw_flac, seconds = await asyncio.to_thread(wav_to_flac, raw_audio)
-            art_w = self.registry.route("render_art") if tuning.get("art") else None
-            cover = await self.paint(bjob.spec, art_w) if art_w else None
+            cover = None
+            if raw_cover:
+                if len(raw_cover) <= BROWSER_COVER_MAX_BYTES:
+                    try:
+                        png = await asyncio.to_thread(art.normalize, raw_cover)
+                        cover = {
+                            "png": png,
+                            "prompt": bjob.art_prompt,
+                            "seed": bjob.art_seed,
+                            "engine": (art_model or "").strip() or BROWSER_ART_ENGINE,
+                            "backend": "webgpu",
+                            "seconds": round(art_seconds, 1) if art_seconds is not None else None,
+                            "node": bw.name,
+                        }
+                    except Exception as e:
+                        log.warning("browser cover from %s unusable, falling back: %s", bw.name, e)
+                else:
+                    log.warning("browser cover from %s exceeded max size, falling back", bw.name)
+            if cover is None:
+                art_w = self.registry.route("render_art") if tuning.get("art") else None
+                cover = await self.paint(bjob.spec, art_w) if art_w else None
             t_align = time.time()
             lrc, aligner = await self.align(bjob.spec, raw_flac, st.user, with_worker=True)
             res = {
@@ -1038,7 +1149,7 @@ class Cluster:
             st.error = ""
             return tid, bjob.spec.get("title") or ""
         except Exception:
-            if bjob.spec.get("epoch") == st.epoch:
+            if bjob.spec and bjob.spec.get("epoch") == st.epoch:
                 st.prompts.appendleft(bjob.spec)
             bw.fails += 1
             raise
@@ -1058,7 +1169,7 @@ class Cluster:
         st = self.station(user)
         if bjob.inflight in st.inflight:
             st.inflight.remove(bjob.inflight)
-        if bjob.spec.get("epoch") == st.epoch:
+        if bjob.spec and bjob.spec.get("epoch") == st.epoch:
             st.prompts.appendleft(bjob.spec)
         bw = self.browser_workers.get(wid)
         if bw:

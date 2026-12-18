@@ -163,6 +163,7 @@ class BrowserWorkerRegister(BaseModel):
     phase: str = "idle"
     ready: bool = False
     progress: float | None = None
+    capabilities: list[str] = ["render_audio"]
 
 
 class BrowserWorkerHeartbeat(BaseModel):
@@ -175,6 +176,16 @@ class BrowserWorkerHeartbeat(BaseModel):
 
 class BrowserWorkerClaim(BaseModel):
     worker_id: str
+    supports_compose: bool = False
+    supports_art: bool = False
+
+
+class BrowserWorkerComposed(BaseModel):
+    worker_id: str
+    content: str = ""
+    model: str = ""
+    fallback: bool = False
+    supports_art: bool = True
 
 
 class BrowserWorkerFail(BaseModel):
@@ -187,7 +198,8 @@ def browser_worker_register(b: BrowserWorkerRegister, request: Request):
     user = user_of(request)
     try:
         bw = cl().register_browser_worker(
-            user, b.worker_id, label=b.label, gpu=b.gpu, phase=b.phase, ready=b.ready, progress=b.progress,
+            user, b.worker_id, label=b.label, gpu=b.gpu, phase=b.phase, ready=b.ready,
+            progress=b.progress, capabilities=b.capabilities,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -239,7 +251,9 @@ async def browser_worker_unregister(request: Request):
 async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
     user = user_of(request)
     try:
-        job = await cl().claim_browser_job(user, b.worker_id)
+        job = await cl().claim_browser_job(
+            user, b.worker_id, supports_compose=b.supports_compose, supports_art=b.supports_art,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
     except KeyError as e:
@@ -249,13 +263,41 @@ async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
     return {"job": job}
 
 
+@app.post("/api/browser-worker/jobs/{job_id}/composed")
+async def browser_worker_composed(job_id: str, b: BrowserWorkerComposed, request: Request):
+    user = user_of(request)
+    try:
+        job = await cl().submit_browser_composed(
+            user, b.worker_id, job_id, content=b.content, model=b.model,
+            fallback=b.fallback, supports_art=b.supports_art,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True, "job": job}
+
+
+def _opt_float(raw: str | None) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 @app.post("/api/browser-worker/jobs/{job_id}/upload")
 async def browser_worker_upload(
     job_id: str,
     request: Request,
-    worker_id: str = Query(...),
+    worker_id: str = Query(""),
     gen_seconds: float | None = Query(None),
     model: str = Query(""),
+    art_seconds: float | None = Query(None),
+    art_model: str = Query(""),
 ):
     user = user_of(request)
     clen = request.headers.get("content-length")
@@ -264,9 +306,31 @@ async def browser_worker_upload(
     raw = await request.body()
     if len(raw) > browser_worker.BROWSER_JOB_MAX_BYTES:
         raise HTTPException(413, "Audio upload too large")
+    ctype = request.headers.get("content-type") or ""
+    raw_audio = raw
+    raw_cover: bytes | None = None
+    if ctype.lower().startswith("multipart/form-data"):
+        try:
+            fields, files = browser_worker.parse_multipart(ctype, raw)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        worker_id = fields.get("worker_id") or worker_id
+        raw_audio = files.get("audio") or b""
+        raw_cover = files.get("cover") or None
+        if gen_seconds is None:
+            gen_seconds = _opt_float(fields.get("gen_seconds"))
+        if not model:
+            model = fields.get("model") or ""
+        if art_seconds is None:
+            art_seconds = _opt_float(fields.get("art_seconds"))
+        if not art_model:
+            art_model = fields.get("art_model") or ""
+    if not worker_id:
+        raise HTTPException(400, "Missing worker_id")
     try:
         tid, title = await cl().complete_browser_job(
-            user, worker_id, job_id, raw, gen_seconds=gen_seconds, model=model,
+            user, worker_id, job_id, raw_audio, gen_seconds=gen_seconds, model=model,
+            raw_cover=raw_cover, art_seconds=art_seconds, art_model=art_model,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))

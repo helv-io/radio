@@ -57,7 +57,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.21.0">
+<link rel="stylesheet" href="/static/app.css?v=0.22.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -302,7 +302,7 @@
       </div>
       <div class="ask" id="browser-worker-ask">
         <h3>Browser Worker (WebGPU)</h3>
-        <p id="bw-desc">Generate songs locally in this desktop browser when the studio is offline, using ACE-Step 1.5 XL Turbo on WebGPU. Requires a one-time ~10.8 GB model download cached by your browser and stops when this tab closes.</p>
+        <p id="bw-desc">Generate full tracks locally in this desktop browser when the studio is offline, running up to three sequential WebGPU stages (~2.5 GB Maestro text + ~10.8 GB ACE-Step audio + ~9.3 GB Qwen-Image 2.1 Turbo art ≈ 22–23 GB browser cache). Models load one stage at a time and dispose between stages to stay under 16 GB VRAM, and stop when this tab closes.</p>
         <div class="bw-card">
           <div class="bw-head">
             <span id="bw-status" class="bw-status">Off</span>
@@ -342,8 +342,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.21.0" defer></script>
-<script src="/static/tv.js?v=0.21.0" defer></script>
+<script src="/static/app.js?v=0.22.0" defer></script>
+<script src="/static/tv.js?v=0.22.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

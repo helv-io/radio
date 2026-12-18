@@ -1,9 +1,10 @@
-"""Opt-in WebGPU browser workers (Diffusers.js / ACE-Step 1.5 XL Turbo).
+"""Opt-in 3-stage WebGPU browser workers (Transformers.js + Diffusers.js).
 
-A desktop browser tab with WebGPU can opt in to act as a pull-based render_audio worker:
-it registers with a short heartbeat TTL, claims a composed song spec when the station needs one,
-renders WAV audio locally, and uploads the WAV back into the normal server post-processing
-pipeline (FLAC + MP3 transcoding, tagging, cover art, lyrics alignment, and library storage).
+A desktop browser tab with WebGPU can opt in to act as a pull-based studio worker running up to
+three sequential stages, swapping models one at a time and calling dispose() between stages:
+  1. Text / Maestro: @huggingface/transformers (Qwen3-4B-Instruct-2507 ONNX q4f16) when server Maestro is offline
+  2. Audio: @huggingface/diffusers (ACE-Step 1.5 XL Turbo) -> WAV
+  3. Cover Art: @huggingface/diffusers (Qwen-Image 2.1 Turbo GGUF) -> PNG (graceful fallback if unavailable/OOM)
 """
 from __future__ import annotations
 
@@ -17,12 +18,25 @@ from dataclasses import dataclass, field
 from mutagen.flac import FLAC
 
 BROWSER_WORKER_TTL = 35.0
-BROWSER_JOB_MAX_BYTES = 200 * 1024 * 1024
+BROWSER_JOB_MAX_BYTES = 220 * 1024 * 1024
+BROWSER_COVER_MAX_BYTES = 25 * 1024 * 1024
+
+BROWSER_TEXT_ENGINE = "Qwen3-4B-Instruct-2507 (WebGPU)"
+BROWSER_TEXT_MODEL_ID = "onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+BROWSER_TEXT_DTYPE = "q4f16"
+
 BROWSER_ENGINE = "ACE-Step 1.5 XL Turbo (WebGPU)"
 BROWSER_MODEL_ID = "ACE-Music/acestep-v15-xl-turbo-diffusers"
 
+BROWSER_ART_ENGINE = "Qwen-Image 2.1 Turbo (WebGPU)"
+BROWSER_ART_MODEL_ID = "unsloth/Qwen-Image-2.1-Turbo-GGUF"
+
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
-_VALID_PHASES = {"downloading", "loading", "idle", "composing", "generating", "uploading"}
+_VALID_PHASES = {"downloading", "loading", "idle", "composing", "generating", "painting", "uploading"}
+_THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S | re.I)
+_BOUNDARY_RE = re.compile(r'boundary=(?:"([^"]+)"|([^;\s]+))', re.I)
+_NAME_RE = re.compile(r'name="([^"]+)"')
 
 
 def clean_worker_id(raw: str) -> str:
@@ -35,6 +49,53 @@ def clean_worker_id(raw: str) -> str:
 def clean_phase(raw: str | None, default: str = "idle") -> str:
     p = (raw or "").strip().lower()
     return p if p in _VALID_PHASES else default
+
+
+def strip_llm_noise(text: str) -> str:
+    """Remove accidental <think> blocks or markdown code fences around Maestro JSON."""
+    s = _THINK_RE.sub("", text or "").strip()
+    m = _FENCE_RE.match(s)
+    if m:
+        s = m.group(1).strip()
+    return s
+
+
+def parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, bytes]]:
+    """Zero-dependency RFC 7578 multipart/form-data parser -> (text_fields, file_blobs)."""
+    m = _BOUNDARY_RE.search(content_type or "")
+    if not m:
+        raise ValueError("Missing multipart boundary")
+    boundary = (m.group(1) or m.group(2)).encode("latin-1")
+    delim = b"--" + boundary
+    fields: dict[str, str] = {}
+    files: dict[str, bytes] = {}
+    parts = body.split(delim)
+    for part in parts[1:]:
+        if not part or part.startswith(b"--"):
+            break
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        sep = part.find(b"\r\n\r\n")
+        if sep < 0:
+            continue
+        head = part[:sep].decode("latin-1", errors="replace")
+        payload = part[sep + 4:]
+        disp = ""
+        for line in head.split("\r\n"):
+            if line.lower().startswith("content-disposition:"):
+                disp = line
+                break
+        nm = _NAME_RE.search(disp)
+        if not nm:
+            continue
+        name = nm.group(1)
+        if "filename=" in disp or name in ("audio", "cover"):
+            files[name] = payload
+        else:
+            fields[name] = payload.decode("utf-8", errors="replace").strip()
+    return fields, files
 
 
 @dataclass
@@ -51,6 +112,7 @@ class BrowserWorker:
     fails: int = 0
     last_job: dict = field(default_factory=dict)
     current_job: str | None = None
+    capabilities: list[str] = field(default_factory=lambda: ["render_audio"])
 
     @property
     def name(self) -> str:
@@ -74,7 +136,7 @@ class BrowserWorker:
             "worker_id": self.id,
             "kind": "browser",
             "online": True,
-            "capabilities": ["render_audio"],
+            "capabilities": list(self.capabilities),
             "phase": self.phase,
             "gpu": self.gpu,
             "host": "browser",
@@ -90,16 +152,34 @@ class BrowserJob:
     id: str
     worker_id: str
     user: str
-    spec: dict
-    seed: int
-    duration: int
     epoch: int
     started: float
     inflight: dict
+    kind: str = "render"   # "compose" | "render"
+    spec: dict = field(default_factory=dict)
+    seed: int = 0
+    duration: int = 60
+    need_art: bool = False
+    art_prompt: str = ""
+    art_seed: int = 0
+    compose_messages: list[dict] = field(default_factory=list)
+    temperature: float = 0.85
+    max_new_tokens: int = 1024
 
     def payload(self) -> dict:
+        if self.kind == "compose":
+            return {
+                "id": self.id,
+                "kind": "compose",
+                "messages": self.compose_messages,
+                "temperature": self.temperature,
+                "max_new_tokens": self.max_new_tokens,
+                "text_model": BROWSER_TEXT_MODEL_ID,
+                "text_dtype": BROWSER_TEXT_DTYPE,
+            }
         return {
             "id": self.id,
+            "kind": "render",
             "title": self.spec.get("title") or "",
             "prompt": self.spec.get("caption") or "",
             "lyrics": "" if self.spec.get("instrumental") else (self.spec.get("lyrics") or ""),
@@ -109,6 +189,10 @@ class BrowserJob:
             "vocal_language": "en",
             "num_inference_steps": 8,
             "model": BROWSER_MODEL_ID,
+            "need_art": bool(self.need_art),
+            "art_prompt": self.art_prompt,
+            "art_seed": self.art_seed,
+            "art_model": BROWSER_ART_MODEL_ID,
         }
 
 

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import io
+from PIL import Image  # noqa: E402
 import json
 import math
 import os
@@ -24,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from mutagen.flac import FLAC  # noqa: E402
 from mutagen.id3 import ID3  # noqa: E402
 
-from app import audio, browser_worker, db, main, scheduler  # noqa: E402
+from app import audio, browser_worker, db, filenames, main, scheduler  # noqa: E402
 
 
 def make_float32_wav(seconds: float = 1.0, sample_rate: int = 48000, channels: int = 2) -> bytes:
@@ -43,6 +45,29 @@ def make_float32_wav(seconds: float = 1.0, sample_rate: int = 48000, channels: i
     riff_size = 4 + len(fmt_chunk) + len(data_chunk)
     return struct.pack("<4sI4s", b"RIFF", riff_size, b"WAVE") + fmt_chunk + data_chunk
 
+
+
+def make_test_png(size: int = 512) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (size, size), (42, 120, 196)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def encode_multipart(fields: dict[str, str], files: dict[str, tuple[str, str, bytes]]) -> tuple[bytes, str]:
+    boundary = "----RadioBrowserWorkerTestBoundary7MA4YWxkTrZu0gW"
+    parts: list[bytes] = []
+    for k, v in fields.items():
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8")
+        )
+    for k, (fname, ctype, data) in files.items():
+        head = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{fname}\"\r\n"
+            f"Content-Type: {ctype}\r\n\r\n"
+        ).encode("utf-8")
+        parts.append(head + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 def _headers(user: str) -> dict[str, str]:
     return {"Remote-User": user, "Remote-Name": user.title()}
@@ -212,6 +237,167 @@ def run_all() -> None:
         )
         assert r_unreg.status_code == 200 and r_unreg.json()["removed"] is True
         assert "bw_alice_002" not in c.browser_workers
+
+
+        # 10. 3-stage sequential pipeline: Stage 1 compose -> Stage 2 audio + Stage 3 cover art (multipart)
+        st.prompts.clear()
+        st.upcoming.clear()
+        st.backoff_until = 0
+        r = client.post(
+            "/api/browser-worker/register",
+            json={
+                "worker_id": "bw_alice_3stage",
+                "label": "Browser (WebGPU)",
+                "gpu": "16GB Desktop GPU",
+                "ready": True,
+                "capabilities": ["compose", "render_art", "render_audio"],
+            },
+            headers=_headers("alice"),
+        )
+        assert r.status_code == 200
+        assert sorted(r.json()["worker"]["capabilities"]) == ["compose", "render_art", "render_audio"]
+
+        # With server Maestro offline and no queued spec, claim returns kind == "compose"
+        r = client.post(
+            "/api/browser-worker/claim",
+            json={"worker_id": "bw_alice_3stage", "supports_compose": True, "supports_art": True},
+            headers=_headers("alice"),
+        )
+        assert r.status_code == 200, r.text
+        cjob = r.json()["job"]
+        assert cjob is not None and cjob["kind"] == "compose"
+        assert cjob["text_model"] == browser_worker.BROWSER_TEXT_MODEL_ID
+        assert cjob["text_dtype"] == "q4f16"
+        assert isinstance(cjob["messages"], list) and len(cjob["messages"]) >= 2
+        assert "[Verse 1]" in cjob["messages"][0]["content"]
+
+        # Invalid JSON rejected with 400
+        r_inv = client.post(
+            f"/api/browser-worker/jobs/{cjob['id']}/composed",
+            json={"worker_id": "bw_alice_3stage", "content": "not json at all"},
+            headers=_headers("alice"),
+        )
+        assert r_inv.status_code == 400
+
+        # Valid Maestro JSON (wrapped in <think> + fence) -> normalized [Section] lyrics, art_prompt, unique title
+        raw_llm = (
+            "<think>planning a cozy song</think>\n```json\n"
+            + json.dumps({
+                "tracks": [{
+                    "title": "Copper Lanterns",
+                    "genre": "Indie",
+                    "mood": "Cozy",
+                    "caption": "Warm indie folk with fingerpicked acoustic guitar, brushed drums, intimate vocals, 92 BPM",
+                    "lyrics": "[Verse 1]\nCopper lanterns on the porch tonight\nRain taps gentle on the window pane\n\n[Chorus]\nStay a while until the morning light\nWe will hum along the quiet rain",
+                    "instrumental": False,
+                    "art": "warm copper lanterns glowing on a rainy wooden porch at dusk, album cover with text",
+                }]
+            })
+            + "\n```"
+        )
+        r_comp = client.post(
+            f"/api/browser-worker/jobs/{cjob['id']}/composed",
+            json={"worker_id": "bw_alice_3stage", "content": raw_llm, "model": "Qwen3-4B-Instruct-2507 (WebGPU)", "supports_art": True},
+            headers=_headers("alice"),
+        )
+        assert r_comp.status_code == 200, r_comp.text
+        rjob = r_comp.json()["job"]
+        assert rjob["kind"] == "render"
+        assert rjob["title"] == "Copper Lanterns"
+        assert "[Verse 1]\n" in rjob["lyrics"] and "\n\n[Chorus]\n" in rjob["lyrics"]
+        assert rjob["need_art"] is True
+        assert rjob["art_prompt"] and "album cover" not in rjob["art_prompt"].lower() and "text" not in rjob["art_prompt"].lower()
+
+        # Upload multipart WAV + real PNG cover -> normalized to 1000x1000, saved to <stem>.png, embedded in FLAC + MP3
+        mp_body, mp_ctype = encode_multipart(
+            fields={
+                "worker_id": "bw_alice_3stage",
+                "gen_seconds": "11.2",
+                "model": browser_worker.BROWSER_ENGINE,
+                "art_seconds": "6.8",
+                "art_model": browser_worker.BROWSER_ART_ENGINE,
+            },
+            files={
+                "audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.1)),
+                "cover": ("cover.png", "image/png", make_test_png(512)),
+            },
+        )
+        r_mp = client.post(
+            f"/api/browser-worker/jobs/{rjob['id']}/upload",
+            content=mp_body,
+            headers={**_headers("alice"), "Content-Type": mp_ctype},
+        )
+        assert r_mp.status_code == 200, r_mp.text
+        tid_art = r_mp.json()["track_id"]
+        t_art = db.track(tid_art)
+        assert t_art is not None and t_art["filename"] == "copper-lanterns"
+        p_art = audio.track_paths("alice", tid_art, t_art["filename"])
+        assert p_art["cover"].is_file()
+        assert Image.open(p_art["cover"]).size == (1000, 1000)
+        f_art = FLAC(p_art["flac"])
+        assert f_art.get("COVER_ENGINE") == [browser_worker.BROWSER_ART_ENGINE]
+        assert len(f_art.pictures) == 1
+        m_art = ID3(p_art["mp3"])
+        assert m_art.getall("APIC")
+
+        # 11. Duplicate title disambiguation + graceful fallback when cover PNG is corrupt
+        st.upcoming.clear()
+        r_c2 = client.post(
+            "/api/browser-worker/claim",
+            json={"worker_id": "bw_alice_3stage", "supports_compose": True, "supports_art": True},
+            headers=_headers("alice"),
+        )
+        cjob2 = r_c2.json()["job"]
+        assert cjob2["kind"] == "compose"
+        r_comp2 = client.post(
+            f"/api/browser-worker/jobs/{cjob2['id']}/composed",
+            json={"worker_id": "bw_alice_3stage", "content": raw_llm, "supports_art": True},
+            headers=_headers("alice"),
+        )
+        assert r_comp2.status_code == 200, r_comp2.text
+        rjob2 = r_comp2.json()["job"]
+        assert rjob2["title"] != "Copper Lanterns", f"Expected unique title, got {rjob2['title']!r}"
+
+        # Corrupt cover bytes must NOT fail the audio upload (graceful fallback to procedural cover)
+        mp_bad_cover, mp_bad_ctype = encode_multipart(
+            fields={"worker_id": "bw_alice_3stage", "gen_seconds": "9.5"},
+            files={
+                "audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.0)),
+                "cover": ("cover.png", "image/png", b"not-a-valid-png"),
+            },
+        )
+        r_fb = client.post(
+            f"/api/browser-worker/jobs/{rjob2['id']}/upload",
+            content=mp_bad_cover,
+            headers={**_headers("alice"), "Content-Type": mp_bad_ctype},
+        )
+        assert r_fb.status_code == 200, r_fb.text
+        t_fb = db.track(r_fb.json()["track_id"])
+        assert t_fb is not None and t_fb["filename"] != t_art["filename"]
+        p_fb = audio.track_paths("alice", t_fb["id"], t_fb["filename"])
+        assert p_fb["flac"].is_file() and p_fb["mp3"].is_file() and p_fb["cover"].is_file()
+
+        # 12. When st.prompts already has a composed spec, claim skips Stage 1 and returns kind == "render"
+        st.upcoming.clear()
+        st.prompts.append({
+            "title": "Precomposed Song",
+            "genre": "Jazz",
+            "mood": "Chill",
+            "caption": "Soft late-night piano trio with upright bass and brushed snare, 84 BPM",
+            "lyrics": "",
+            "instrumental": True,
+            "hue": 30,
+            "epoch": st.epoch,
+            "composer": "Maestro",
+        })
+        r_skip = client.post(
+            "/api/browser-worker/claim",
+            json={"worker_id": "bw_alice_3stage", "supports_compose": True, "supports_art": True},
+            headers=_headers("alice"),
+        )
+        assert r_skip.status_code == 200
+        sjob = r_skip.json()["job"]
+        assert sjob is not None and sjob["kind"] == "render" and sjob["title"] == "Precomposed Song"
 
     print("browser_worker ok")
 
