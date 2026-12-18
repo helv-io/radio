@@ -1,5 +1,11 @@
-// Opt-in 3-stage sequential WebGPU Browser Worker & Model Manager for helv.io Radio.
+// Opt-in 4-stage sequential WebGPU Browser Worker & Model Manager for helv.io Radio.
 // Dynamically imported only when enabled or when Settings opens on a WebGPU desktop browser.
+//
+// Sequential stages (one pipeline in VRAM at a time, dispose() between stages):
+//   Stage 1 (optional): @huggingface/transformers@4.3.2 -> onnx-community/Qwen3-4B-Instruct-2507-ONNX (q4f16)
+//   Stage 2:            @huggingface/diffusers@0.0.1-preview.2 -> ACE-Music/acestep-v15-xl-turbo-diffusers
+//   Stage 3 (optional): @huggingface/diffusers@0.0.1-preview.2 -> unsloth/Qwen-Image-2.1-Turbo-GGUF
+//   Stage 4 (optional): @huggingface/transformers@4.3.2 -> onnx-community/whisper-large-v3-turbo_timestamped
 
 export const TRANSFORMERS_VERSION = "4.3.2";
 export const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TRANSFORMERS_VERSION;
@@ -15,10 +21,16 @@ const ENGINE_LABEL = "ACE-Step 1.5 XL Turbo (WebGPU)";
 export const ART_MODEL_ID = "unsloth/Qwen-Image-2.1-Turbo-GGUF";
 const ART_ENGINE_LABEL = "Qwen-Image 2.1 Turbo (WebGPU)";
 
+export const ALIGN_MODEL_ID = "onnx-community/whisper-large-v3-turbo_timestamped";
+export const ALIGN_DTYPE = { encoder_model: "fp16", decoder_model_merged: "q4" };
+const ALIGN_ENGINE_LABEL = "Whisper Large v3 Turbo (WebGPU)";
+
 const HEARTBEAT_MS = 12000;
 const POLL_MS = 4000;
 const ERROR_BACKOFF_MS = 8000;
 const CACHED_THRESHOLD_BYTES = 1024 * 1024; // 1 MB
+const GAP_BLANK = 6.0;
+const SECTION_RE = /^\s*[\[(].*[\])]\s*$/;
 
 export const MODELS = [
   {
@@ -53,10 +65,232 @@ export const MODELS = [
     cacheApi: ["resource-cache-v1"],
     idb: ["gguf-cache-v1", "safetensors-cache-v1"],
   },
+  {
+    key: "align",
+    title: "Whisper · Sync",
+    repo: ALIGN_MODEL_ID,
+    approxBytes: 1.61e9,
+    matchRepos: [ALIGN_MODEL_ID],
+    cacheApi: ["transformers-cache"],
+    idb: [],
+  },
 ];
 
 const MODEL_BY_KEY = Object.fromEntries(MODELS.map(m => [m.key, m]));
 
+// ---------- Stage 4: 16 kHz mono resampling & radio_lrc.py Needleman-Wunsch alignment ----------
+export function resampleTo16kMono(rawAudio) {
+  const data = rawAudio && (rawAudio.audio || rawAudio.data);
+  const sr = Number(rawAudio && rawAudio.sampling_rate) || 48000;
+  const ch = Math.max(1, Number(rawAudio && rawAudio.channels) || 1);
+  if (!data || !data.length) return new Float32Array(0);
+  const frames = Math.floor(data.length / ch);
+  const targetSr = 16000;
+  const outLen = Math.max(1, Math.round(frames * targetSr / sr));
+  const out = new Float32Array(outLen);
+  const ratio = sr / targetSr;
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.min(frames - 1, Math.floor(pos));
+    const i1 = Math.min(frames - 1, i0 + 1);
+    const frac = pos - i0;
+    let s0 = 0, s1 = 0;
+    const o0 = i0 * ch, o1 = i1 * ch;
+    for (let c = 0; c < ch; c++) {
+      s0 += data[o0 + c];
+      s1 += data[o1 + c];
+    }
+    out[i] = (s0 * (1 - frac) + s1 * frac) / ch;
+  }
+  return out;
+}
+
+export function lyricLines(lyrics) {
+  const out = [];
+  for (const ln of String(lyrics || "").split(/\r?\n/)) {
+    const s = ln.trim();
+    if (!s || SECTION_RE.test(s)) continue;
+    out.push(s);
+  }
+  return out;
+}
+
+export function normWords(s) {
+  const clean = String(s || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/['’]/g, "");
+  return clean.match(/[a-z0-9]+/g) || [];
+}
+
+function wordSim(a, b) {
+  if (a === b) return 1.0;
+  if (a.length < 3 || b.length < 3) return 0.0;
+  const n = a.length, m = b.length;
+  let prev = new Uint16Array(m + 1);
+  let cur = new Uint16Array(m + 1);
+  for (let i = 1; i <= n; i++) {
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= m; j++) {
+      if (ca === b.charCodeAt(j - 1)) cur[j] = prev[j - 1] + 1;
+      else cur[j] = prev[j] >= cur[j - 1] ? prev[j] : cur[j - 1];
+    }
+    const tmp = prev; prev = cur; cur = tmp;
+    cur.fill(0);
+  }
+  return (2 * prev[m]) / (n + m);
+}
+
+function nwAlign(lw, tw) {
+  const n = lw.length, m = tw.length;
+  const GAP_L = -1.0, GAP_T = -0.4;
+  const cols = m + 1;
+  const score = new Float32Array((n + 1) * cols);
+  const back = new Uint8Array((n + 1) * cols);
+  for (let i = 1; i <= n; i++) {
+    score[i * cols] = i * GAP_L;
+    back[i * cols] = 1;
+  }
+  for (let j = 1; j <= m; j++) {
+    score[j] = 0.0;
+    back[j] = 2;
+  }
+  for (let i = 1; i <= n; i++) {
+    const a = lw[i - 1];
+    const row = i * cols;
+    const prev = (i - 1) * cols;
+    const gapT = i === n ? 0.0 : GAP_T;
+    for (let j = 1; j <= m; j++) {
+      const s = wordSim(a, tw[j - 1]);
+      const d = score[prev + j - 1] + (s >= 0.999 ? 2.0 : (s >= 0.75 ? 1.2 : -0.8));
+      const u = score[prev + j] + GAP_L;
+      const l = score[row + j - 1] + gapT;
+      if (d >= u && d >= l) {
+        score[row + j] = d; back[row + j] = 0;
+      } else if (u >= l) {
+        score[row + j] = u; back[row + j] = 1;
+      } else {
+        score[row + j] = l; back[row + j] = 2;
+      }
+    }
+  }
+  const res = new Array(n).fill(null);
+  let i = n, j = m;
+  while (i > 0 && j >= 0) {
+    if (j === 0) { i -= 1; continue; }
+    const b = back[i * cols + j];
+    if (b === 0) {
+      if (wordSim(lw[i - 1], tw[j - 1]) >= 0.75) res[i - 1] = j - 1;
+      i -= 1; j -= 1;
+    } else if (b === 1) {
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  return res;
+}
+
+function fmtLrcTs(t) {
+  const cs = Math.max(0, Math.round(t * 100));
+  const mm = String(Math.floor(cs / 6000)).padStart(2, "0");
+  const ss = String(Math.floor(cs / 100) % 60).padStart(2, "0");
+  const cc = String(cs % 100).padStart(2, "0");
+  return mm + ":" + ss + "." + cc;
+}
+
+export function extractWhisperWords(result, duration) {
+  const words = [];
+  const chunks = (result && Array.isArray(result.chunks)) ? result.chunks : [];
+  for (const ch of chunks) {
+    if (!ch || !ch.text || !Array.isArray(ch.timestamp)) continue;
+    const s = typeof ch.timestamp[0] === "number" ? ch.timestamp[0] : 0;
+    const e = typeof ch.timestamp[1] === "number" ? ch.timestamp[1] : Math.min(duration || s + 0.4, s + 0.4);
+    const toks = normWords(ch.text);
+    if (!toks.length) continue;
+    const step = toks.length > 1 ? Math.max(0.05, (e - s) / toks.length) : (e - s);
+    for (let k = 0; k < toks.length; k++) {
+      words.push([toks[k], s + k * step, Math.max(s + (k + 1) * step, s + k * step + 0.05)]);
+    }
+  }
+  return words;
+}
+
+export function alignLyricsToWords(lyrics, words, duration, meta = {}) {
+  const lines = lyricLines(lyrics);
+  if (!lines.length || !words || !words.length) return "";
+  const lw = [], owner = [];
+  for (let k = 0; k < lines.length; k++) {
+    for (const w of normWords(lines[k])) { lw.push(w); owner.push(k); }
+  }
+  if (!lw.length) return "";
+  const idx = nwAlign(lw, words.map(w => w[0]));
+  const starts = new Array(lines.length).fill(null);
+  const ends = new Array(lines.length).fill(null);
+  for (let k = 0; k < lines.length; k++) {
+    const pos = [];
+    for (let p = 0; p < owner.length; p++) if (owner[p] === k) pos.push(p);
+    const hit = pos.filter(p => idx[p] !== null).map(p => [p, idx[p]]);
+    if (!hit.length || hit.length < Math.max(1, Math.round(pos.length * 0.25))) continue;
+    const [p0, j0] = hit[0];
+    starts[k] = Math.max(0.0, words[j0][1] - 0.30 * (p0 - pos[0]));
+    const [pl, jl] = hit[hit.length - 1];
+    ends[k] = words[jl][2] + 0.30 * (pos[pos.length - 1] - pl);
+  }
+  let last = -1.0;
+  for (let k = 0; k < lines.length; k++) {
+    if (starts[k] !== null) {
+      if (starts[k] <= last) { starts[k] = null; ends[k] = null; }
+      else last = starts[k];
+    }
+  }
+  const known = [];
+  for (let k = 0; k < lines.length; k++) if (starts[k] !== null) known.push(k);
+  if (!known.length) return "";
+  const wc = lines.map(l => Math.max(1, normWords(l).length));
+  const sumWc = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += wc[i]; return s; };
+  for (let k = 0; k < lines.length; k++) {
+    if (starts[k] !== null) continue;
+    let prev = null, nxt = null;
+    for (const q of known) { if (q < k) prev = q; else if (q > k && nxt === null) nxt = q; }
+    if (prev !== null && nxt !== null) {
+      const a = (ends[prev] !== null && ends[prev] < starts[nxt]) ? ends[prev] : starts[prev];
+      const tot = sumWc(prev + 1, nxt);
+      const before = sumWc(prev + 1, k);
+      starts[k] = a + (starts[nxt] - a) * before / Math.max(1, tot);
+    } else if (prev !== null) {
+      starts[k] = (ends[prev] !== null ? ends[prev] : starts[prev]) + 0.35 * sumWc(prev + 1, k) + 0.3;
+    } else {
+      starts[k] = Math.max(0.0, starts[nxt] - 0.35 * sumWc(k, nxt) - 0.3);
+    }
+    ends[k] = null;
+  }
+  const dur = Math.max(1, Number(duration) || 60);
+  const out = [];
+  for (let k = 0; k < lines.length; k++) {
+    let t = Math.min(starts[k], Math.max(0.0, dur - 0.5));
+    if (out.length && t <= out[out.length - 1][0]) t = out[out.length - 1][0] + 0.05;
+    out.push([t, lines[k]]);
+    const nxtT = k + 1 < lines.length ? starts[k + 1] : dur;
+    if (ends[k] !== null && nxtT - ends[k] > GAP_BLANK) {
+      out.push([ends[k] + 0.4, ""]);
+    }
+  }
+  const head = [];
+  if (meta.title) head.push("[ti:" + meta.title + "]");
+  if (meta.artist) head.push("[ar:" + meta.artist + "]");
+  if (dur) {
+    const lm = String(Math.floor(dur / 60)).padStart(2, "0");
+    const ls = String(Math.floor(dur) % 60).padStart(2, "0");
+    head.push("[length:" + lm + ":" + ls + "]");
+  }
+  head.push("[by:radio.helv.io browser-worker]");
+  const body = out.map(([t, txt]) => txt ? ("[" + fmtLrcTs(t) + "] " + txt) : ("[" + fmtLrcTs(t) + "]"));
+  return head.concat(body).join("\n") + "\n";
+}
+
+// ---------- Real Cache API + IndexedDB inspection & deletion ----------
 function matchesModel(urlOrKey, model) {
   const s = String(urlOrKey || "").toLowerCase();
   return model.matchRepos.some(r => s.includes(r.toLowerCase()));
@@ -86,7 +320,6 @@ function openExistingIdb(name) {
     let created = false;
     const req = indexedDB.open(name);
     req.onupgradeneeded = () => {
-      // Do not create an empty database just to inspect it.
       created = true;
       try { req.transaction.abort(); } catch {}
     };
@@ -178,7 +411,7 @@ async function inspectCacheApi(cacheName, modelsToMeasure) {
         const res = await cache.match(req);
         if (res) {
           const cl = res.headers.get("content-length");
-          if (cl && /^d+$/.test(cl)) {
+          if (cl && /^\d+$/.test(cl)) {
             bytes = Number(cl);
           } else {
             const blob = await res.blob();
@@ -320,9 +553,14 @@ export async function probeWebGpu() {
   }
 }
 
+function isWebGpuOomError(err) {
+  const s = String((err && err.message) || err || "");
+  return /CheckVkOOMThenSuccessImpl|Out of memory|Invalid Buffer|OrtRun|max buffer size|VK_ERROR_OUT_OF_DEVICE_MEMORY/i.test(s);
+}
+
 function blankModelRuntime() {
   return {
-    phase: "idle", // "idle" | "downloading" | "loaded" | "running" | "error"
+    phase: "idle", // "idle" | "checking" | "downloading" | "loaded" | "running" | "error"
     progress: null,
     loadedBytes: 0,
     totalBytes: 0,
@@ -354,18 +592,23 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
   let workerId = "";
   let gpuName = "WebGPU";
   let activePipe = null;
-  let activeKind = ""; // "text" | "audio" | "art" | ""
+  let activeKind = ""; // "text" | "audio" | "art" | "align" | ""
   let stageController = null;
-  let downloadControllers = new Map(); // key -> AbortController
+  let downloadControllers = new Map();
   let heartbeatTimer = 0;
   let pollTimer = 0;
   let currentJobId = "";
-  let stages = typeof getStages === "function" ? { ...getStages() } : { text: true, audio: true, art: true };
+  let textOomDisabled = false;
+  let alignOomDisabled = false;
+  let stages = typeof getStages === "function"
+    ? { ...getStages() }
+    : { text: true, audio: true, art: true, align: true };
   let state = { phase: "idle", label: "Off", progress: null, error: "", ready: false };
   const modelState = {
     text: blankModelRuntime(),
     audio: blankModelRuntime(),
     art: blankModelRuntime(),
+    align: blankModelRuntime(),
   };
 
   function emit(patch) {
@@ -386,8 +629,9 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
 
   function activeCaps() {
     const caps = ["render_audio"];
-    if (stages.text) caps.push("compose");
+    if (stages.text && !textOomDisabled) caps.push("compose");
     if (stages.art) caps.push("render_art");
+    if (stages.align && !alignOomDisabled) caps.push("align_lyrics");
     return caps;
   }
 
@@ -456,9 +700,10 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     pollTimer = setTimeout(() => { pollOnce(); }, delayMs);
   }
 
-  function makeDiffusersTracker(key, stagePrefix, phaseName) {
+  function makeDiffusersTracker(key, stagePrefix, phaseName, isVerify = false) {
     const compBytes = new Map();
     const speedOf = makeSpeedMeter();
+    let sawNetwork = !isVerify;
     return (ev) => {
       if (!ev) return;
       const comp = ev.component || ev.name || "weights";
@@ -466,6 +711,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         const cur = compBytes.get(comp);
         compBytes.set(comp, { ...cur, loaded: cur.total, done: true });
       } else if (typeof ev.loaded === "number" && typeof ev.total === "number" && ev.total > 0) {
+        if (!ev.fromCache && ev.loaded > 0) sawNetwork = true;
         compBytes.set(comp, {
           loaded: ev.loaded,
           total: ev.total,
@@ -484,7 +730,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
       const pct = total > 0 ? Math.max(0, Math.min(1, loaded / total)) : 0;
       const speedBps = ev.fromCache ? 0 : speedOf(loaded);
       emitModel(key, {
-        phase: "downloading",
+        phase: sawNetwork ? "downloading" : "checking",
         progress: pct,
         loadedBytes: loaded,
         totalBytes: total,
@@ -500,12 +746,16 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     };
   }
 
-  function makeTransformersTracker(stagePrefix) {
+  function makeTransformersTracker(key, stagePrefix, phaseName, isVerify = false) {
     const files = new Map();
     const speedOf = makeSpeedMeter();
+    let sawNetwork = !isVerify;
     return (ev) => {
       if (!ev) return;
       const fname = ev.file || ev.name || "model";
+      if (ev.status === "download" || ev.status === "progress") {
+        sawNetwork = true;
+      }
       if (ev.status === "done" && files.has(fname)) {
         const cur = files.get(fname);
         files.set(fname, { ...cur, loaded: cur.total, done: true });
@@ -521,9 +771,9 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         if (f.done) doneCount += 1;
       }
       const pct = total > 0 ? Math.max(0, Math.min(1, loaded / total)) : 0;
-      const speedBps = speedOf(loaded);
-      emitModel("text", {
-        phase: "downloading",
+      const speedBps = sawNetwork ? speedOf(loaded) : 0;
+      emitModel(key, {
+        phase: sawNetwork ? "downloading" : "checking",
         progress: pct,
         loadedBytes: loaded,
         totalBytes: total,
@@ -534,22 +784,22 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         error: "",
       });
       if (stagePrefix && running) {
-        emit({ phase: "composing", label: stagePrefix + Math.round(pct * 100) + "%", progress: pct });
+        emit({ phase: phaseName, label: stagePrefix + Math.round(pct * 100) + "%", progress: pct });
       }
     };
   }
 
-  async function loadTextPipe(modelId, dtype, stagePrefix) {
+  async function loadTextPipe(modelId, dtype, stagePrefix, isVerify = false) {
     await requestPersistentStorage();
     const { pipeline } = await import(TRANSFORMERS_CDN);
     return await pipeline("text-generation", modelId || TEXT_MODEL_ID, {
       dtype: dtype || TEXT_DTYPE,
       device: "webgpu",
-      progress_callback: makeTransformersTracker(stagePrefix),
+      progress_callback: makeTransformersTracker("text", stagePrefix, "composing", isVerify),
     });
   }
 
-  async function loadAudioPipe(modelId, signal, stagePrefix) {
+  async function loadAudioPipe(modelId, signal, stagePrefix, isVerify = false) {
     await requestPersistentStorage();
     const { AceStepPipeline } = await import(DIFFUSERS_CDN);
     const id = modelId || MODEL_ID;
@@ -558,13 +808,13 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     const pipe = await AceStepPipeline.from_pretrained(id, {
       device_map: "cpu",
       signal,
-      progress_callback: makeDiffusersTracker("audio", stagePrefix, "downloading"),
+      progress_callback: makeDiffusersTracker("audio", stagePrefix, "downloading", isVerify),
     });
     if (typeof pipe.enable_model_cpu_offload === "function") pipe.enable_model_cpu_offload();
     return pipe;
   }
 
-  async function loadArtPipe(modelId, signal, stagePrefix) {
+  async function loadArtPipe(modelId, signal, stagePrefix, isVerify = false) {
     await requestPersistentStorage();
     const { QwenImage21Pipeline } = await import(DIFFUSERS_CDN);
     const id = modelId || ART_MODEL_ID;
@@ -573,13 +823,23 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     const pipe = await QwenImage21Pipeline.from_pretrained(id, {
       device_map: "cpu",
       signal,
-      progress_callback: makeDiffusersTracker("art", stagePrefix, "painting"),
+      progress_callback: makeDiffusersTracker("art", stagePrefix, "painting", isVerify),
     });
     if (typeof pipe.enable_model_cpu_offload === "function") pipe.enable_model_cpu_offload();
     return pipe;
   }
 
-  async function downloadModel(key) {
+  async function loadAlignPipe(modelId, stagePrefix, isVerify = false) {
+    await requestPersistentStorage();
+    const { pipeline } = await import(TRANSFORMERS_CDN);
+    return await pipeline("automatic-speech-recognition", modelId || ALIGN_MODEL_ID, {
+      dtype: ALIGN_DTYPE,
+      device: "webgpu",
+      progress_callback: makeTransformersTracker("align", stagePrefix, "aligning", isVerify),
+    });
+  }
+
+  async function downloadModel(key, { verify = false } = {}) {
     if (!MODEL_BY_KEY[key] || downloadControllers.has(key)) return;
     const probe = await probeWebGpu();
     if (!probe.ok) {
@@ -588,15 +848,17 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     }
     const ctrl = new AbortController();
     downloadControllers.set(key, ctrl);
-    emitModel(key, { ...blankModelRuntime(), phase: "downloading", progress: 0 });
+    emitModel(key, { ...blankModelRuntime(), phase: verify ? "checking" : "downloading", progress: verify ? null : 0 });
     let tempPipe = null;
     try {
       if (key === "text") {
-        tempPipe = await loadTextPipe(TEXT_MODEL_ID, TEXT_DTYPE, "");
+        tempPipe = await loadTextPipe(TEXT_MODEL_ID, TEXT_DTYPE, "", verify);
       } else if (key === "audio") {
-        tempPipe = await loadAudioPipe(MODEL_ID, ctrl.signal, "");
+        tempPipe = await loadAudioPipe(MODEL_ID, ctrl.signal, "", verify);
       } else if (key === "art") {
-        tempPipe = await loadArtPipe(ART_MODEL_ID, ctrl.signal, "");
+        tempPipe = await loadArtPipe(ART_MODEL_ID, ctrl.signal, "", verify);
+      } else if (key === "align") {
+        tempPipe = await loadAlignPipe(ALIGN_MODEL_ID, "", verify);
       }
       if (tempPipe && typeof tempPipe.dispose === "function") {
         try { await tempPipe.dispose(); } catch {}
@@ -629,7 +891,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     const info = await inspectStorage();
     for (const m of MODELS) {
       if (!info.models[m.key].cached) {
-        await downloadModel(m.key);
+        await downloadModel(m.key, { verify: false });
       }
     }
   }
@@ -651,11 +913,16 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
   }
 
   function setStages(next) {
+    const prevText = stages.text;
+    const prevAlign = stages.align;
     stages = {
       text: next.text !== false,
       audio: true,
       art: next.art !== false,
+      align: next.align !== false,
     };
+    if (stages.text && !prevText) textOomDisabled = false;
+    if (stages.align && !prevAlign) alignOomDisabled = false;
     if (running && registered && workerId) {
       postJson("/api/browser-worker/register", {
         worker_id: workerId,
@@ -671,29 +938,50 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
 
   async function runStage1Compose(job) {
     await disposeActive();
-    emit({ phase: "composing", label: "Stage 1/3 · Maestro", progress: 0, error: "", ready: true });
-    sendHeartbeat();
-    activePipe = await loadTextPipe(job.text_model || TEXT_MODEL_ID, job.text_dtype || TEXT_DTYPE, "Stage 1/3 · ");
-    activeKind = "text";
-    if (!running) { await disposeActive(); return null; }
-
-    emitModel("text", { phase: "running", progress: null, speedBps: 0, fileName: "" });
-    emit({ phase: "composing", label: "Stage 1/3 · Composing", progress: null });
+    emit({ phase: "composing", label: "Stage 1/4 · Maestro", progress: 0, error: "", ready: true });
     sendHeartbeat();
     let content = "";
+    let stageErr = null;
     try {
+      activePipe = await loadTextPipe(job.text_model || TEXT_MODEL_ID, job.text_dtype || TEXT_DTYPE, "Stage 1/4 · ");
+      activeKind = "text";
+      if (!running) { await disposeActive(); return null; }
+
+      emitModel("text", { phase: "running", progress: null, speedBps: 0, fileName: "" });
+      emit({ phase: "composing", label: "Stage 1/4 · Composing", progress: null });
+      sendHeartbeat();
       const out = await activePipe(job.messages || [], {
-        max_new_tokens: Number(job.max_new_tokens) || 1024,
+        max_new_tokens: Number(job.max_new_tokens) || 700,
         temperature: typeof job.temperature === "number" ? job.temperature : 0.85,
         do_sample: true,
         return_full_text: false,
       });
       content = extractGeneratedText(out);
+    } catch (e) {
+      stageErr = e;
     } finally {
       await disposeActive();
       refreshStorage();
     }
     if (!running) return null;
+
+    if (stageErr) {
+      const oom = isWebGpuOomError(stageErr);
+      if (oom) textOomDisabled = true;
+      emitModel("text", {
+        phase: "error",
+        progress: null,
+        speedBps: 0,
+        error: oom ? "WebGPU OOM — skipped" : String((stageErr && stageErr.message) || stageErr).slice(0, 120),
+      });
+      const fb = await postJson("/api/browser-worker/jobs/" + encodeURIComponent(job.id) + "/composed", {
+        worker_id: workerId,
+        fallback: true,
+        supports_art: !!stages.art,
+        supports_align: !!(stages.align && !alignOomDisabled),
+      });
+      return fb && fb.job ? fb.job : null;
+    }
 
     try {
       const resp = await postJson("/api/browser-worker/jobs/" + encodeURIComponent(job.id) + "/composed", {
@@ -701,6 +989,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         content,
         model: TEXT_ENGINE_LABEL,
         supports_art: !!stages.art,
+        supports_align: !!(stages.align && !alignOomDisabled),
       });
       return resp && resp.job ? resp.job : null;
     } catch {
@@ -708,6 +997,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         worker_id: workerId,
         fallback: true,
         supports_art: !!stages.art,
+        supports_align: !!(stages.align && !alignOomDisabled),
       });
       return fb && fb.job ? fb.job : null;
     }
@@ -721,14 +1011,14 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
 
     if (activeKind !== "audio" || !activePipe) {
       await disposeActive();
-      activePipe = await loadAudioPipe(job.model || MODEL_ID, stageController.signal, "Stage 2/3 · ");
+      activePipe = await loadAudioPipe(job.model || MODEL_ID, stageController.signal, "Stage 2/4 · ");
       activeKind = "audio";
       if (!running) { await disposeActive(); return null; }
       refreshStorage();
     }
 
     emitModel("audio", { phase: "running", progress: 0, speedBps: 0, fileName: title });
-    emit({ phase: "generating", label: "Stage 2/3 · " + title, progress: 0, error: "", ready: true });
+    emit({ phase: "generating", label: "Stage 2/4 · " + title, progress: 0, error: "", ready: true });
     sendHeartbeat();
     const t0 = performance.now();
     const gen = new Generator().manual_seed(Number(job.seed) || 0);
@@ -745,7 +1035,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         if (stage === "denoise" && total) {
           const pct = Math.max(0, Math.min(1, Number(step || 0) / Number(total)));
           emitModel("audio", { phase: "running", progress: pct, fileName: "step " + step + "/" + total });
-          emit({ phase: "generating", label: "Stage 2/3 · " + title + " · " + step + "/" + total, progress: pct });
+          emit({ phase: "generating", label: "Stage 2/4 · " + title + " · " + step + "/" + total, progress: pct });
         }
       },
     });
@@ -753,14 +1043,16 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     if (!audios || !audios[0] || typeof audios[0].toBlob !== "function") {
       throw new Error("No audio returned");
     }
-    const wavBlob = audios[0].toBlob();
+    const rawAudio = audios[0];
+    const wavBlob = rawAudio.toBlob();
     const genSeconds = (performance.now() - t0) / 1000;
-    if (job.need_art && stages.art) {
+    const willSwap = (job.need_art && stages.art) || (job.need_align && stages.align && !job.instrumental && (job.lyrics || "").trim());
+    if (willSwap) {
       await disposeActive();
     } else {
       emitModel("audio", { phase: "loaded", progress: null, speedBps: 0, fileName: "" });
     }
-    return { wavBlob, genSeconds };
+    return { wavBlob, rawAudio, genSeconds };
   }
 
   async function runStage3Art(job) {
@@ -771,13 +1063,13 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
       const { Generator } = await import(DIFFUSERS_CDN);
       if (!running) return null;
 
-      activePipe = await loadArtPipe(job.art_model || ART_MODEL_ID, stageController.signal, "Stage 3/3 · ");
+      activePipe = await loadArtPipe(job.art_model || ART_MODEL_ID, stageController.signal, "Stage 3/4 · ");
       activeKind = "art";
       if (!running) { await disposeActive(); return null; }
       refreshStorage();
 
       emitModel("art", { phase: "running", progress: 0, speedBps: 0, fileName: title });
-      emit({ phase: "painting", label: "Stage 3/3 · " + title, progress: 0 });
+      emit({ phase: "painting", label: "Stage 3/4 · " + title, progress: 0 });
       sendHeartbeat();
       const t0 = performance.now();
       const { images } = await activePipe({
@@ -792,7 +1084,7 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
           if (stage === "denoise" && total) {
             const pct = Math.max(0, Math.min(1, Number(step || 0) / Number(total)));
             emitModel("art", { phase: "running", progress: pct, fileName: "step " + step + "/" + total });
-            emit({ phase: "painting", label: "Stage 3/3 · " + step + "/" + total, progress: pct });
+            emit({ phase: "painting", label: "Stage 3/4 · " + step + "/" + total, progress: pct });
           }
         },
       });
@@ -810,14 +1102,63 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     }
   }
 
+  async function runStage4Align(job, rawAudio) {
+    if (job.instrumental || !(job.lyrics || "").trim() || !rawAudio) return null;
+    const title = job.title ? "“" + job.title + "”" : "lyrics";
+    try {
+      await disposeActive();
+      emit({ phase: "aligning", label: "Stage 4/4 · Whisper", progress: 0, error: "", ready: true });
+      sendHeartbeat();
+      activePipe = await loadAlignPipe(job.align_model || ALIGN_MODEL_ID, "Stage 4/4 · ");
+      activeKind = "align";
+      if (!running) { await disposeActive(); return null; }
+      refreshStorage();
+
+      emitModel("align", { phase: "running", progress: null, speedBps: 0, fileName: title });
+      emit({ phase: "aligning", label: "Stage 4/4 · Syncing " + title, progress: null });
+      sendHeartbeat();
+      const t0 = performance.now();
+      const pcm16k = resampleTo16kMono(rawAudio);
+      if (!pcm16k.length) return null;
+      const duration = pcm16k.length / 16000;
+      const result = await activePipe(pcm16k, {
+        return_timestamps: "word",
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        language: job.vocal_language || "en",
+        task: "transcribe",
+      });
+      if (!running) return null;
+      const words = extractWhisperWords(result, duration);
+      const lrc = alignLyricsToWords(job.lyrics, words, duration, { title: job.title || "" });
+      const alignSeconds = (performance.now() - t0) / 1000;
+      return lrc ? { lrc, alignSeconds } : null;
+    } catch (alignErr) {
+      if (running) {
+        const oom = isWebGpuOomError(alignErr);
+        if (oom) alignOomDisabled = true;
+        emitModel("align", {
+          phase: "error",
+          progress: null,
+          speedBps: 0,
+          error: oom ? "WebGPU OOM — skipped" : String((alignErr && alignErr.message) || alignErr).slice(0, 120),
+        });
+      }
+      return null;
+    } finally {
+      await disposeActive();
+    }
+  }
+
   async function pollOnce() {
     if (!running) return;
     let job = null;
     try {
       const data = await postJson("/api/browser-worker/claim", {
         worker_id: workerId,
-        supports_compose: !!stages.text,
+        supports_compose: !!(stages.text && !textOomDisabled),
         supports_art: !!stages.art,
+        supports_align: !!(stages.align && !alignOomDisabled),
       });
       job = data && data.job ? data.job : null;
     } catch (e) {
@@ -854,6 +1195,12 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         if (!running) return;
       }
 
+      let alignOut = null;
+      if (renderJob.need_align && stages.align && !alignOomDisabled && !renderJob.instrumental && (renderJob.lyrics || "").trim()) {
+        alignOut = await runStage4Align(renderJob, audioOut.rawAudio);
+        if (!running) return;
+      }
+
       const title = renderJob.title ? "“" + renderJob.title + "”" : "song";
       emit({ phase: "uploading", label: "Uploading " + title, progress: null });
       sendHeartbeat();
@@ -867,6 +1214,11 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
         form.append("cover", artOut.coverBlob, "cover.png");
         form.append("art_seconds", artOut.artSeconds.toFixed(1));
         form.append("art_model", ART_ENGINE_LABEL);
+      }
+      if (alignOut && alignOut.lrc) {
+        form.append("lrc", alignOut.lrc);
+        form.append("align_seconds", alignOut.alignSeconds.toFixed(1));
+        form.append("align_model", ALIGN_ENGINE_LABEL);
       }
 
       const r = await fetch("/api/browser-worker/jobs/" + encodeURIComponent(renderJob.id) + "/upload", {
@@ -910,6 +1262,8 @@ export function createBrowserWorker({ onStatus, onModels, onStorage, onTrackRead
     if (running) return;
     running = true;
     unloaded = false;
+    textOomDisabled = false;
+    alignOomDisabled = false;
     const probe = await probeWebGpu();
     if (!probe.ok) {
       running = false;

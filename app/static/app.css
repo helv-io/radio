@@ -41,7 +41,7 @@ svg{width:22px;height:22px;fill:currentColor}
 .nodes{display:flex;gap:10px}
 .node{display:inline-flex;align-items:center;gap:6px;font-size:13px}
 .node::before{content:"";width:7px;height:7px;border-radius:50%;background:#b9c9a3}
-.node.generating::before,.node.composing::before{background:var(--coral);animation:pulse 1.4s ease-in-out infinite}
+.node.generating::before,.node.composing::before,.node.painting::before,.node.aligning::before{background:var(--coral);animation:pulse 1.4s ease-in-out infinite}
 .node.offline::before{background:#d5c6b8}
 @keyframes pulse{50%{opacity:.35}}
 

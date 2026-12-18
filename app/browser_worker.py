@@ -31,8 +31,12 @@ BROWSER_MODEL_ID = "ACE-Music/acestep-v15-xl-turbo-diffusers"
 BROWSER_ART_ENGINE = "Qwen-Image 2.1 Turbo (WebGPU)"
 BROWSER_ART_MODEL_ID = "unsloth/Qwen-Image-2.1-Turbo-GGUF"
 
+BROWSER_ALIGN_ENGINE = "Whisper Large v3 Turbo (WebGPU)"
+BROWSER_ALIGN_MODEL_ID = "onnx-community/whisper-large-v3-turbo_timestamped"
+BROWSER_LRC_MAX_BYTES = 512 * 1024
+
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
-_VALID_PHASES = {"downloading", "loading", "idle", "composing", "generating", "painting", "uploading"}
+_VALID_PHASES = {"downloading", "checking", "loading", "idle", "composing", "generating", "painting", "aligning", "uploading"}
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 _FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S | re.I)
 _BOUNDARY_RE = re.compile(r'boundary=(?:"([^"]+)"|([^;\s]+))', re.I)
@@ -162,9 +166,10 @@ class BrowserJob:
     need_art: bool = False
     art_prompt: str = ""
     art_seed: int = 0
+    need_align: bool = False
     compose_messages: list[dict] = field(default_factory=list)
     temperature: float = 0.85
-    max_new_tokens: int = 1024
+    max_new_tokens: int = 700
 
     def payload(self) -> dict:
         if self.kind == "compose":
@@ -193,6 +198,8 @@ class BrowserJob:
             "art_prompt": self.art_prompt,
             "art_seed": self.art_seed,
             "art_model": BROWSER_ART_MODEL_ID,
+            "need_align": bool(self.need_align),
+            "align_model": BROWSER_ALIGN_MODEL_ID,
         }
 
 

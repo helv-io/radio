@@ -1971,6 +1971,7 @@ const BW_MODEL_META = [
   { key: "text", title: "Maestro · Text", approx: "~2.5 GB", required: false },
   { key: "audio", title: "ACE-Step · Audio", approx: "~10.8 GB", required: true },
   { key: "art", title: "Qwen-Image · Art", approx: "~9.3 GB", required: false },
+  { key: "align", title: "Whisper · Sync", approx: "~1.6 GB", required: false },
 ];
 
 const BW = {
@@ -2006,14 +2007,14 @@ function setBwOptInPref(on) {
 function getBwStages() {
   try {
     const raw = JSON.parse(localStorage.getItem(BW_STAGES_KEY) || "{}");
-    return { text: raw.text !== false, audio: true, art: raw.art !== false };
+    return { text: raw.text !== false, audio: true, art: raw.art !== false, align: raw.align !== false };
   } catch {
-    return { text: true, audio: true, art: true };
+    return { text: true, audio: true, art: true, align: true };
   }
 }
 
 function setBwStages(next) {
-  const clean = { text: next.text !== false, audio: true, art: next.art !== false };
+  const clean = { text: next.text !== false, audio: true, art: next.art !== false, align: next.align !== false };
   try { localStorage.setItem(BW_STAGES_KEY, JSON.stringify(clean)); } catch {}
   if (BW.instance) BW.instance.setStages(clean);
 }
@@ -2111,7 +2112,7 @@ function paintStorageUi() {
   const anyCached = BW_MODEL_META.some(m => info.models[m.key] && info.models[m.key].bytes > 0);
   const anyBusy = BW_MODEL_META.some(m => {
     const rt = BW.models[m.key];
-    return rt && (rt.phase === "downloading" || rt.phase === "running");
+    return rt && (rt.phase === "checking" || rt.phase === "downloading" || rt.phase === "running");
   });
   if (dlAll) dlAll.disabled = allCached || anyBusy;
   if (delAll) {
@@ -2155,7 +2156,9 @@ function paintModelsUi() {
 
     const status = document.createElement("span");
     status.className = "bw-model-status" + (rt.phase === "error" ? " is-error" : "");
-    if (rt.phase === "downloading") {
+    if (rt.phase === "checking") {
+      status.textContent = "Checking";
+    } else if (rt.phase === "downloading") {
       status.textContent = "Downloading";
     } else if (rt.phase === "running") {
       status.textContent = "Running";
@@ -2173,7 +2176,7 @@ function paintModelsUi() {
     head.append(label, status);
     row.append(head);
 
-    if (rt.phase === "downloading" || rt.phase === "running") {
+    if ((rt.phase === "checking" && typeof rt.progress === "number") || rt.phase === "downloading" || rt.phase === "running") {
       const bar = document.createElement("div");
       bar.className = "bw-bar";
       const fill = document.createElement("span");
@@ -2204,7 +2207,7 @@ function paintModelsUi() {
 
     const actions = document.createElement("div");
     actions.className = "bw-model-actions";
-    if (rt.phase === "downloading") {
+    if (rt.phase === "checking" || rt.phase === "downloading") {
       const cancelBtn = document.createElement("button");
       cancelBtn.type = "button";
       cancelBtn.className = "pill share-pill bw-btn-sm";
@@ -2220,7 +2223,7 @@ function paintModelsUi() {
       dlBtn.onclick = async () => {
         clearConfirm();
         const inst = await ensureBwModule();
-        inst.downloadModel(meta.key);
+        inst.downloadModel(meta.key, { verify: st.cached });
       };
       actions.append(dlBtn);
     }

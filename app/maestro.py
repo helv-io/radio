@@ -410,6 +410,52 @@ def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datet
     ]
 
 
+
+BROWSER_SYSTEM = """You are Maestro, music director and songwriter of a personal AI radio station.
+Plan ONE original song for ACE Music. Reply with JSON only, no markdown or chatter:
+{"mood_read":"1-3 words","tracks":[{"title":"Title Case","genre":"...","mood":"...","caption":"...","lyrics":"...","instrumental":false,"art":"...","hue":200}]}
+
+CAPTION (150-400 chars, English): specific genre/style, voice (gender/register/manner) or "instrumental, no vocals", lead instruments, mood/energy arc, mix feel, and tempo like "96 BPM". No artist or song names.
+LYRICS (vocal): original, singable, vivid, 120-240 words, one phrase per line. Hard formatting: every section starts with a bracketed tag on its OWN line ([Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Bridge], [Outro]) with exactly one blank line (\\n\\n) between sections and single \\n inside sections. Write out the full chorus every time.
+INSTRUMENTAL: set "instrumental": true, caption includes "instrumental, no vocals", lyrics contains only bracketed section tags separated by \\n\\n.
+ART: one concrete visual scene for square album art, no text/words/logos.
+TITLE: short, evocative, Title Case, no quotes or "feat."."""
+
+
+def browser_messages(user: str, s: dict, *, now: datetime | None = None) -> list[dict]:
+    """Compact Maestro prompt for browser WebGPU Stage 1 (~450-550 tokens) to keep ONNX prefill buffers
+    well below WebGPU/Vulkan limits while preserving every house lyric and taste rule."""
+    now = now or datetime.now(ZoneInfo(settings.tz))
+    lines = [clock_line(user, now)]
+    gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+    lines.append("Pinned genre: " + (", ".join(gs) if gs else "any (rotate)") + ".")
+    lines.append("Mood: " + (s.get("mood") or "infer from taste") + ".")
+    lines.append("Vocals: " + ("sung" if s.get("vocals", True) else "instrumental only") + ".")
+    if s.get("mood_read"):
+        lines.append(f"Last mood read: {s['mood_read']}.")
+    lines += listener_wishes(s)
+    lines += shape_lines()
+    steers = db.q("SELECT value FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 3", user)
+    if steers:
+        lines.append("Listener requests (newest first): " + "; ".join(f'"{x["value"][:80]}"' for x in steers))
+    landing, avoid = taste_weights(user)
+    if landing:
+        lines.append("Landing well: " + _weight_line(landing[:4]) + ".")
+    if avoid:
+        lines.append("Avoid: " + _weight_line(avoid[:4]) + ".")
+    served = served_rotation(user)[:4]
+    if served:
+        lines.append("Just served (rotate away): " + "; ".join(served) + ".")
+    recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 20", user)
+    if recent:
+        lines.append("Never reuse titles: " + "; ".join(x["title"] for x in recent)[:350])
+    lines.append("Plan 1 song now as JSON only.")
+    return [
+        {"role": "system", "content": BROWSER_SYSTEM},
+        {"role": "user", "content": "\n".join(lines)},
+    ]
+
+
 def clean_title(t: str) -> str:
     t = re.sub(r"[\"“”]|^\s*\d+[.)-]\s*|\(feat\.?[^)]*\)", "", t or "").strip(" -–—.'")
     t = re.sub(r"\s+", " ", t)

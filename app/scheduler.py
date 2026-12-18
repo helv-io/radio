@@ -30,8 +30,9 @@ import httpx
 from . import art, audio, db, filenames, maestro, taste, tuning
 from .config import settings
 from .browser_worker import (BROWSER_ART_ENGINE, BROWSER_COVER_MAX_BYTES, BROWSER_ENGINE,
-                             BROWSER_JOB_MAX_BYTES, BROWSER_TEXT_ENGINE, BrowserJob, BrowserWorker,
-                             clean_phase, clean_worker_id, strip_llm_noise, wav_to_flac)
+                             BROWSER_JOB_MAX_BYTES, BROWSER_LRC_MAX_BYTES, BROWSER_TEXT_ENGINE,
+                             BrowserJob, BrowserWorker, clean_phase, clean_worker_id,
+                             strip_llm_noise, wav_to_flac)
 from .workers import Registry, Worker
 
 log = logging.getLogger("radio")
@@ -870,7 +871,7 @@ class Cluster:
         now = time.time()
         lbl = (" ".join((label or "").split())[:40]) or "Browser (WebGPU)"
         gpu_txt = (" ".join((gpu or "").split())[:80]) or "WebGPU"
-        allowed = {"compose", "render_audio", "render_art"}
+        allowed = {"compose", "render_audio", "render_art", "align_lyrics"}
         caps = sorted(({c for c in (capabilities or []) if c in allowed} | {"render_audio"}))
         if existing:
             existing.label_text = lbl
@@ -929,7 +930,8 @@ class Cluster:
         return True
 
     async def claim_browser_job(self, user: str, worker_id: str,
-                                supports_compose: bool = False, supports_art: bool = False) -> dict | None:
+                                supports_compose: bool = False, supports_art: bool = False,
+                                supports_align: bool = False) -> dict | None:
         self.prune_browser_workers()
         wid = clean_worker_id(worker_id)
         bw = self.browser_workers.get(wid)
@@ -968,7 +970,7 @@ class Cluster:
             has_queued = bool(st.prompts and st.prompts[0]["epoch"] == st.epoch)
             # Stage 1 (browser Maestro): when server Maestro is offline and no spec is queued yet.
             if supports_compose and not has_queued and self.composer_node() is None:
-                msgs = maestro.messages(st.user, s, 1, semantic=None)
+                msgs = maestro.browser_messages(st.user, s)
                 bjob = BrowserJob(
                     id=job_id, worker_id=wid, user=user, epoch=st.epoch, started=time.time(),
                     inflight=inflight, kind="compose", compose_messages=msgs,
@@ -989,6 +991,7 @@ class Cluster:
             song_sec = int(tuning.get("song_seconds"))
             duration = min(240, song_sec) if song_sec > 0 else 60
             need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+            need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
             art_prompt = art.prompt(spec, spec.get("art", ""))
             art_seed = tuning.pick_seed()
             inflight.update(
@@ -1003,7 +1006,7 @@ class Cluster:
             bjob = BrowserJob(
                 id=job_id, worker_id=wid, user=user, epoch=st.epoch, started=time.time(),
                 inflight=inflight, kind="render", spec=spec, seed=seed, duration=duration,
-                need_art=need_art, art_prompt=art_prompt, art_seed=art_seed,
+                need_art=need_art, art_prompt=art_prompt, art_seed=art_seed, need_align=need_align,
             )
             self.browser_jobs[job_id] = bjob
             return bjob.payload()
@@ -1015,7 +1018,8 @@ class Cluster:
             raise
 
     async def submit_browser_composed(self, user: str, worker_id: str, job_id: str, content: str = "",
-                                      model: str = "", fallback: bool = False, supports_art: bool = True) -> dict:
+                                      model: str = "", fallback: bool = False, supports_art: bool = True,
+                                      supports_align: bool = True) -> dict:
         wid = clean_worker_id(worker_id)
         bjob = self.browser_jobs.get(job_id)
         if not bjob:
@@ -1058,6 +1062,7 @@ class Cluster:
         song_sec = int(tuning.get("song_seconds"))
         duration = min(240, song_sec) if song_sec > 0 else 60
         need_art = bool(supports_art and tuning.get("art") and self.registry.route("render_art") is None)
+        need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
         art_prompt = art.prompt(spec, spec.get("art", ""))
         art_seed = tuning.pick_seed()
         bjob.kind = "render"
@@ -1065,6 +1070,7 @@ class Cluster:
         bjob.seed = seed
         bjob.duration = duration
         bjob.need_art = need_art
+        bjob.need_align = need_align
         bjob.art_prompt = art_prompt
         bjob.art_seed = art_seed
         bjob.started = time.time()
@@ -1081,7 +1087,8 @@ class Cluster:
     async def complete_browser_job(self, user: str, worker_id: str, job_id: str, raw_audio: bytes,
                                    gen_seconds: float | None = None, model: str = "",
                                    raw_cover: bytes | None = None, art_seconds: float | None = None,
-                                   art_model: str = "") -> tuple[str, str]:
+                                   art_model: str = "", raw_lrc: str = "",
+                                   align_seconds: float | None = None, align_model: str = "") -> tuple[str, str]:
         wid = clean_worker_id(worker_id)
         bjob = self.browser_jobs.get(job_id)
         if not bjob:
@@ -1126,8 +1133,17 @@ class Cluster:
             if cover is None:
                 art_w = self.registry.route("render_art") if tuning.get("art") else None
                 cover = await self.paint(bjob.spec, art_w) if art_w else None
-            t_align = time.time()
-            lrc, aligner = await self.align(bjob.spec, raw_flac, st.user, with_worker=True)
+            lrc, aligner, align_dur = None, None, None
+            cand_lrc = (raw_lrc or "").strip()
+            if (cand_lrc and len(cand_lrc.encode("utf-8")) <= BROWSER_LRC_MAX_BYTES
+                    and not bjob.spec.get("instrumental") and audio.parse_lrc(cand_lrc)):
+                lrc = cand_lrc
+                aligner = bw.name
+                align_dur = round(align_seconds, 1) if align_seconds is not None else None
+            else:
+                t_align = time.time()
+                lrc, aligner = await self.align(bjob.spec, raw_flac, st.user, with_worker=True)
+                align_dur = round(time.time() - t_align, 1) if lrc else None
             res = {
                 "seed": bjob.seed,
                 "seconds": round(seconds, 2),
@@ -1141,8 +1157,10 @@ class Cluster:
                 "align_lyrics": aligner if lrc else None,
                 "audio_seconds": round(audio_done - t0, 1),
                 "art_seconds": (cover or {}).get("seconds"),
-                "align_seconds": round(time.time() - t_align, 1) if lrc else None,
+                "align_seconds": align_dur if lrc else None,
             }
+            if lrc and aligner == bw.name and align_model:
+                pipeline["align_engine"] = align_model.strip()[:80]
             tid = await self.finish(st, bjob.spec, res, raw_flac, bw, cover, lrc, pipeline, t0)
             bw.jobs += 1
             bw.fails = 0

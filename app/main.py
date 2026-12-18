@@ -178,6 +178,7 @@ class BrowserWorkerClaim(BaseModel):
     worker_id: str
     supports_compose: bool = False
     supports_art: bool = False
+    supports_align: bool = False
 
 
 class BrowserWorkerComposed(BaseModel):
@@ -186,6 +187,7 @@ class BrowserWorkerComposed(BaseModel):
     model: str = ""
     fallback: bool = False
     supports_art: bool = True
+    supports_align: bool = True
 
 
 class BrowserWorkerFail(BaseModel):
@@ -253,6 +255,7 @@ async def browser_worker_claim(b: BrowserWorkerClaim, request: Request):
     try:
         job = await cl().claim_browser_job(
             user, b.worker_id, supports_compose=b.supports_compose, supports_art=b.supports_art,
+            supports_align=b.supports_align,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -269,7 +272,7 @@ async def browser_worker_composed(job_id: str, b: BrowserWorkerComposed, request
     try:
         job = await cl().submit_browser_composed(
             user, b.worker_id, job_id, content=b.content, model=b.model,
-            fallback=b.fallback, supports_art=b.supports_art,
+            fallback=b.fallback, supports_art=b.supports_art, supports_align=b.supports_align,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -298,6 +301,8 @@ async def browser_worker_upload(
     model: str = Query(""),
     art_seconds: float | None = Query(None),
     art_model: str = Query(""),
+    align_seconds: float | None = Query(None),
+    align_model: str = Query(""),
 ):
     user = user_of(request)
     clen = request.headers.get("content-length")
@@ -309,6 +314,7 @@ async def browser_worker_upload(
     ctype = request.headers.get("content-type") or ""
     raw_audio = raw
     raw_cover: bytes | None = None
+    raw_lrc = ""
     if ctype.lower().startswith("multipart/form-data"):
         try:
             fields, files = browser_worker.parse_multipart(ctype, raw)
@@ -317,6 +323,10 @@ async def browser_worker_upload(
         worker_id = fields.get("worker_id") or worker_id
         raw_audio = files.get("audio") or b""
         raw_cover = files.get("cover") or None
+        if "lrc" in fields:
+            raw_lrc = fields.get("lrc") or ""
+        elif "lrc" in files:
+            raw_lrc = files["lrc"].decode("utf-8", errors="replace")
         if gen_seconds is None:
             gen_seconds = _opt_float(fields.get("gen_seconds"))
         if not model:
@@ -325,12 +335,17 @@ async def browser_worker_upload(
             art_seconds = _opt_float(fields.get("art_seconds"))
         if not art_model:
             art_model = fields.get("art_model") or ""
+        if align_seconds is None:
+            align_seconds = _opt_float(fields.get("align_seconds"))
+        if not align_model:
+            align_model = fields.get("align_model") or ""
     if not worker_id:
         raise HTTPException(400, "Missing worker_id")
     try:
         tid, title = await cl().complete_browser_job(
             user, worker_id, job_id, raw_audio, gen_seconds=gen_seconds, model=model,
             raw_cover=raw_cover, art_seconds=art_seconds, art_model=art_model,
+            raw_lrc=raw_lrc, align_seconds=align_seconds, align_model=align_model,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))

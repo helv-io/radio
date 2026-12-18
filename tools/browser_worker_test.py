@@ -250,17 +250,17 @@ def run_all() -> None:
                 "label": "Browser (WebGPU)",
                 "gpu": "16GB Desktop GPU",
                 "ready": True,
-                "capabilities": ["compose", "render_art", "render_audio"],
+                "capabilities": ["compose", "render_art", "render_audio", "align_lyrics"],
             },
             headers=_headers("alice"),
         )
         assert r.status_code == 200
-        assert sorted(r.json()["worker"]["capabilities"]) == ["compose", "render_art", "render_audio"]
+        assert sorted(r.json()["worker"]["capabilities"]) == ["align_lyrics", "compose", "render_art", "render_audio"]
 
         # With server Maestro offline and no queued spec, claim returns kind == "compose"
         r = client.post(
             "/api/browser-worker/claim",
-            json={"worker_id": "bw_alice_3stage", "supports_compose": True, "supports_art": True},
+            json={"worker_id": "bw_alice_3stage", "supports_compose": True, "supports_art": True, "supports_align": True},
             headers=_headers("alice"),
         )
         assert r.status_code == 200, r.text
@@ -297,7 +297,7 @@ def run_all() -> None:
         )
         r_comp = client.post(
             f"/api/browser-worker/jobs/{cjob['id']}/composed",
-            json={"worker_id": "bw_alice_3stage", "content": raw_llm, "model": "Qwen3-4B-Instruct-2507 (WebGPU)", "supports_art": True},
+            json={"worker_id": "bw_alice_3stage", "content": raw_llm, "model": "Qwen3-4B-Instruct-2507 (WebGPU)", "supports_art": True, "supports_align": True},
             headers=_headers("alice"),
         )
         assert r_comp.status_code == 200, r_comp.text
@@ -306,9 +306,18 @@ def run_all() -> None:
         assert rjob["title"] == "Copper Lanterns"
         assert "[Verse 1]\n" in rjob["lyrics"] and "\n\n[Chorus]\n" in rjob["lyrics"]
         assert rjob["need_art"] is True
+        assert rjob["need_align"] is True
+        assert rjob["align_model"] == browser_worker.BROWSER_ALIGN_MODEL_ID
         assert rjob["art_prompt"] and "album cover" not in rjob["art_prompt"].lower() and "text" not in rjob["art_prompt"].lower()
 
-        # Upload multipart WAV + real PNG cover -> normalized to 1000x1000, saved to <stem>.png, embedded in FLAC + MP3
+        # Upload multipart WAV + real PNG cover + browser-synced LRC -> sidecar .lrc, FLAC LYRICS, MP3 SYLT
+        sample_lrc = (
+            "[ti:Copper Lanterns]\n"
+            "[length:00:01]\n"
+            "[by:radio.helv.io browser-worker]\n"
+            "[00:00.10] Copper lanterns on the porch tonight\n"
+            "[00:00.60] Rain taps gentle on the window pane\n"
+        )
         mp_body, mp_ctype = encode_multipart(
             fields={
                 "worker_id": "bw_alice_3stage",
@@ -316,6 +325,9 @@ def run_all() -> None:
                 "model": browser_worker.BROWSER_ENGINE,
                 "art_seconds": "6.8",
                 "art_model": browser_worker.BROWSER_ART_ENGINE,
+                "lrc": sample_lrc,
+                "align_seconds": "2.4",
+                "align_model": browser_worker.BROWSER_ALIGN_ENGINE,
             },
             files={
                 "audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.1)),
@@ -339,6 +351,11 @@ def run_all() -> None:
         assert len(f_art.pictures) == 1
         m_art = ID3(p_art["mp3"])
         assert m_art.getall("APIC")
+        lrc_path = p_art["flac"].with_suffix(".lrc")
+        assert lrc_path.is_file()
+        assert "[00:00.10] Copper lanterns on the porch tonight" in lrc_path.read_text(encoding="utf-8")
+        assert f_art.get("LYRICS") and "[00:00.10]" in f_art["LYRICS"][0]
+        assert m_art.getall("SYLT")
 
         # 11. Duplicate title disambiguation + graceful fallback when cover PNG is corrupt
         st.upcoming.clear()
@@ -358,9 +375,9 @@ def run_all() -> None:
         rjob2 = r_comp2.json()["job"]
         assert rjob2["title"] != "Copper Lanterns", f"Expected unique title, got {rjob2['title']!r}"
 
-        # Corrupt cover bytes must NOT fail the audio upload (graceful fallback to procedural cover)
+        # Corrupt cover bytes + invalid LRC must NOT fail the audio upload (graceful fallback)
         mp_bad_cover, mp_bad_ctype = encode_multipart(
-            fields={"worker_id": "bw_alice_3stage", "gen_seconds": "9.5"},
+            fields={"worker_id": "bw_alice_3stage", "gen_seconds": "9.5", "lrc": "no timestamps here"},
             files={
                 "audio": ("track.wav", "audio/wav", make_float32_wav(seconds=1.0)),
                 "cover": ("cover.png", "image/png", b"not-a-valid-png"),
@@ -398,6 +415,7 @@ def run_all() -> None:
         assert r_skip.status_code == 200
         sjob = r_skip.json()["job"]
         assert sjob is not None and sjob["kind"] == "render" and sjob["title"] == "Precomposed Song"
+        assert sjob["need_align"] is False  # instrumental track skips Stage 4
 
     print("browser_worker ok")
 
