@@ -31,6 +31,7 @@ from . import art, audio, db, filenames, maestro, taste, tuning
 from .config import settings
 from .browser_worker import (BROWSER_ART_ENGINE, BROWSER_COVER_MAX_BYTES, BROWSER_ENGINE,
                              BROWSER_JOB_MAX_BYTES, BROWSER_LRC_MAX_BYTES, BROWSER_TEXT_ENGINE,
+                             browser_song_seconds,
                              BrowserJob, BrowserWorker, clean_phase, clean_worker_id,
                              strip_llm_noise, wav_to_flac)
 from .workers import Registry, Worker
@@ -1010,8 +1011,7 @@ class Cluster:
                     st.prompts.appendleft(spec)
                 return None
             seed = tuning.pick_seed()
-            song_sec = int(tuning.get("song_seconds"))
-            duration = min(240, song_sec) if song_sec > 0 else 60
+            duration = browser_song_seconds(spec, seed, int(tuning.get("song_seconds")))
             need_art = bool(supports_art and tuning.get("art") and (local or self.registry.route("render_art") is None))
             need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
             art_prompt = art.prompt(spec, spec.get("art", ""))
@@ -1084,8 +1084,7 @@ class Cluster:
         spec["messages_user"] = maestro.taste_brief(user, s)
 
         seed = tuning.pick_seed()
-        song_sec = int(tuning.get("song_seconds"))
-        duration = min(240, song_sec) if song_sec > 0 else 60
+        duration = browser_song_seconds(spec, seed, int(tuning.get("song_seconds")))
         need_art = bool(supports_art and tuning.get("art") and (local or self.registry.route("render_art") is None))
         need_align = bool(supports_align and tuning.get("align") and not spec.get("instrumental") and (spec.get("lyrics") or "").strip())
         art_prompt = art.prompt(spec, spec.get("art", ""))

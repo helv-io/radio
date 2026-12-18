@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from mutagen.flac import FLAC  # noqa: E402
 from mutagen.id3 import ID3  # noqa: E402
 
-from app import audio, browser_worker, db, filenames, main, scheduler  # noqa: E402
+from app import audio, browser_worker, db, filenames, main, scheduler, tuning  # noqa: E402
 
 
 def make_float32_wav(seconds: float = 1.0, sample_rate: int = 48000, channels: int = 2) -> bytes:
@@ -140,7 +140,7 @@ def run_all() -> None:
         assert r.status_code == 200, r.text
         job = r.json()["job"]
         assert job is not None, "Expected a claimed job"
-        assert job["id"] and job["prompt"] and job["audio_duration"] == 60
+        assert job["id"] and job["prompt"] and 60 <= job["audio_duration"] <= 240
         assert len(st.inflight) == 1
         # Idempotent re-claim returns the same job
         r2 = client.post("/api/browser-worker/claim", json={"worker_id": "bw_alice_001"}, headers=_headers("alice"))
@@ -672,6 +672,60 @@ def run_all() -> None:
         client.post("/api/browser-worker/unregister", json={"worker_id": "bw_alice_crlf"}, headers=_headers("alice"))
         st.prompts.clear()
         st.upcoming.clear()
+
+        # 15. Dynamic duration: song_seconds == 0 -> natural length from the song (never stuck at 60 s);
+        #     song_seconds > 0 -> exactly that length (capped at 240 s).
+        vocal = {
+            "title": "Long Road Home", "caption": "Warm indie folk with fingerpicked guitar, soft vocals, 92 BPM",
+            "lyrics": "\n\n".join(
+                f"[{tag}]\n" + "\n".join(f"Walking down the long road home tonight number {i}" for i in range(6))
+                for tag in ("Verse 1", "Chorus", "Verse 2", "Chorus", "Bridge", "Final Chorus", "Outro")
+            ),
+            "instrumental": False,
+        }
+        short_vocal = {"title": "Tiny", "caption": "Pop, 120 BPM", "lyrics": "[Verse 1]\nHello there my friend", "instrumental": False}
+        instr = {"title": "Drift", "caption": "Ambient instrumental, no vocals, 70 BPM",
+                 "lyrics": "[Intro]\n\n[Theme A]\n\n[Theme B]\n\n[Outro]", "instrumental": True}
+        assert tuning.get("song_seconds") == 0
+        d_vocal = browser_worker.browser_song_seconds(vocal, 12345, 0)
+        assert 150 <= d_vocal <= 240, d_vocal
+        assert browser_worker.browser_song_seconds(short_vocal, 1, 0) >= 100
+        d_instr = browser_worker.browser_song_seconds(instr, 99, 0)
+        assert 90 <= d_instr <= 200, d_instr
+        assert browser_worker.browser_song_seconds(vocal, 12345, 0) == d_vocal   # deterministic per seed
+        spread = {browser_worker.browser_song_seconds(vocal, sd, 0) for sd in range(40)}
+        assert len(spread) >= 5, spread   # natural variation across songs
+        assert browser_worker.browser_song_seconds(vocal, 5, 150) == 150
+        assert browser_worker.browser_song_seconds(vocal, 5, 300) == 240
+
+        client.post(
+            "/api/browser-worker/register",
+            json={"worker_id": "bw_alice_dur", "capabilities": ["render_audio"]},
+            headers=_headers("alice"),
+        )
+        try:
+            for dial, check in ((0, lambda d: 100 <= d <= 240 and d != 60), (150, lambda d: d == 150)):
+                tuning.set_many({"song_seconds": dial})
+                st.prompts.clear()
+                st.upcoming.clear()
+                st.inflight.clear()
+                st.backoff_until = 0
+                st.prompts.append({**vocal, "genre": "Indie", "mood": "Cozy", "hue": 20, "epoch": st.epoch, "composer": "Maestro"})
+                r = client.post("/api/browser-worker/claim", json={"worker_id": "bw_alice_dur"}, headers=_headers("alice"))
+                dj = r.json()["job"]
+                assert dj is not None and dj["kind"] == "render", dj
+                assert check(dj["audio_duration"]), (dial, dj["audio_duration"])
+                client.post(
+                    f"/api/browser-worker/jobs/{dj['id']}/fail",
+                    json={"worker_id": "bw_alice_dur", "error": "test cleanup"},
+                    headers=_headers("alice"),
+                )
+        finally:
+            tuning.set_many({"song_seconds": 0})
+            client.post("/api/browser-worker/unregister", json={"worker_id": "bw_alice_dur"}, headers=_headers("alice"))
+            st.prompts.clear()
+            st.inflight.clear()
+            st.backoff_until = 0
 
     print("browser_worker ok")
 

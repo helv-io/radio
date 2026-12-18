@@ -205,6 +205,46 @@ class BrowserJob:
         }
 
 
+BROWSER_DURATION_MIN = 60
+BROWSER_DURATION_MAX = 240
+_SECTION_TAG_RE = re.compile(r"^\s*\[[^\]]+\]\s*$", re.M)
+_BPM_RE = re.compile(r"(\d{2,3})\s*bpm", re.I)
+
+
+def estimate_song_seconds(spec: dict, seed: int = 0) -> int:
+    """Natural song length for the browser renderer when the length dial is "Let the model decide".
+
+    The server-side engine lets its LM plan the length (usually 2-4 minutes). The browser
+    AceStepPipeline has no LM and needs an explicit audio_duration (default 60 s), so estimate one
+    from the song itself: sung words, section count, tempo and vocal vs instrumental, fitted to the
+    library's server-rendered lengths, plus a small seed-based variation so songs are not uniform.
+    """
+    lyrics = spec.get("lyrics") or ""
+    caption = spec.get("caption") or ""
+    sections = len(_SECTION_TAG_RE.findall(lyrics))
+    m = _BPM_RE.search(caption)
+    bpm = int(m.group(1)) if m else 0
+    if spec.get("instrumental"):
+        secs = 105.0 + 4.0 * sections
+        lo, hi = 90, 200
+    else:
+        words = len(re.findall(r"[\w']+", _SECTION_TAG_RE.sub(" ", lyrics)))
+        secs = 118.0 + 0.26 * words + 2.0 * sections
+        lo, hi = 100, BROWSER_DURATION_MAX
+    if 40 <= bpm <= 220:
+        secs *= min(1.08, max(0.92, (100.0 / bpm) ** 0.15))
+    jitter = ((int(seed or 0) * 2654435761) % 1000) / 1000.0   # deterministic per song, in [0, 1)
+    secs *= 0.94 + 0.12 * jitter
+    return int(round(min(hi, max(lo, secs))))
+
+
+def browser_song_seconds(spec: dict, seed: int, song_seconds: int) -> int:
+    """Explicit length dial wins (capped at 240 s, the browser renderer's practical ceiling); 0 = dynamic."""
+    if int(song_seconds or 0) > 0:
+        return min(BROWSER_DURATION_MAX, int(song_seconds))
+    return estimate_song_seconds(spec, seed)
+
+
 def wav_to_flac(raw_audio: bytes) -> tuple[bytes, float]:
     """Decode uploaded browser WAV audio to FLAC bytes and return (flac_bytes, duration_seconds)."""
     if not raw_audio:
