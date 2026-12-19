@@ -603,6 +603,8 @@ html[data-ui=tv] .h-dl a,html[data-ui=tv] .h-dl .share-btn{display:none}
    so they never enter the remote's focus order. Desktop and mobile keep them. QR sign-in is not sharing and stays. */
 html[data-ui=tv] #share,html[data-ui=tv] .share-btn,html[data-ui=tv] #sheet-share,html[data-ui=tv] #ticket-ask,
 html[data-ui=tv] #invite-ask,html[data-ui=tv] .t-btn,html[data-ui=tv] #guest-section .history-note{display:none!important}
+/* The "Again:" / "Ideas:" steer history chips are clumsy on a TV remote: hide them there, keep the steer box. */
+html[data-ui=tv] #steer-recent{display:none}
 html[data-ui=tv] .h-dl .remove{width:48px;height:48px;aspect-ratio:1}
 html[data-ui=tv] .h-dl .remove svg{width:23px;height:23px}
 html[data-ui=tv] .panel .day h2{font-size:24px}
