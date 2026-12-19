@@ -608,8 +608,17 @@ html[data-ui=tv] #steer-recent{display:none}
 html[data-ui=tv] .h-dl .remove{width:48px;height:48px;aspect-ratio:1}
 html[data-ui=tv] .h-dl .remove svg{width:23px;height:23px}
 html[data-ui=tv] .panel .day h2{font-size:24px}
-html[data-ui=tv] #p-lyrics{overflow:hidden;padding-bottom:0}
-html[data-ui=tv] .lyrics-sync{height:calc(var(--tvh,720px) - 230px);gap:18px}
+/* TV lyrics fill the whole side card. The synced drum used to be capped at tvh - 230px, leaving a dead gap at the
+   bottom. The active line stays where it was (about 40% down the card, a little above centre): the drum's focal
+   point moves up via --lyric-focus, and the scroll spacers follow it so the first and last lines can reach it too. */
+html[data-ui=tv] #p-lyrics{overflow:hidden;padding:22px 30px 14px;--lyric-focus:.4}
+html[data-ui=tv] #p-lyrics:not([hidden]){display:flex;flex-direction:column}
+html[data-ui=tv] #p-lyrics #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+html[data-ui=tv] .lyrics-sync{flex:1 1 auto;min-height:0;height:auto;gap:18px;padding:0 4px}
+html[data-ui=tv] .lyrics-sync::before{height:calc(var(--lyric-focus) * 100% - .65em)}
+html[data-ui=tv] .lyrics-sync::after{height:calc((1 - var(--lyric-focus)) * 100% - .65em)}
+/* Plain, short or instrumental lyrics: centred in the card when they fit, scrollable from the top when they don't. */
+html[data-ui=tv] #p-lyrics #lyrics:not(:has(.lyrics-sync)){overflow-y:auto;justify-content:safe center;text-align:center;scrollbar-width:none}
 html[data-ui=tv] .lyrics-sync p{font-size:30px;line-height:1.3}
 html[data-ui=tv] .lyrics-text p{font-size:24px}
 html[data-ui=tv] .lyrics-text small{font-size:14px}

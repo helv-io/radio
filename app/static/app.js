@@ -952,7 +952,12 @@ function tickLyrics() {
 // touch and keys work; after a short idle the drum turns back to the active line. Reduced motion: a plain centred fade.
 const LYRIC_IDLE = 2500;
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-function lyricCenter(box, el) { return el.offsetTop + el.offsetHeight / 2 - box.clientHeight / 2; }
+// Where the active line sits, as a fraction of the drum height: the centre, except on TV, where --lyric-focus lifts it.
+function lyricFocus(box) {
+  const f = parseFloat(getComputedStyle(box).getPropertyValue("--lyric-focus"));
+  return f > 0 && f < 1 ? f : 0.5;
+}
+function lyricCenter(box, el) { return el.offsetTop + el.offsetHeight / 2 - box.clientHeight * lyricFocus(box); }
 function followLyric(box, changed) {
   const i = Math.max(0, S.lyricLine);
   const el = box.querySelectorAll("p")[i];
@@ -969,9 +974,12 @@ function followLyric(box, changed) {
 function paintDrum(box) {
   box._drumFrame = 0;
   const lines = box.querySelectorAll("p");
-  const half = Math.max(1, box.clientHeight / 2), mid = box.scrollTop + half, reduce = reduceMotion();
+  // Distance is measured from the focal point; each side fades over its own distance to the edge.
+  const focus = lyricFocus(box), mid = box.scrollTop + box.clientHeight * focus, reduce = reduceMotion();
+  const up = Math.max(1, box.clientHeight * focus), down = Math.max(1, box.clientHeight * (1 - focus));
   for (const p of lines) {
-    const d = Math.max(-1, Math.min(1, (p.offsetTop + p.offsetHeight / 2 - mid) / half));
+    const off = p.offsetTop + p.offsetHeight / 2 - mid;
+    const d = Math.max(-1, Math.min(1, off / (off < 0 ? up : down)));
     const a = Math.abs(d);
     const op = Math.max(0, 1 - Math.pow(a, 1.6) * 1.05);
     p.style.opacity = op.toFixed(3);
