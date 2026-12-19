@@ -111,9 +111,9 @@ def neighbours(labels: list[tuple[str, int]], cands: list[str], vec: dict[str, l
     return near, far
 
 
-async def semantic(cluster, user: str, s: dict) -> dict | None:
+async def semantic(cluster, user: str, s: dict, *, now=None) -> dict | None:
     """{"genres", "moods", "avoid_genres", "model"} for maestro.taste_brief(semantic=...), or None."""
-    landing, avoid = maestro.taste_weights(user)
+    landing, avoid = maestro.taste_weights(user, now=now)
     weights = landing + avoid
     if not weights:
         return None

@@ -189,6 +189,8 @@ with TestClient(app) as client:
     expect_week = 1 + (1 if today_start - 60 >= week_start else 0)
     assert counted["today"] == expect_today and counted["week"] == expect_week
     assert counted["week"] >= counted["today"]
+    db.ex("DELETE FROM plays WHERE user='ada' AND ts > 1000")
+    db.ex("UPDATE tracks SET created=? WHERE user='ada'", now)
 
     epoch = st.epoch
     saved = client.post("/api/settings", json={
@@ -231,10 +233,10 @@ with TestClient(app) as client:
     assert "HIT CRAFT" in maestro.SYSTEM and "Genre first, formula second" in maestro.SYSTEM
     assert "chorus written out in full every time" in maestro.SYSTEM and "Reply with JSON only" in maestro.SYSTEM
 
-    add("cara", "c1", "Harbor", "Sea Shanty", 1)
-    add("cara", "c2", "Dust", "Lo-fi + Jazz", 2)
-    add("cara", "c3", "Noon", "Pop", 3)
-    add("cara", "c4", "Lantern", "Folk", 4)
+    add("cara", "c1", "Harbor", "Sea Shanty", now - 40)
+    add("cara", "c2", "Dust", "Lo-fi + Jazz", now - 30)
+    add("cara", "c3", "Noon", "Pop", now - 20)
+    add("cara", "c4", "Lantern", "Folk", now - 10)
     db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Hype", -1, 9, "c1")
     db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Cozy", 1, 5, "c2")
     db.ex("UPDATE tracks SET mood=?, rating=?, plays=? WHERE id=?", "Happy", 0, 4, "c3")
@@ -259,6 +261,7 @@ with TestClient(app) as client:
     assert "Genre and mood are pinned" in both
     replayed = client.post("/api/replay", json={"track_id": "t5"}).json()
     assert replayed["plays"] == 4 and replayed["source"] == "replay"
+    assert db.one("SELECT COUNT(*) n FROM events WHERE user='ada' AND kind='repeat' AND track_id='t5'")["n"] == 1
     assert "Soft and easy" in text and "Sunday kitchen" in text and "The 70s" in text
     assert "Piano" in text and "Horns" in text
     assert "rainy-day bossa nova" not in text

@@ -180,6 +180,7 @@ def replay(b: Replay, request: Request):
     st.track_started = st.last_seen
     db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
     db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), "replay")
+    db.event(user, "repeat", None, t["id"])
     return track_json(db.track(t["id"]), "replay")
 
 
@@ -936,7 +937,7 @@ async def dev_compose(b: Bench, request: Request):
     comp = c.composer_node()
     sem = await c.semantic(target, s)
     msgs = maestro.messages(target, s, n, steer=steer or None, now=now, semantic=sem)
-    landing, avoid = maestro.taste_weights(target)
+    landing, avoid = maestro.taste_weights(target, now=now)
     raw, specs, mood, error = "", [], {}, ""
     if comp:
         try:

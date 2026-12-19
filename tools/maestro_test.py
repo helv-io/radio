@@ -39,3 +39,6 @@ assert T("[Bridge - Instrumental Break]\n[Sax Solo, Mellow]\n\n[Chorus]\nhook\n[
     "[Bridge - Instrumental Break]\n[Sax Solo, Mellow]\n\n[Chorus]\nhook\n[Laughs]\nOkay"
 assert T("[Verse 1]\nla\n\n[Guitar Solo - Bright]\n\n[Chorus]\nhook") == "[Verse 1]\nla\n\n[Guitar Solo - Bright]\n\n[Chorus]\nhook"
 print("tidy_lyrics ok")
+
+from tests.test_maestro_v2 import run_all as _run_v2
+_run_v2()

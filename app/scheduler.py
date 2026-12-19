@@ -475,7 +475,7 @@ class Cluster:
                 log.warning("compose failed: %s", e)
                 st.error = "Maestro couldn't be reached; playing a stand-in instrumental."
         if not specs:
-            specs = maestro.fallback(s, 1)
+            specs = maestro.fallback(s, 1, user=st.user)
         for sp in specs:
             sp["epoch"] = epoch
             sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro (OpenBot on {comp.name if comp else '?'})"
@@ -483,46 +483,62 @@ class Cluster:
         st.prompts.extend(specs[1:])
         return specs[0]
 
-    async def fresh_title(self, comp: Worker, sp: dict, taken_stems: set[str], taken_titles: set[str] | None = None) -> str | None:
-        avoid = taken_titles if taken_titles is not None else taken_stems
+    async def fresh_title(self, comp: Worker, sp: dict, taken_stems: set[str],
+                          recent_titles: list[str] | None = None, banned_stems: list[str] | None = None) -> str | None:
+        recent_titles = list(recent_titles or [])
+        banned = list(banned_stems or [])
+        craft = maestro.pick_title_craft()
+        avoid_bits = []
+        if banned:
+            avoid_bits.append("Do NOT use any of these overused words or their variants: " + ", ".join(banned[:20]) + ".")
+        if recent_titles:
+            avoid_bits.append("Do NOT reuse or closely echo: " + "; ".join(recent_titles[:12]) + ".")
         try:
             r = await self.post(comp, "/compose", json={"messages": [
                 {"role": "system", "content": "You are Maestro, a radio station's music director. You name songs."},
-                {"role": "user", "content": "Give this song a new short, evocative Title Case title (1-4 words) that is NOT any of: "
-                 + "; ".join(sorted(avoid))[:3000] + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
+                {"role": "user", "content": "Give this song a fresh, evocative Title Case title (1-4 words). "
+                 f"Title style to use: {craft}. " + " ".join(avoid_bits)
+                 + "\n\nGenre: " + sp["genre"] + "\nLyrics:\n" + (sp.get("lyrics") or sp["caption"])[:1500]
                  + '\n\nReply as JSON: {"title": "..."}'}],
                 "temperature": float(tuning.get("title_temperature")), "max_tokens": 60, "response_format": {"type": "json_object"}}, timeout=120)
             r.raise_for_status()
             t = maestro.clean_title(str(json.loads(r.json()["choices"][0]["message"]["content"]).get("title") or ""))
-            return t if t and t != "Untitled" and filenames.track_stem(t) not in taken_stems else None
+            if not t or t == "Untitled" or filenames.track_stem(t) in taken_stems:
+                return None
+            if maestro.title_collides(t, recent_titles):
+                return None
+            return t
         except Exception as e:
             log.warning("retitle failed: %s", e)
             return None
 
-    async def dedupe_titles(self, user: str, specs: list[dict], comp: Node | None = None) -> list[dict]:
-        """Ensure every planned song has a unique normalized filename stem for this author."""
+    async def dedupe_titles(self, user: str, specs: list[dict], comp: Worker | None = None) -> list[dict]:
+        """Ensure every planned song has a unique normalized filename stem for this author and no recent stem collision."""
         taken_stems = db.taken_filenames(user)
-        taken_titles = {r["title"] for r in db.q("SELECT title FROM tracks WHERE user=?", user)}
+        recent_titles = [r["title"] for r in db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 30", user)]
+        banned_stems = maestro.overused_title_stems(user)
         for p in self.station(user).prompts:
             if p.get("title"):
                 taken_stems.add(filenames.track_stem(p["title"]))
-                taken_titles.add(p["title"])
+                recent_titles.insert(0, p["title"])
         for rec in self.renders.values():
             if rec.get("user") == user and rec.get("status") == "recording" and rec.get("title"):
                 taken_stems.add(filenames.track_stem(rec["title"]))
-                taken_titles.add(rec["title"])
+                recent_titles.insert(0, rec["title"])
         for sp in specs:
             stem = filenames.track_stem(sp["title"])
-            if stem not in taken_stems:
+            hit = maestro.title_collides(sp["title"], recent_titles)
+            if stem not in taken_stems and not hit:
                 taken_stems.add(stem)
-                taken_titles.add(sp["title"])
+                recent_titles.insert(0, sp["title"])
                 continue
-            new = await self.fresh_title(comp, sp, taken_stems, taken_titles) if comp else None
+            reason = "duplicate" if stem in taken_stems else f"stem-collision with '{hit}'"
+            new = await self.fresh_title(comp, sp, taken_stems, recent_titles, banned_stems) if comp else None
             if new:
-                log.info("retitled duplicate '%s' -> '%s' (Maestro)", sp["title"], new)
+                log.info("retitled %s '%s' -> '%s' (Maestro)", reason, sp["title"], new)
                 sp["title"] = new
                 taken_stems.add(filenames.track_stem(new))
-                taken_titles.add(new)
+                recent_titles.insert(0, new)
                 continue
             lines = (sp.get("lyrics") or "").splitlines()
             cands = []
@@ -540,8 +556,8 @@ class Cluster:
                 if len(words) < 2 or len(" ".join(words)) < 6:
                     continue
                 t = maestro.clean_title(" ".join(words))
-                if filenames.track_stem(t) not in taken_stems:
-                    log.info("retitled duplicate '%s' -> '%s'", sp["title"], t)
+                if filenames.track_stem(t) not in taken_stems and not maestro.title_collides(t, recent_titles):
+                    log.info("retitled %s '%s' -> '%s'", reason, sp["title"], t)
                     sp["title"] = t
                     break
             if filenames.track_stem(sp["title"]) in taken_stems:
@@ -551,7 +567,7 @@ class Cluster:
                 else:
                     sp["title"], _ = filenames.disambiguate_title(sp["title"], taken_stems)
             taken_stems.add(filenames.track_stem(sp["title"]))
-            taken_titles.add(sp["title"])
+            recent_titles.insert(0, sp["title"])
         return specs
 
     async def produce(self, st: Station, lease: Lease, job: dict):

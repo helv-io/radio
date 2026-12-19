@@ -2,23 +2,25 @@
 
 Maestro is a persona on the existing OpenBot LLM (Qwen on the GPU worker, via the inkling-guard proxy).
 It is multi-listener aware: every call is built from ONE listener's own state (keyed on their
-Authelia Remote-User) — taste history (likes, dislikes, plays, skips, genre, steers) plus a current mood —
-so there is no crosstalk between listeners. It writes a fresh ACE prompt per track and also
-re-reads the listener's mood from their recent behaviour.
+Authelia Remote-User) — time-aware taste history (likes, dislikes, replays/repeats, skips, genre,
+steers) plus an algorithmic exploration director — so there is no crosstalk between listeners.
+It writes a fresh ACE prompt per track and also re-reads the listener's mood from their recent behaviour.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import math
 import random
 import re
 import time
+from collections import Counter
 from datetime import datetime
+from typing import Iterable
 from zoneinfo import ZoneInfo
 
-import logging
-
-from . import db, tuning
+from . import db, filenames, tuning
 from .config import settings
 
 log = logging.getLogger("radio.maestro")
@@ -40,6 +42,89 @@ MOODS = ["Chill", "Focus", "Happy", "Hype", "Cozy", "Melancholy", "Romantic", "D
 
 MOOD_HUES = {"chill": 190, "focus": 215, "happy": 42, "hype": 8, "cozy": 24, "melancholy": 230,
              "romantic": 340, "dreamy": 280}
+
+# Steer decay windows (minutes)
+STEER_ACTIVE_MIN = 45.0
+STEER_EXPIRE_MIN = 240.0  # 4 hours
+
+# Genre adjacency map for Sideways Walk pivots when semantic neighbours aren't available
+GENRE_COUSINS: dict[str, list[str]] = {
+    "Pop": ["Indie", "Synthwave", "Soul & R&B", "80s", "90s", "House"],
+    "Indie": ["Folk & Acoustic", "Rock", "Pop", "Lo-fi", "90s"],
+    "Lo-fi": ["Jazz", "Ambient", "Hip-hop", "Bossa nova", "Soul & R&B"],
+    "Jazz": ["Bossa nova", "Soul & R&B", "Blues", "Funk", "Lo-fi", "Classical"],
+    "Soul & R&B": ["Funk", "Jazz", "Hip-hop", "Blues", "Pop", "90s"],
+    "Hip-hop": ["Lo-fi", "Funk", "Soul & R&B", "Electronic", "90s"],
+    "Electronic": ["House", "Synthwave", "Ambient", "Cinematic", "Pop"],
+    "House": ["Electronic", "Funk", "Synthwave", "Pop", "90s"],
+    "Synthwave": ["80s", "Electronic", "House", "Pop", "Cinematic"],
+    "Rock": ["Indie", "Blues", "Metal", "90s", "80s", "Folk & Acoustic"],
+    "Folk & Acoustic": ["Country", "Indie", "Blues", "Bossa nova", "Ambient"],
+    "Country": ["Folk & Acoustic", "Blues", "Rock", "90s"],
+    "Bossa nova": ["Jazz", "Latin", "Lo-fi", "Folk & Acoustic", "Soul & R&B"],
+    "Latin": ["Bossa nova", "Funk", "Reggae", "Jazz", "Pop"],
+    "Reggae": ["Funk", "Soul & R&B", "Latin", "Hip-hop", "Lo-fi"],
+    "Funk": ["Soul & R&B", "House", "Jazz", "Hip-hop", "80s", "Latin"],
+    "Blues": ["Jazz", "Soul & R&B", "Rock", "Country", "Folk & Acoustic"],
+    "Classical": ["Cinematic", "Ambient", "Jazz", "Folk & Acoustic"],
+    "Ambient": ["Cinematic", "Lo-fi", "Classical", "Electronic"],
+    "Cinematic": ["Classical", "Ambient", "Synthwave", "Electronic"],
+    "Metal": ["Rock", "Cinematic", "80s", "90s"],
+    "80s": ["Synthwave", "Pop", "Rock", "Funk"],
+    "90s": ["Rock", "Hip-hop", "Soul & R&B", "Indie", "House"],
+    "Kids": ["Pop", "Folk & Acoustic", "Funk", "Reggae"],
+}
+
+TEMPO_BANDS = [
+    ("downtempo / unhurried", 68, 86),
+    ("mid-tempo groove", 90, 112),
+    ("upbeat / driving", 116, 138),
+    ("brisk / energetic", 142, 168),
+]
+
+VOCAL_TEXTURES = [
+    "intimate solo vocal with sparse acoustic backing",
+    "warm, layered vocal harmonies over a rich band",
+    "gritty or soulful lead vocal with a tight rhythm section",
+    "airy, dreamy vocal floating over synth or keys",
+    "crisp rhythmic vocal delivery with punchy bass and percussion",
+    "expressive storytelling vocal with room-mic organic instruments",
+]
+
+INSTRUMENTAL_TEXTURES = [
+    "solo lead instrument (piano or guitar) with subtle room ambience",
+    "tight groove rhythm section carrying horns or electric keys",
+    "lush evolving pads and strings with gentle melodic motifs",
+    "percussive, syncopated interplay with warm bass and plucked lines",
+    "intimate chamber or trio arrangement with brushed drums and space",
+]
+
+TITLE_CRAFT_DIRECTIVES = [
+    "a single concrete physical noun (e.g. 'Turnstile', 'Thermos', 'Cinder')",
+    "a specific place or street paired with a time of day (e.g. 'Pier Nine Dusk', '4th Street at 6:10')",
+    "a short fragment of overheard dialogue (e.g. 'Leave the Porch On', 'Don't Wait Up')",
+    "an imperative verb phrase (e.g. 'Fold the Map', 'Keep the Receipt')",
+    "a number or measurement paired with a concrete image (e.g. 'Twelve Stairs Up', 'Three Blocks West')",
+    "a sharp sensory detail with zero clichés (e.g. 'Cold Brass', 'Pine Tar')",
+    "an occupation or character paired with a small detail (e.g. 'Night Porter's Keys', 'Baker's Thumb')",
+    "a weather or light detail grounded in a real object (e.g. 'Salt on the Bumper', 'Frost on the Latch')",
+    "a crisp two-word contrast or paradox (e.g. 'Loud Truce', 'Gentle Riot')",
+    "an ordinary errand, habit, or detour (e.g. 'Double-Parked', 'Wrong Exit')",
+    "a household object doing an action (e.g. 'Kettle Whistles', 'Screen Door Slams')",
+    "a vehicle, transit stop, or route (e.g. 'Last Ferry Out', 'Local to Astoria')",
+    "a food, drink, or kitchen detail without naming coffee (e.g. 'Burnt Toast', 'Saffron Steam')",
+    "a brief timestamp, season, or calendar quirk (e.g. 'Third Tuesday', 'April Detour')",
+]
+
+_TITLE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "into", "onto", "over", "under", "your", "our", "their",
+    "this", "that", "these", "those", "are", "was", "were", "been", "being", "not", "but", "all",
+    "any", "can", "had", "has", "have", "her", "his", "its", "may", "new", "now", "old", "one",
+    "out", "off", "own", "she", "him", "too", "two", "use", "way", "who", "you", "about", "after",
+    "before", "between", "down", "just", "like", "more", "most", "much", "only", "other", "some",
+    "still", "such", "than", "then", "there", "through", "very", "what", "when", "where", "while",
+    "will", "without", "dont", "don't", "cant", "can't", "wont", "won't", "reprise",
+})
 
 SYSTEM = """You are Maestro, the music director and songwriter of a personal AI radio station.
 You program one listener's station at a time and you care about how they feel right now.
@@ -87,7 +172,8 @@ formatting (each tag on its own line, exactly one blank line between tags, encod
 "[Intro - Felt Piano]\n\n[Theme A - Brushed Drums Enter]\n\n[Solo - Muted Trumpet]\n\n[Outro - Fade]",
 and the caption must contain "instrumental, no vocals".
 
-TITLE: short, evocative, Title Case, no quotes, no "feat.", no track numbers.
+TITLE: short, evocative, Title Case, no quotes, no "feat.", no track numbers. Follow each track's title-craft
+directive and avoid any banned overused words.
 
 MOOD: the listener's mood is a first-class input. If they set one, every song must serve it (energy,
 tempo, harmony, lyric themes). If they did not, infer it from their signals (likes, quick skips,
@@ -103,10 +189,11 @@ PROGRAMMING: run the station like a well-curated radio show. Across a session, d
 genre, mood, tempo and voice. Variety matters as much as fit. Never serve the same genre or the same
 mood back-to-back unless that genre or mood is pinned, and never repeat an earlier title. Likes,
 dislikes, plays and skips in the brief are WEIGHTS — a pull toward or a push away by magnitude — not
-an instruction to clone the last song that landed. When you plan several songs at once, make each one
-a distinct genre and a distinct mood. If a genre is pinned, honor it and vary mood, tempo, voice and
+an instruction to clone the last song that landed. Follow the per-track creative directives (HOME BASE,
+SIDEWAYS WALK, WILD LEAP) when provided. When you plan several songs at once, make each one a distinct
+genre and a distinct mood. If a genre is pinned, honor it and vary mood, tempo, voice and
 instrumentation within it. If a mood is set, every song still serves that mood and the other axes vary.
-Cluster on one style only when a genre or a mood is pinned, or a recent steer asks for that style.
+Cluster on one style only when a genre or a mood is pinned, or an active recent steer asks for that style.
 
 Reply with JSON only: {"mood_read": str (1-3 words), "mood_reason": str (one short sentence, addressed
 to the listener, warm, no technical words), "tracks": [{"title": str, "genre": str (2-4 words),
@@ -205,8 +292,16 @@ def enforce_shape(caption: str) -> str:
     return caption
 
 
-def _ago(ts: float) -> str:
-    m = int((time.time() - ts) / 60)
+def _as_local(now: datetime | None = None) -> datetime:
+    tz = ZoneInfo(settings.tz)
+    if now is None:
+        return datetime.now(tz)
+    return now.replace(tzinfo=tz) if now.tzinfo is None else now.astimezone(tz)
+
+
+def _ago(ts: float, now_ts: float | None = None) -> str:
+    ref = time.time() if now_ts is None else now_ts
+    m = max(0, int((ref - ts) / 60))
     return f"{m} min ago" if m < 120 else f"{m // 60} h ago" if m < 2880 else f"{m // 1440} days ago"
 
 
@@ -230,53 +325,170 @@ def _weight_line(pairs: list[tuple[str, int]]) -> str:
     return ", ".join(f"{name} {score:+d}" for name, score in pairs)
 
 
-def taste_weights(user: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+# ---------- Smooth 15-minute weekday/weekend time-slot taste model ----------
+
+def slot_of(dt: datetime) -> int:
+    """Quantize a local datetime to one of 96 daily 15-minute slots (0..95)."""
+    return (dt.hour * 60 + dt.minute) // 15
+
+
+def slot_distance_minutes(s1: int, s2: int) -> float:
+    """Circular distance in minutes between two 15-minute slots on a 24h clock."""
+    d = abs(s1 - s2) % 96
+    return min(d, 96 - d) * 15.0
+
+
+def _day_affinity(ev_dt: datetime, now_dt: datetime) -> float:
+    """Day-of-week affinity normalized so exact weekday = 1.0 (1.25x same-class, 5x cross-class)."""
+    if ev_dt.weekday() == now_dt.weekday():
+        return 1.0
+    ev_weekend = ev_dt.weekday() >= 5
+    now_weekend = now_dt.weekday() >= 5
+    return 0.8 if ev_weekend == now_weekend else 0.2
+
+
+def _time_slot_weight(ev_ts: float, now_dt: datetime, *, sigma_min: float, halflife_days: float,
+                      min_slot_factor: float = 0.0) -> float:
+    """Smooth Gaussian 15-min slot x day-of-week affinity x exponential recency decay."""
+    tz = now_dt.tzinfo or ZoneInfo(settings.tz)
+    ev_dt = datetime.fromtimestamp(ev_ts, tz)
+    dist_min = slot_distance_minutes(slot_of(ev_dt), slot_of(now_dt))
+    gauss = math.exp(-0.5 * (dist_min / max(1.0, sigma_min)) ** 2)
+    slot_factor = max(min_slot_factor, gauss * _day_affinity(ev_dt, now_dt))
+    age_days = max(0.0, (now_dt.timestamp() - ev_ts) / 86400.0)
+    recency = 0.5 ** (age_days / max(1.0, halflife_days))
+    return slot_factor * recency
+
+
+def _daypart_label(dt: datetime) -> str:
+    day_class = "weekend" if dt.weekday() >= 5 else "weekday"
+    h = dt.hour
+    part = ("late night" if h < 5 else "morning" if h < 12 else "afternoon" if h < 17
+            else "evening" if h < 21 else "late night")
+    return f"{day_class} {part}"
+
+
+def taste_weights(user: str, *, now: datetime | None = None,
+                  time_aware: bool = True) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
     """Net pull per normalized genre and per mood. Returns (landing, avoid), strongest first.
 
-    Defaults: like +5, dislike -5. Each replay after the first play is +1, and only 3 of those
-    count, so one song on repeat tops out at +3 and stays below a like. The first play is the
-    station serving the song, so it adds nothing; replays of a disliked track add nothing too.
-    A skip under 40 seconds is -1. A blend credits each genre with the track's full score.
-    Moods use the same numbers and are labeled "mood ...". The strongest 8 of each side.
-    Every number is a dial on /dev (tuning.py) and is read here on each call.
+    Time-aware mode weights each signal (likes, dislikes, replays/repeats, quick skips) by:
+      - Gaussian kernel over circular 15-minute slot distance (sigma = slot_sigma_min, default 75 min),
+      - Day-of-week affinity (exact weekday 1.0, same weekday/weekend class 0.8, cross-class 0.2),
+      - Exponential recency decay (half-life = taste_halflife_days, default 30 days).
+    Hard dislikes keep a 0.5 floor across time slots so hated genres never sneak back in.
+    Falls back gracefully to tracks.created for any historical ratings/plays without event rows.
     """
     if user == "guest":   # ticket songs: no history of their own to lean on, and they never feed anyone's taste
         return [], []
+    now_dt = _as_local(now)
+    now_ts = now_dt.timestamp()
     like_w, dislike_w = int(tuning.get("like_weight")), int(tuning.get("dislike_weight"))
     play_w, play_cap = int(tuning.get("replay_weight")), int(tuning.get("replay_cap"))
     skip_w, skip_under = int(tuning.get("skip_weight")), float(tuning.get("skip_under_s"))
     show_n = int(tuning.get("show_n"))
-    scores: dict[str, int] = {}
+    sigma_min = float(tuning.get("slot_sigma_min"))
+    halflife_days = float(tuning.get("taste_halflife_days"))
+
+    scores: dict[str, float] = {}
     labels: dict[str, str] = {}
 
-    def add(kind: str, name: str, delta: int) -> None:
+    def add(kind: str, name: str, delta: float) -> None:
         name = " ".join((name or "").split())
         if not name or not delta:
             return
         canon = (_MOOD_CANON if kind == "mood" else _GENRE_CANON).get(name.lower(), name)
         key = kind + ":" + canon.lower()
         labels.setdefault(key, f"mood {canon}" if kind == "mood" else canon)
-        scores[key] = scores.get(key, 0) + delta
+        scores[key] = scores.get(key, 0.0) + delta
 
-    def credit(genre: str | None, mood: str | None, delta: int) -> None:
+    def credit(genre: str | None, mood: str | None, delta: float) -> None:
         if not delta:
             return
         for g in _genre_parts(genre or ""):
             add("genre", g, delta)
         add("mood", mood or "", delta)
 
-    for t in db.q("SELECT genre, mood, rating, plays FROM tracks WHERE user=?", user):
+    def weight_of(ts: float, *, min_slot: float = 0.0) -> float:
+        if not time_aware:
+            age_days = max(0.0, (now_ts - ts) / 86400.0)
+            return 0.5 ** (age_days / max(1.0, halflife_days))
+        return _time_slot_weight(ts, now_dt, sigma_min=sigma_min, halflife_days=halflife_days,
+                                 min_slot_factor=min_slot)
+
+    tracks = {t["id"]: t for t in db.q("SELECT id, genre, mood, rating, plays, created FROM tracks WHERE user=?", user)}
+    if not tracks:
+        return [], []
+
+    # Index latest like/dislike timestamps, repeat timestamps, and quick skips from events
+    rate_ts: dict[tuple[str, str], float] = {}
+    repeat_events: dict[str, list[float]] = {}
+    quick_skips: list[tuple[str, float]] = []
+    for e in db.q("""SELECT kind, value, track_id, ts FROM events
+                     WHERE user=? AND kind IN ('like', 'dislike', 'repeat', 'skip') AND track_id IS NOT NULL
+                     ORDER BY ts ASC""", user):
+        tid, kind, ts = e["track_id"], e["kind"], float(e["ts"])
+        if tid not in tracks:
+            continue
+        if kind in ("like", "dislike"):
+            rate_ts[(tid, kind)] = ts
+        elif kind == "repeat":
+            repeat_events.setdefault(tid, []).append(ts)
+        elif kind == "skip":
+            try:
+                pos = float(e["value"])
+            except (TypeError, ValueError):
+                continue
+            if pos < skip_under:
+                quick_skips.append((tid, ts))
+
+    # Index timestamped replays from plays table
+    plays_by_track: dict[str, list[tuple[float, str]]] = {}
+    for p in db.q("SELECT track_id, ts, source FROM plays WHERE user=? ORDER BY ts ASC", user):
+        tid = p["track_id"]
+        if tid in tracks:
+            plays_by_track.setdefault(tid, []).append((float(p["ts"]), p["source"] or "fresh"))
+
+    for tid, t in tracks.items():
         rating, plays = int(t["rating"] or 0), int(t["plays"] or 0)
-        delta = like_w if rating > 0 else dislike_w if rating < 0 else 0
-        if rating >= 0 and plays > 1:
-            delta += play_w * min(plays - 1, play_cap)
-        credit(t["genre"], t["mood"], delta)
-    for t in db.q("""SELECT t.genre, t.mood FROM events e JOIN tracks t ON t.id=e.track_id
-                     WHERE e.user=? AND t.user=e.user AND e.kind='skip' AND CAST(e.value AS REAL) < ?""",
-                  user, skip_under):
-        credit(t["genre"], t["mood"], skip_w)
-    landing = sorted(((labels[k], v) for k, v in scores.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))
-    avoid = sorted(((labels[k], v) for k, v in scores.items() if v < 0), key=lambda it: (it[1], it[0].lower()))
+        created = float(t["created"] or now_ts)
+        if rating > 0 and like_w:
+            ts = rate_ts.get((tid, "like"), created)
+            credit(t["genre"], t["mood"], like_w * weight_of(ts))
+        elif rating < 0 and dislike_w:
+            ts = rate_ts.get((tid, "dislike"), created)
+            credit(t["genre"], t["mood"], dislike_w * weight_of(ts, min_slot=0.5))
+
+        if rating >= 0 and play_w and play_cap > 0:
+            replay_ts: list[float] = []
+            seen_first = False
+            for pts, src in plays_by_track.get(tid, []):
+                if src == "replay":
+                    replay_ts.append(pts)
+                elif seen_first:
+                    replay_ts.append(pts)
+                else:
+                    seen_first = True
+            # Merge standalone repeat events not already paired with a plays(source='replay') row
+            for rts in repeat_events.get(tid, []):
+                if not any(abs(rts - pts) <= 5.0 for pts in replay_ts):
+                    replay_ts.append(rts)
+            # Legacy fallback: if tracks.plays > 1 has replays with no plays/repeat rows, credit at created ts
+            missing = max(0, (plays - 1) - len(replay_ts))
+            if missing:
+                replay_ts.extend([created] * missing)
+            if replay_ts:
+                replay_ts.sort(reverse=True)
+                for rts in replay_ts[:play_cap]:
+                    credit(t["genre"], t["mood"], play_w * weight_of(rts))
+
+    for tid, ts in quick_skips:
+        t = tracks[tid]
+        credit(t["genre"], t["mood"], skip_w * weight_of(ts, min_slot=0.25))
+
+    rounded = {k: int(round(v)) for k, v in scores.items() if abs(v) >= 0.5}
+    landing = sorted(((labels[k], v) for k, v in rounded.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))
+    avoid = sorted(((labels[k], v) for k, v in rounded.items() if v < 0), key=lambda it: (it[1], it[0].lower()))
     return landing[:show_n], avoid[:show_n]
 
 
@@ -317,17 +529,338 @@ def semantic_lines(semantic: dict | None) -> list[str]:
     return out
 
 
+# ---------- Steer decay / TTL ----------
+
+def classify_steers(user: str, *, steer: str | None = None,
+                    now: datetime | None = None) -> tuple[list[dict], list[dict]]:
+    """Split recent steers into (active <= 45m, fading 45m..4h); drop anything older than 4h."""
+    now_dt = _as_local(now)
+    now_ts = now_dt.timestamp()
+    rows = db.q("SELECT value, ts FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 8", user)
+    items = [{"value": r["value"], "ts": float(r["ts"])} for r in rows if (r["value"] or "").strip()]
+    fresh = " ".join((steer or "").split())[:300]
+    if fresh:
+        items = [{"value": fresh, "ts": now_ts}, *items]
+    active: list[dict] = []
+    fading: list[dict] = []
+    for item in items:
+        age_min = (now_ts - item["ts"]) / 60.0
+        if age_min < -1.0:
+            continue   # steer recorded after a simulated historical dry-run clock
+        if age_min <= STEER_ACTIVE_MIN:
+            active.append(item)
+        elif age_min <= STEER_EXPIRE_MIN:
+            fading.append(item)
+    return active[:3], fading[:3]
+
+
+# ---------- Structural anti-repetition for titles ----------
+
+def _title_stem(word: str) -> str:
+    """Lightweight English stemmer for title repetition detection (e.g. 'lanterns'->'lantern', 'boats'->'boat')."""
+    w = re.sub(r"[^a-z]", "", (word or "").lower())
+    if len(w) <= 3:
+        return w
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3] + "y"
+    if w.endswith("ing") and len(w) > 5:
+        base = w[:-3]
+        if len(base) >= 3 and base[-1] == base[-2]:
+            base = base[:-1]
+        return base
+    if w.endswith("ed") and len(w) > 4:
+        base = w[:-2]
+        if len(base) >= 3 and base[-1] == base[-2]:
+            base = base[:-1]
+        return base
+    if w.endswith("es") and len(w) > 4 and w.endswith(("shes", "ches", "xes", "zes", "ses", "oes")):
+        return w[:-2]
+    if w.endswith("s") and not w.endswith(("ss", "us", "is")) and len(w) > 3:
+        return w[:-1]
+    return w
+
+
+def title_content_stems(title: str) -> set[str]:
+    """Normalized content-word stems from a title, excluding stopwords."""
+    out: set[str] = set()
+    for raw in re.findall(r"[A-Za-z][A-Za-z']*", title or ""):
+        low = raw.lower().replace("'", "")
+        if len(low) < 3 or low in _TITLE_STOPWORDS:
+            continue
+        stem = _title_stem(low)
+        if len(stem) >= 3 and stem not in _TITLE_STOPWORDS:
+            out.add(stem)
+    return out
+
+
+def overused_title_stems(user: str, *, recent_n: int = 40, top_n: int = 18) -> list[str]:
+    """Compact list of the most overused content stems from the listener's recent titles."""
+    rows = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, recent_n)
+    if not rows:
+        return []
+    counts: Counter[str] = Counter()
+    first_seen: dict[str, int] = {}
+    for idx, r in enumerate(rows):
+        for stem in title_content_stems(r["title"]):
+            counts[stem] += 1
+            first_seen.setdefault(stem, idx)
+    ranked = sorted(counts.keys(), key=lambda s: (-counts[s], first_seen[s], s))
+    repeated = [s for s in ranked if counts[s] >= 2]
+    if len(repeated) >= top_n:
+        return repeated[:top_n]
+    extras = [s for s in ranked if counts[s] == 1 and first_seen[s] < 12]
+    return (repeated + extras)[:top_n]
+
+
+def title_collides(candidate: str, existing_titles: Iterable[str]) -> str | None:
+    """Return the colliding existing title if candidate matches exactly or shares a distinctive core stem."""
+    cand_norm = filenames.track_stem(candidate)
+    cand_stems = title_content_stems(candidate)
+    cand_core = {s for s in cand_stems if len(s) >= 4}
+    for other in existing_titles:
+        if not other:
+            continue
+        if filenames.track_stem(other) == cand_norm:
+            return other
+        other_stems = title_content_stems(other)
+        if not cand_stems or not other_stems:
+            continue
+        shared_core = cand_core & {s for s in other_stems if len(s) >= 4}
+        if shared_core:
+            return other
+        if len(cand_stems) <= 2 and (cand_stems & other_stems):
+            return other
+    return None
+
+
+def pick_title_craft(rng: random.Random | None = None, exclude: set[str] | None = None) -> str:
+    r = rng or random
+    pool = [d for d in TITLE_CRAFT_DIRECTIVES if not exclude or d not in exclude] or list(TITLE_CRAFT_DIRECTIVES)
+    return r.choice(pool)
+
+
+# ---------- Algorithmic Exploration Director ----------
+
+def recent_quick_skips(user: str, *, now: datetime | None = None, window_min: int = 30) -> int:
+    """Count quick skips by this listener in the last window_min minutes."""
+    if user == "guest":
+        return 0
+    now_ts = _as_local(now).timestamp()
+    skip_under = float(tuning.get("skip_under_s"))
+    row = db.one("""SELECT COUNT(*) AS n FROM events
+                    WHERE user=? AND kind='skip' AND ts >= ? AND ts <= ? AND CAST(value AS REAL) < ?""",
+                 user, now_ts - window_min * 60.0, now_ts, skip_under)
+    return int(row["n"] if row else 0)
+
+
+def move_probabilities(recent_skips: int) -> tuple[float, float, float]:
+    """(home_base, sideways, wild_leap) probabilities, shifting toward exploration under skip pressure."""
+    if recent_skips >= 2:
+        return (0.10, 0.45, 0.45)
+    if recent_skips == 1:
+        return (0.25, 0.45, 0.30)
+    return (0.55, 0.30, 0.15)
+
+
+def _tempo_band_label(band: tuple[str, int, int]) -> str:
+    label, lo, hi = band
+    dial_lo, dial_hi = tuning.get("bpm_range")
+    if (dial_lo, dial_hi) != (tuning.BPM_MIN, tuning.BPM_MAX):
+        lo = max(lo, int(dial_lo))
+        hi = min(hi, int(dial_hi))
+        if lo > hi:
+            return f"{dial_lo}-{dial_hi} BPM"
+    return f"{label} ({lo}-{hi} BPM)"
+
+
+def plan_slots(user: str, s: dict, n: int, *, now: datetime | None = None, steer: str | None = None,
+               semantic: dict | None = None,
+               landing: list[tuple[str, int]] | None = None,
+               avoid: list[tuple[str, int]] | None = None,
+               rng: random.Random | None = None) -> list[dict]:
+    """Choose concrete per-track creative directives (HOME BASE / SIDEWAYS WALK / WILD LEAP).
+
+    Respects pinned genres/moods, avoids hard-disliked genres/moods, pivots toward exploration when
+    recent quick skips occur, and ensures each slot in the batch gets distinct tempo, texture, and
+    title-craft directives.
+    """
+    r = rng or random.Random()
+    now_dt = _as_local(now)
+    if landing is None or avoid is None:
+        landing, avoid = taste_weights(user, now=now_dt)
+
+    pinned_genres = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
+    pinned_mood = (s.get("mood") or "").strip()
+    vocals = bool(s.get("vocals", True))
+
+    avoid_genres = {name.lower() for name, _ in avoid if not name.startswith("mood ")}
+    avoid_moods = {name[5:].lower() for name, _ in avoid if name.startswith("mood ")}
+    if semantic and semantic.get("avoid_genres"):
+        avoid_genres.update(g.lower() for g in semantic["avoid_genres"])
+
+    top_genres = [name for name, _ in landing if not name.startswith("mood ")]
+    top_moods = [name[5:] for name, _ in landing if name.startswith("mood ")]
+
+    last20 = db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT 20", user)
+    recent20_genres: set[str] = set()
+    recent20_moods: set[str] = set()
+    for row in last20:
+        for g in _genre_parts(row["genre"] or ""):
+            recent20_genres.add(g.lower())
+        if row["mood"]:
+            recent20_moods.add(row["mood"].strip().lower())
+    just_served_genres: set[str] = set()
+    for row in last20[:4]:
+        for g in _genre_parts(row["genre"] or ""):
+            just_served_genres.add(g.lower())
+
+    skips = recent_quick_skips(user, now=now_dt)
+    p_home, p_side, p_leap = move_probabilities(skips)
+
+    sideways_pool: list[str] = []
+    if semantic and semantic.get("genres"):
+        sideways_pool.extend(semantic["genres"])
+    for tg in top_genres[:4]:
+        sideways_pool.extend(GENRE_COUSINS.get(tg, []))
+    sideways_pool = [g for g in dict.fromkeys(sideways_pool)
+                     if g.lower() not in avoid_genres and g.lower() not in just_served_genres]
+    if not sideways_pool:
+        sideways_pool = [g for g in GENRES if g.lower() not in avoid_genres and g.lower() not in just_served_genres]
+
+    leap_genres = [g for g in GENRES if g.lower() not in recent20_genres and g.lower() not in avoid_genres and g != "Kids"]
+    if not leap_genres:
+        leap_genres = [g for g in GENRES if g.lower() not in just_served_genres and g.lower() not in avoid_genres and g != "Kids"]
+    leap_moods = [m for m in MOODS if m.lower() not in recent20_moods and m.lower() not in avoid_moods]
+    if not leap_moods:
+        leap_moods = [m for m in MOODS if m.lower() not in avoid_moods]
+
+    bands = list(TEMPO_BANDS)
+    r.shuffle(bands)
+    textures = list(VOCAL_TEXTURES if vocals else INSTRUMENTAL_TEXTURES)
+    r.shuffle(textures)
+    crafts = list(TITLE_CRAFT_DIRECTIVES)
+    r.shuffle(crafts)
+
+    used_genres: set[str] = set()
+    used_moods: set[str] = set()
+    slots: list[dict] = []
+
+    for i in range(n):
+        roll = r.random()
+        move = "HOME BASE" if roll < p_home else "SIDEWAYS WALK" if roll < p_home + p_side else "WILD LEAP"
+        tempo_str = _tempo_band_label(bands[i % len(bands)])
+        texture_str = textures[i % len(textures)]
+        craft_str = crafts[i % len(crafts)]
+
+        genre_hint: str | None = None
+        mood_hint: str | None = None
+
+        if pinned_genres and pinned_mood:
+            directive = (f"Honor pinned {db.genre_label(pinned_genres)} + {pinned_mood}; "
+                         f"carve a distinct era, arrangement and lyrical angle.")
+        elif pinned_genres:
+            mood_cands = [m for m in (top_moods if move == "HOME BASE" else leap_moods if move == "WILD LEAP" else MOODS)
+                          if m.lower() not in avoid_moods and m.lower() not in used_moods]
+            mood_hint = r.choice(mood_cands) if mood_cands else None
+            if mood_hint:
+                used_moods.add(mood_hint.lower())
+            extra = f"pivot mood toward {mood_hint}" if mood_hint else "pivot to a fresh mood"
+            directive = f"Honor pinned {db.genre_label(pinned_genres)}, {extra} with a fresh era and instrumentation."
+        elif pinned_mood:
+            pool = (
+                [g for g in top_genres if g.lower() not in just_served_genres and g.lower() not in used_genres]
+                if move == "HOME BASE" else
+                [g for g in sideways_pool if g.lower() not in used_genres]
+                if move == "SIDEWAYS WALK" else
+                [g for g in leap_genres if g.lower() not in used_genres]
+            )
+            genre_hint = r.choice(pool) if pool else None
+            if genre_hint:
+                used_genres.add(genre_hint.lower())
+            if move == "HOME BASE":
+                directive = f"Serve pinned mood {pinned_mood} inside a time-slot favourite" + (f" (e.g. {genre_hint})." if genre_hint else ".")
+            elif move == "SIDEWAYS WALK":
+                directive = f"Keep pinned mood {pinned_mood}, walk sideways into an adjacent genre" + (f" (e.g. {genre_hint})." if genre_hint else ".")
+            else:
+                directive = f"Keep pinned mood {pinned_mood}, leap to an unvisited genre outside the last 20 tracks" + (f" (e.g. {genre_hint})." if genre_hint else ".")
+        else:
+            if move == "HOME BASE":
+                g_pool = [g for g in top_genres if g.lower() not in just_served_genres and g.lower() not in used_genres]
+                m_pool = [m for m in top_moods if m.lower() not in used_moods]
+                genre_hint = r.choice(g_pool) if g_pool else None
+                mood_hint = r.choice(m_pool) if m_pool else None
+                if genre_hint:
+                    used_genres.add(genre_hint.lower())
+                if mood_hint:
+                    used_moods.add(mood_hint.lower())
+                hint = " / ".join(x for x in (genre_hint, mood_hint) if x)
+                directive = ("Lean into this weekday/time slot's top pull"
+                             + (f" (e.g. {hint})" if hint else "")
+                             + " without cloning earlier tracks.")
+            elif move == "SIDEWAYS WALK":
+                g_pool = [g for g in sideways_pool if g.lower() not in used_genres]
+                genre_hint = r.choice(g_pool) if g_pool else None
+                if genre_hint:
+                    used_genres.add(genre_hint.lower())
+                keep_mood = top_moods[0] if top_moods else None
+                directive = ("Keep the time-slot feel"
+                             + (f" ({keep_mood})" if keep_mood else "")
+                             + ", deliberately pivot genre/era/vocal style to an adjacent or underplayed pick"
+                             + (f" (e.g. {genre_hint})." if genre_hint else "."))
+            else:
+                g_pool = [g for g in leap_genres if g.lower() not in used_genres]
+                m_pool = [m for m in leap_moods if m.lower() not in used_moods]
+                genre_hint = r.choice(g_pool) if g_pool else None
+                mood_hint = r.choice(m_pool) if m_pool else None
+                if genre_hint:
+                    used_genres.add(genre_hint.lower())
+                if mood_hint:
+                    used_moods.add(mood_hint.lower())
+                hint = " / ".join(x for x in (genre_hint, mood_hint) if x)
+                directive = ("Jump to a genuinely unvisited genre/mood corner outside the last 20 tracks"
+                             + (f" (e.g. {hint})" if hint else "")
+                             + ", still respecting the avoid list.")
+
+        slots.append({
+            "index": i + 1,
+            "move": move,
+            "directive": directive,
+            "genre_hint": genre_hint,
+            "mood_hint": mood_hint,
+            "tempo_band": tempo_str,
+            "texture": texture_str,
+            "title_craft": craft_str,
+        })
+    return slots
+
+
+def time_slot_context_line(user: str, now: datetime, landing: list[tuple[str, int]]) -> str | None:
+    """Human-readable summary of this weekday/15-min time slot's taste vs overall taste."""
+    if user == "guest":
+        return None
+    overall_landing, _ = taste_weights(user, now=now, time_aware=False)
+    if not landing and not overall_landing:
+        return None
+    window = f"{now:%A %-I:%M %p} ({_daypart_label(now)})"
+    if landing:
+        slot_names = {n for n, _ in landing[:4]}
+        contrast = [(n, v) for n, v in overall_landing if n not in slot_names][:3]
+        line = f"Time-slot taste for {window}: strongest pull right now is {_weight_line(landing[:4])}."
+        if contrast:
+            line += f" (At other times of the week they also like: {_weight_line(contrast)}.)"
+        return line
+    return (f"Time-slot taste for {window}: no strong history in this weekday/time window yet; "
+            f"overall favourites to draw loosely from: {_weight_line(overall_landing[:5])}.")
+
+
 def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime | None = None,
                 semantic: dict | None = None) -> str:
     likes = db.q("""SELECT title, genre, caption FROM tracks
                     WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 2""", user)
-    steers = db.q("SELECT value, ts FROM events WHERE user=? AND kind='steer' ORDER BY ts DESC LIMIT 6", user)
-    fresh = " ".join((steer or "").split())[:300]
-    if fresh:
-        # A bench can try a newest ask without writing an event. Same line shape as a saved steer.
-        steers = [{"value": fresh, "ts": time.time()}, *steers][:6]
-    recent = db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 200", user)
-    now = now or datetime.now(ZoneInfo(settings.tz))
+    now = _as_local(now)
+    now_ts = now.timestamp()
+    active_steers, fading_steers = classify_steers(user, steer=steer, now=now)
+
     lines = [clock_line(user, now)]
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     if not gs:
@@ -346,19 +879,33 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
         lines.append("Mood: not set; infer it.")
     lines += listener_wishes(s)
     lines += shape_lines()
-    if s.get("mood_read"):
-        lines.append(f"Your last read of their mood: {s['mood_read']}.")
-    if steers:
-        lines.append("What the listener asked for, newest first (the newest one matters most; follow it closely):")
-        lines += [f"- \"{x['value']}\" ({_ago(x['ts'])})" for x in steers]
-    landing, avoid = taste_weights(user)
+
+    # Active steers (< 45m) get full priority; fading steers (45m..4h) are soft context; > 4h are dropped.
+    # Deliberately NOT feeding s['mood_read'] back in, to avoid self-reinforcing mood echo chambers.
+    if active_steers:
+        lines.append("Active listener request, newest first (follow closely):")
+        lines += [f'- "{x["value"]}" ({_ago(x["ts"], now_ts)})' for x in active_steers]
+    if fading_steers:
+        lines.append("Earlier listener request (fading background context — do NOT lock every song to this):")
+        lines += [f'- "{x["value"]}" ({_ago(x["ts"], now_ts)})' for x in fading_steers]
+
+    landing, avoid = taste_weights(user, now=now)
+    ctx_line = time_slot_context_line(user, now, landing)
+    if ctx_line:
+        lines.append(ctx_line)
     if landing:
-        lines.append("Styles landing well (reach for these more — bigger number = stronger pull): "
+        lines.append("Styles landing well right now (reach for these more — bigger number = stronger pull): "
                      + _weight_line(landing) + ".")
     if avoid:
         lines.append("Styles NOT landing (pull back / avoid — bigger = stronger push-away): "
                      + _weight_line(avoid) + ".")
     lines += semantic_lines(semantic)
+
+    skips = recent_quick_skips(user, now=now)
+    if skips >= 1:
+        lines.append(f"Skip alert: the listener quickly skipped {skips} track(s) in the last 30 minutes — "
+                     "visibly pivot away from the current groove and explore fresh territory.")
+
     if likes:
         lines.append("A couple of songs they liked, for flavor only — do not clone them:")
         lines += [f"- {x['title']} [{x['genre']}]: {x['caption'][:180]}" for x in likes]
@@ -366,30 +913,34 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
     if served_bits:
         lines.append("Just served, back-to-back (do NOT serve these same genres/moods again right now — "
                      "rotate to a different corner of their taste): " + "; ".join(served_bits) + ".")
-    if recent:
-        titles_str = "; ".join(x["title"] for x in recent)[:3000]
-        lines.append("Already in this listener's library, NEVER reuse any of these titles (same names are forbidden per author): " + titles_str)
+
+    banned_stems = overused_title_stems(user)
+    if banned_stems:
+        lines.append("Overused title words to AVOID completely (and their plurals/variants — do not reuse): "
+                     + ", ".join(banned_stems) + ".")
+
     if gs and s.get("mood"):
         lines.append("Genre and mood are both pinned: honor both in every song, and vary tempo, voice "
                      "and instrumentation from song to song.")
     elif gs:
         lines.append("The genre above is pinned: honor it, and vary mood, tempo, voice and instrumentation "
-                     "within it. Do not repeat the same mood back-to-back unless a recent steer asks for it.")
+                     "within it. Do not repeat the same mood back-to-back unless an active steer asks for it.")
     elif s.get("mood"):
         lines.append("No genre is pinned. Rotate genre, tempo, voice and instrumentation, and keep serving "
                      "the mood they set. The weights are a pull toward or a push away by magnitude, not an "
                      "instruction to clone the last song that landed.")
     else:
-        lines.append("No genre or mood is pinned. Go sideways: rotate genre, mood, tempo and voice. "
+        lines.append("No genre or mood is pinned. Go sideways and take leaps: rotate genre, mood, tempo and voice. "
                      "The weights are a pull toward or a push away by magnitude, not an instruction to clone "
                      "the last song that landed. Variety matters as much as fit.")
-    if not (landing or avoid or steers):
+    if not (landing or avoid or active_steers or fading_steers):
         lines.append("New listener with no history yet: start warm, friendly and broadly appealing.")
     return "\n".join(lines)
 
 
 def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datetime | None = None,
-             semantic: dict | None = None) -> list[dict]:
+             semantic: dict | None = None, rng: random.Random | None = None) -> list[dict]:
+    now = _as_local(now)
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     mood = (s.get("mood") or "").strip()
     if gs and mood:
@@ -403,10 +954,19 @@ def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datet
                f"the {n} a distinct genre with its own tempo, voice and instrumentation.")
     else:
         ask = (f"\n\nPlan the next {n} songs. Make each of the {n} a distinct genre and a distinct mood. "
-               f"Do not cluster on one style unless the newest steer asks for it.")
+               f"Do not cluster on one style unless an active recent steer asks for it.")
+
+    slots = plan_slots(user, s, n, now=now, steer=steer, semantic=semantic, rng=rng)
+    slot_lines = ["\nPer-track creative plan (follow each slot's move, tempo, texture and title craft):"]
+    for sl in slots:
+        slot_lines.append(
+            f"- Track {sl['index']} [{sl['move']}]: {sl['directive']} "
+            f"Tempo: {sl['tempo_band']}. Texture: {sl['texture']}. "
+            f"Title craft: {sl['title_craft']}."
+        )
     return [
         {"role": "system", "content": system_prompt()},
-        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask},
+        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask + "\n".join(slot_lines)},
     ]
 
 
@@ -608,22 +1168,50 @@ FALLBACK_STYLES = [
     ("Jazz", "Late-night jazz trio, felt piano, walking upright bass, brushed snare, intimate and warm, 92 BPM"),
     ("Ambient", "Soft ambient electronica, glowing synth pads, gentle plucked arpeggios, slow evolving textures, calm and hopeful, 70 BPM"),
     ("Folk & Acoustic", "Fingerpicked acoustic guitar and cello, light hand percussion, warm room sound, tender and bright, 100 BPM"),
+    ("Soul & R&B", "Smooth neo-soul instrumental, warm Wurlitzer electric piano, pocket snare, round sub bass, mellow guitar licks, 88 BPM"),
+    ("Synthwave", "Retro analog synthwave, shimmering arpeggios, lush Juno pads, crisp gated drums, nostalgic midnight cruise, 108 BPM"),
+    ("Funk", "Tight vintage funk groove, muted wah guitar, punchy slap bass, dry snare pocket, bright clavinet stabs, 114 BPM"),
+    ("Indie", "Dreamy indie rock instrumental, jangly clean electric guitar, melodic bassline, steady ride cymbal, sunlit and breezy, 124 BPM"),
+    ("Cinematic", "Modern chamber cinematic piece, warm strings, upright felt piano, subtle pulsing marimba, sweeping and reflective, 84 BPM"),
+]
+
+FALLBACK_TITLES = [
+    "Turnstile", "Pier Nine Dusk", "Fold the Map", "Twelve Stairs Up", "Cold Brass", "Pine Tar",
+    "Salt on the Bumper", "Frost on the Latch", "Loud Truce", "Double-Parked", "Wrong Exit",
+    "Kettle Whistles", "Last Ferry Out", "Burnt Toast", "Third Tuesday", "April Detour",
+    "Tin Roof Drizzle", "Copper Penny", "Platform Four", "Cedar Shelf", "Gravel Shoulder",
+    "Porch Screen", "Spare Key", "Northbound Local", "Chalk Outline", "Bakersfield Haze",
+    "Half-Past Nine", "Linen Curtain", "Empty Bleachers", "Cinder Track", "Brass Compass",
+    "Screen Door Latch", "Red Clay Road", "Alleyway Steam", "Saffron Broth", "Rusty Hinge",
+    "Mailbox Flag", "Oatmeal Bowl", "Toll Booth Glow", "Bike Rack Rain", "Overpass Hum",
+    "Broom Closet", "Subway Breeze", "Pebble Beach", "Dockside Rope", "Tarmac Mirage",
+    "Vending Hum", "Corner Laundromat", "Sidewalk Chalk", "Greenhouse Glass", "Ferry Horn",
+    "Attic Fan", "Barbershop Pole", "Harbor Buoy", "Library Stamp", "Backyard Hammock",
+    "Diner Booth", "Railroad Tie", "Bumper Sticker", "Fire Escape", "Roofline Antenna",
+    "Thermos Lid", "Crosswalk Chirp", "Creek Bed",
 ]
 
 
-def fallback(s: dict, n: int) -> list[dict]:
+def fallback(s: dict, n: int, *, user: str | None = None, rng: random.Random | None = None) -> list[dict]:
     """Used only when OpenBot can't be reached, so the radio never stalls. Instrumental by necessity."""
+    r = rng or random
+    recent_titles: list[str] = []
+    if user:
+        recent_titles = [row["title"] for row in db.q("SELECT title FROM tracks WHERE user=? ORDER BY created DESC LIMIT 40", user)]
+    pool = [t for t in FALLBACK_TITLES if not title_collides(t, recent_titles)] or list(FALLBACK_TITLES)
+    r.shuffle(pool)
+    styles = list(FALLBACK_STYLES)
+    r.shuffle(styles)
     out = []
-    for _ in range(n):
-        g, cap = random.choice(FALLBACK_STYLES)
+    for i in range(n):
+        g, cap = styles[i % len(styles)]
         picked = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
         if picked:
             cap = (" and ".join(picked) + (" blended" if len(picked) > 1 else " flavoured") + ". ") + cap
         color = listener_wishes(s)
         if color:
             cap += " " + " ".join(color)
-        title = random.choice(["Window Light", "Slow Sunday", "Paper Lanterns", "Soft Focus", "Evening Tide",
-                               "Kitchen Radio", "Warm Static", "Golden Hour Drive", "Quiet Harbour"])
+        title = pool[i % len(pool)]
         out.append({"title": title, "genre": db.genre_label(picked) or g, "mood": "relaxed", "hue": hue_for(g, title),
                     "caption": cap + ", instrumental, no vocals.",
                     "lyrics": "[Intro]\n\n[Theme A]\n\n[Theme B]\n\n[Theme A]\n\n[Outro - Fade]",
