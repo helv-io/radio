@@ -1,7 +1,7 @@
 // helv.io Radio service worker: offline app shell + a small cache of recent tracks.
-const VERSION = "radio-v28";
+const VERSION = "radio-v29";
 // index.html loads app.css, app.js and tv.js with ?v=<release>, so a page and its scripts always come from one release.
-const ASSET_V = "?v=0.27.2";
+const ASSET_V = "?v=0.27.3";
 const SHELL = "shell-" + VERSION;
 const TRACKS = "tracks-v1";
 const KEEP_TRACKS = 12;

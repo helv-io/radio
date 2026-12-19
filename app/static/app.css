@@ -561,7 +561,7 @@ html[data-ui=tv] .bar{height:8px;margin:16px 0 8px;border-radius:8px}
 html[data-ui=tv] .bar span{border-radius:8px}
 html[data-ui=tv] .bar.tv-focus span::after{opacity:1;width:20px;height:20px;margin-top:-10px;right:-10px}
 html[data-ui=tv] .times{font-size:15px}
-html[data-ui=tv] .transport{gap:8px;margin-top:6px}
+html[data-ui=tv] .transport{gap:10px;margin-top:6px}
 html[data-ui=tv] .icon-btn{width:52px;height:52px}
 html[data-ui=tv] .icon-btn svg{width:27px;height:27px}
 html[data-ui=tv] .play{width:80px;height:80px}
@@ -640,9 +640,12 @@ html[data-remote] .tv-focus{outline:3px solid var(--coral)!important;outline-off
 html[data-remote] .field input.tv-focus,html[data-remote] .genre-custom input.tv-focus{outline-offset:6px}
 html[data-remote] .field input.tv-focus{outline:0!important;box-shadow:none}
 html[data-remote] .field:focus-within{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft),0 0 0 7px var(--coral)}
-html[data-ui=tv] .chip.tv-focus,html[data-ui=tv] .seg button.tv-focus,html[data-ui=tv] .icon-btn.tv-focus,html[data-ui=tv] .play.tv-focus,
+html[data-ui=tv] .chip.tv-focus,html[data-ui=tv] .seg button.tv-focus,html[data-ui=tv] .play.tv-focus,
 html[data-ui=tv] .pill.tv-focus,html[data-ui=tv] .sheet-go.tv-focus,html[data-ui=tv] .sheet-cancel.tv-focus,html[data-ui=tv] .send.tv-focus{transform:scale(1.07)}
-html[data-ui=tv] .icon-btn.tv-focus{background:var(--soft)}
+/* TV transport < / > etc.: flush coral ring inside its own 52px circle, no outer glow, tiny lift, so focus never creeps onto Play/Pause. */
+html[data-ui=tv] .icon-btn.tv-focus{background:var(--soft);outline-offset:0;box-shadow:none;transform:scale(1.04)}
+/* TV Play/Pause focus: flush ring, no 8px glow (scaled 1.07 + glow would reach into the 10px gaps). */
+html[data-ui=tv] .play.tv-focus{outline-offset:0;box-shadow:none}
 html[data-ui=tv] .tv-item.tv-focus{background:var(--coral-soft);color:var(--coral-ink);box-shadow:none}
 html[data-ui=tv] .tv-item.tv-focus em{color:inherit}
 html[data-ui=tv] .history li.tv-focus{background:var(--bg)}
