@@ -395,7 +395,7 @@ class Cluster:
             spec["is_single"] = 1
             spec["station_id"] = None
             spec["messages_user"] = job["prompt"]
-            spec.setdefault("composer", f"Maestro (OpenBot on {comp.name if comp else node.name})")
+            spec.setdefault("composer", f"Maestro on {comp.name if comp else node.name}")
             job["title"] = spec.get("title") or ""
             tid = await self.render_song(st, lease, spec, tuning.pick_seed())
             if tid is None:
@@ -441,7 +441,7 @@ class Cluster:
                 raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
             spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
             spec["epoch"] = -1   # filed in guest's library, never queued on a station
-            spec.setdefault("composer", f"Maestro (OpenBot on {comp.name if comp else node.name})")
+            spec.setdefault("composer", f"Maestro on {comp.name if comp else node.name}")
             tid = await self.render_song(st, lease, spec, tuning.pick_seed())
             if tid is None:
                 raise RuntimeError("The studio got busy. Try again in a minute.")
@@ -611,7 +611,7 @@ class Cluster:
                     sp["epoch"] = epoch
                     sp["station_id"] = sub["id"]
                     sp["is_single"] = 0
-                    sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro (OpenBot on {comp.name if comp else '?'})"
+                    sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro on {comp.name if comp else '?'}"
                     sp["messages_user"] = sub["description"]
                 st.prompts.extend(specs[1:])
                 return specs[0]
@@ -639,7 +639,7 @@ class Cluster:
             specs = maestro.fallback(s, 1, user=st.user)
         for sp in specs:
             sp["epoch"] = epoch
-            sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro (OpenBot on {comp.name if comp else '?'})"
+            sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro on {comp.name if comp else '?'}"
             sp["messages_user"] = maestro.taste_brief(st.user, s, semantic=sem)
         st.prompts.extend(specs[1:])
         return specs[0]
@@ -974,7 +974,7 @@ class Cluster:
             spec = (await self.dedupe_titles(user, [spec], comp))[0]
             spec["epoch"] = -1   # finish() files it and leaves the live queue alone
             if not spec.get("composer"):
-                spec["composer"] = f"Maestro (OpenBot on {node.name})"
+                spec["composer"] = f"Maestro on {node.name}"
             rec["title"] = spec.get("title") or ""
             seed = tuning.pick_seed()
             tid = await self.render_song(st, lease, spec, seed)

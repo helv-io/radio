@@ -1239,7 +1239,7 @@ async def dev_compose(b: Bench, request: Request):
     who = comp.label if comp else "?"
     for sp in specs:
         sp["messages_user"] = brief
-        sp["composer"] = f"Maestro (OpenBot on {who})"
+        sp["composer"] = f"Maestro on {who}"
     hints = music_hints(raw)
     stand_in = [spec_card(sp) for sp in maestro.fallback(s, 1)] if not specs else []
     body = scheduler.compose_body(msgs, n)

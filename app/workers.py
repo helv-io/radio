@@ -185,7 +185,7 @@ class Registry:
 
     def relabel(self, text: str) -> str:
         """Display text with configured worker names swapped for the names the workers report
-        (composer credits such as 'Maestro (OpenBot on <worker>)')."""
+        (composer credits such as 'Maestro on <worker>')."""
         if not text:
             return text
         for w in self.workers:

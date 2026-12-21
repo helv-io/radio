@@ -1,6 +1,6 @@
 """Maestro: the station's music director.
 
-Maestro is a persona on the existing OpenBot LLM (Qwen on the GPU worker, via the inkling-guard proxy).
+Maestro is a persona on the existing local LLM (Qwen on the GPU worker, via the inkling-guard proxy).
 It is multi-listener aware: every call is built from ONE listener's own state (keyed on their
 Authelia Remote-User) — time-aware taste history (likes, dislikes, replays/repeats, skips, genre,
 steers) plus an algorithmic exploration director — so there is no crosstalk between listeners.
@@ -1295,7 +1295,7 @@ FALLBACK_TITLES = [
 
 
 def fallback(s: dict, n: int, *, user: str | None = None, rng: random.Random | None = None) -> list[dict]:
-    """Used only when OpenBot can't be reached, so the radio never stalls. Instrumental by necessity."""
+    """Used only when the composer LLM can't be reached, so the radio never stalls. Instrumental by necessity."""
     r = rng or random
     recent_titles: list[str] = []
     if user:

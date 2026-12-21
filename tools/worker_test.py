@@ -194,7 +194,7 @@ async def main():
     cpu.learn({"node": "cpu-box-b", "protocol": 1, "capabilities": ["align_lyrics", "embed", "render_art"]}, True)
     assert sup.public()["name"] == "gpu-box-a" and sup.name == "gpu"
     assert cl.registry.label("cpu") == "cpu-box-b" and cl.registry.label("elsewhere") == "elsewhere"
-    assert cl.registry.relabel("Maestro (OpenBot on gpu)") == "Maestro (OpenBot on gpu-box-a)"
+    assert cl.registry.relabel("Maestro on gpu") == "Maestro on gpu-box-a"
     cpu.learn(None, False)
     assert cpu.label == "cpu-box-b", "an offline worker keeps the name it reported"
     await cl.poll_once()
