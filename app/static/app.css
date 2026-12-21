@@ -178,7 +178,7 @@ body:not(.has-track) .track-actions{display:none}
 .status::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#b9c9a3;margin-right:8px;vertical-align:middle}
 .status.busy::before{background:var(--coral);animation:pulse 1.4s ease-in-out infinite}
 .status.idle::before{background:#d5c6b8}
-@media (max-width:520px){.history li{grid-template-columns:52px minmax(0,1fr);grid-template-areas:"img main" "img dl";row-gap:6px}.history img{grid-area:img}.h-main{grid-area:main}.h-dl{grid-area:dl}}
+@media (max-width:520px){.history li{grid-template-columns:52px minmax(0,1fr);grid-template-areas:"img main" "img dl";row-gap:6px}.history img,.history .h-art{grid-area:img}.h-main{grid-area:main}.h-dl{grid-area:dl}}
 
 .eq{position:absolute;inset:0;display:none;align-items:center;justify-content:center;gap:9px}
 .eq i{width:12px;height:60px;border-radius:8px;background:rgba(255,250,245,.9);animation:eq 1.1s ease-in-out infinite;transform-origin:center}
@@ -763,4 +763,44 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
   html:not([data-ui=tv]) .art-wrap{flex:0 1 auto;min-height:300px;width:auto;height:auto;max-width:100%;align-self:center;aspect-ratio:1}
   html:not([data-ui=tv]) .side{min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 38px - var(--safe-t) - var(--safe-b));display:flex;flex-direction:column;overflow:hidden}
   html:not([data-ui=tv]) .side > .panel:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+}
+
+/* Share and Delete: one round icon button everywhere (share-nodes icon, trash icon), with title and aria-label. */
+.icon-btn-sm,.h-dl .remove,.h-dl .share-btn{width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);display:inline-grid;place-items:center;flex:none;cursor:pointer;transition:background .2s,color .2s,transform .1s}
+.icon-btn-sm svg,.h-dl .remove svg,.h-dl .share-btn svg{width:18px;height:18px;fill:currentColor;stroke:none}
+.icon-btn-sm:hover,.h-dl .remove:hover,.h-dl .share-btn:hover{background:var(--soft);color:var(--ink)}
+.icon-btn-sm:active,.h-dl .remove:active,.h-dl .share-btn:active{transform:scale(.94)}
+.icon-btn-sm:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.icon-btn-sm.remove:hover,.h-dl .remove:hover{background:var(--coral-soft);color:var(--coral-ink)}
+.station-actions .icon-btn-sm{align-self:center}
+.station-banner-actions{align-items:center}
+
+/* Lists: the track length sits centred directly under the mini album art. */
+.history .h-art{display:flex;flex-direction:column;align-items:center;gap:3px;width:52px;align-self:center}
+.history .h-art img{width:52px;height:52px}
+.history .h-art .h-dur{font-size:11px;line-height:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center}
+html[data-ui=tv] .history .h-art{width:72px}
+html[data-ui=tv] .history .h-art img{width:72px;height:72px}
+html[data-ui=tv] .history .h-art .h-dur{font-size:15px;line-height:18px}
+html[data-ui=tv] .icon-btn-sm.remove{width:48px;height:48px}
+html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
+
+/* Mobile Singles: the composer controls stay on one line, and a single's actions stay on one line. */
+@media (max-width:520px){
+  #single-form .create-row{flex-wrap:nowrap;gap:8px}
+  #single-form .create-row .seg{flex:none}
+  #single-form .create-row .seg button{flex:none;padding:7px 12px;white-space:nowrap}
+  #single-form .char-count{white-space:nowrap}
+  #single-form #single-submit{flex:none;white-space:nowrap;margin-left:0}
+  #singles-list .h-dl{flex-wrap:nowrap;gap:5px}
+  #singles-list .h-dl .pill{white-space:nowrap}
+  .station-tracks .h-dl{flex-wrap:nowrap}
+}
+@media (max-width:380px){
+  #single-form .create-row{gap:6px}
+  #single-form .create-row .seg button{padding:7px 9px;font-size:13px}
+  #single-form #single-submit{padding-left:12px;padding-right:12px}
+  #singles-list li,.station-tracks li{column-gap:10px}
+  #singles-list .h-dl,.station-tracks .h-dl{gap:4px}
+  #singles-list .h-dl .pill,.station-tracks .h-dl .pill{padding:4px 7px}
 }

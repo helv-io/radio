@@ -656,12 +656,30 @@ function libDate(ts) {
   return d.toLocaleDateString([], o);
 }
 
+// ---------- Share and Delete icon buttons, and the duration under the mini album art ----------
+// Every Share button shows the same share-nodes icon and every Delete/Remove button the same trash icon, with a
+// title and aria-label. Lists put the track length, centred, directly under the row's mini cover.
+function artBox(img, seconds) {
+  const box = document.createElement("span"); box.className = "h-art";
+  box.append(img);
+  if (seconds) {
+    const d = document.createElement("span"); d.className = "h-dur"; d.textContent = fmt(seconds);
+    box.append(d);
+  }
+  return box;
+}
+function placeArt(li, t) {
+  const img = $("img", li);
+  if (!img || img.parentElement.classList.contains("h-art")) return;
+  const box = artBox(img.cloneNode(true), t.seconds);   // the wrapper takes a copy, then replaces the original
+  img.replaceWith(box);
+}
+
 function libraryRow(t) {
   const li = document.createElement("li");
-  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b><span class="h-dur"></span></div><div class="h-tags"></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="share-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="18.5" r="3"/><path d="M6.43 12.79 18.43 6.29 17.57 4.71 5.57 11.21zM5.57 12.79l12 6.5.86-1.58-12-6.5z"/></svg></button><button type="button" class="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg></button></div>';
+  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b></div><div class="h-tags"></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a><button type="button" class="share-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="18.5" r="3"/><path d="M6.43 12.79 18.43 6.29 17.57 4.71 5.57 11.21zM5.57 12.79l12 6.5.86-1.58-12-6.5z"/></svg></button><button type="button" class="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3.25h6c.4 0 .75.3.75.7V5.5h3.5c.55 0 1 .45 1 1s-.45 1-1 1h-.45l-.7 11.05A2.25 2.25 0 0 1 15.86 20.75H8.14a2.25 2.25 0 0 1-2.24-2.2L5.2 7.5H4.75c-.55 0-1-.45-1-1s.45-1 1-1H8.25V3.95c0-.4.34-.7.75-.7zM10.1 10.2h1.5v6.1h-1.5zM13.4 10.2h1.5v6.1h-1.5z"/></svg></button></div>';
   $("img", li).src = t.cover;
   $("b", li).textContent = t.title;
-  $(".h-dur", li).textContent = t.seconds ? fmt(t.seconds) : "";
   // Tags: one chip per genre (blends are stored as "a + b") and one for the mood, each with its emoji. Plain spans, not buttons.
   const tags = $(".h-tags", li);
   fillSongTags(tags, t);
@@ -679,6 +697,9 @@ function libraryRow(t) {
   sh.onclick = e => { e.stopPropagation(); shareTrack(t); };
   const rm = $(".remove", li);
   rm.setAttribute("aria-label", "Remove " + t.title);
+  sh.title = "Share";
+  rm.title = "Remove";
+  placeArt(li, t);
   rm.onclick = e => { e.stopPropagation(); askDelete(t); };
   li.tabIndex = 0;
   li.setAttribute("role", "button");
@@ -788,6 +809,7 @@ function historyRow(t) {
   $("b", li).textContent = t.title;
   const whenPlayed = clockTime(t.played_at);
   $(".h-main span", li).textContent = [t.genre, whenPlayed].filter(Boolean).join(" · ");
+  placeArt(li, t);
   const badge = $(".badge", li);
   const replay = t.source === "replay";
   badge.textContent = replay ? "Replay" : "Fresh";
@@ -1811,10 +1833,10 @@ async function newInvite(days) {
 // ---------- the shared Guest section (ticket songs) ----------
 function guestRow(t) {
   const li = document.createElement("li");
-  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b><span class="h-dur"></span></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a></div>';
+  li.innerHTML = '<img alt="" loading="lazy"><div class="h-main"><div class="h-title"><b></b></div><div class="h-meta"></div></div><div class="h-dl"><a class="pill" data-f="mp3">MP3</a><a class="pill" data-f="flac">FLAC</a></div>';
   $("img", li).src = t.cover || "/static/icons/placeholder.png";
   $("b", li).textContent = t.title;
-  $(".h-dur", li).textContent = t.seconds ? fmt(t.seconds) : "";
+  placeArt(li, t);
   $(".h-meta", li).textContent = [String(t.genre || "").split(/\s*\+\s*/).filter(Boolean).join(", "), t.mood, libDate(t.created)].filter(Boolean).join(" · ");
   $$(".h-dl a", li).forEach(a => { a.href = "/api/tracks/" + t.id + "/download?format=" + a.dataset.f; a.setAttribute("download", ""); a.onclick = e => e.stopPropagation(); });
   li.tabIndex = 0;
@@ -1909,12 +1931,17 @@ function renderStations() {
     songsBtn.textContent = "Songs";
     const tracksBox = document.createElement("ul"); tracksBox.className = "history station-tracks"; tracksBox.hidden = true;
     const shareBtn = document.createElement("button"); shareBtn.type = "button"; shareBtn.className = "pill";
-    shareBtn.textContent = "Share";
+    shareBtn.className = "icon-btn-sm share-btn";
+    shareBtn.innerHTML = ICON_SHARE;
+    shareBtn.title = "Share";
     shareBtn.setAttribute("aria-label", "Share " + st.title);
     shareBtn.onclick = () => shareStation(st, shareBtn);
 
     const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "pill";
-    delBtn.textContent = "Delete";
+    delBtn.className = "icon-btn-sm remove";
+    delBtn.innerHTML = ICON_TRASH;
+    delBtn.title = "Delete";
+    delBtn.setAttribute("aria-label", "Delete " + st.title);
     delBtn.onclick = () => openDeleteStation(st);
 
     acts.append(playBtn, renameBtn, songsBtn, shareBtn, delBtn);
@@ -2086,10 +2113,11 @@ function simpleTrackRow(t, opts) {
   opts = opts || {};
   const li = document.createElement("li");
   const img = document.createElement("img"); img.src = t.cover; img.alt = ""; img.loading = "lazy";
+  const art = artBox(img, t.seconds);
   const main = document.createElement("div"); main.className = "h-main";
   const b = document.createElement("b"); b.textContent = t.title;
   const sp = document.createElement("span");
-  sp.textContent = [t.genre, t.mood, t.seconds ? fmt(t.seconds) : ""].filter(Boolean).join(" · ");
+  sp.textContent = [t.genre, t.mood].filter(Boolean).join(" · ");
   main.append(b, sp);
   const dl = document.createElement("div"); dl.className = "h-dl";
   if (opts.onAddToLibrary) {
@@ -2106,11 +2134,13 @@ function simpleTrackRow(t, opts) {
     dl.append(a);
   }
   if (document.documentElement.dataset.ui !== "tv") {
-    const sh = document.createElement("button"); sh.type = "button"; sh.className = "pill"; sh.textContent = "Share";
+    const sh = document.createElement("button"); sh.type = "button"; sh.className = "icon-btn-sm share-btn"; sh.innerHTML = ICON_SHARE;
+    sh.title = "Share"; sh.setAttribute("aria-label", "Share " + t.title);
     sh.onclick = e => { e.stopPropagation(); shareTrack(t); };
     dl.append(sh);
   }
-  const rm = document.createElement("button"); rm.type = "button"; rm.className = "pill"; rm.textContent = "Delete";
+  const rm = document.createElement("button"); rm.type = "button"; rm.className = "icon-btn-sm remove"; rm.innerHTML = ICON_TRASH;
+  rm.title = "Delete"; rm.setAttribute("aria-label", "Delete " + t.title);
   rm.onclick = e => {
     e.stopPropagation();
     openModal("delete", {
@@ -2129,7 +2159,7 @@ function simpleTrackRow(t, opts) {
     });
   };
   dl.append(rm);
-  li.append(img, main, dl);
+  li.append(art, main, dl);
   li.tabIndex = 0; li.setAttribute("role", "button");
   li.onclick = e => { if (e.target.closest("a, button")) return; playAgain(t); };
   li.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === li) { e.preventDefault(); playAgain(t); } };
@@ -2267,10 +2297,13 @@ function init() {
   $("#settings-open").onclick = () => openSettings();
   if ($("#vibe-play-btn")) $("#vibe-play-btn").onclick = () => playVibe();
   if ($("#station-exit")) $("#station-exit").onclick = () => exitSubStation();
-  if ($("#station-share")) $("#station-share").onclick = () => {
-    const sub = S.activeStation || (S.state && S.state.active_station);
-    if (sub) shareStation(sub, $("#station-share"));
-  };
+  if ($("#station-share")) {
+    $("#station-share").innerHTML = ICON_SHARE;
+    $("#station-share").onclick = () => {
+      const sub = S.activeStation || (S.state && S.state.active_station);
+      if (sub) shareStation(sub, $("#station-share"));
+    };
+  }
   if ($("#station-form")) $("#station-form").onsubmit = e => { e.preventDefault(); createStation(); };
   if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
     $("#station-chars").textContent = $("#station-desc").value.length + " / 500";
