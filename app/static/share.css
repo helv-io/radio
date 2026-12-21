@@ -67,9 +67,16 @@ body.playing .art{transform:scale(1.04)}
 .play:focus-visible,.pill:focus-visible,.bar:focus-visible,.theme-btn:focus-visible,.lyrics-sync p:focus-visible{outline:2px solid var(--coral);outline-offset:3px}
 .caption{margin:0 0 18px;color:var(--muted);font-size:14px}
 .caption:empty{display:none}
-.lyrics-sync{max-height:min(60vh,520px);overflow:auto;scroll-behavior:smooth;display:flex;flex-direction:column;gap:12px;padding:4px 2px 28px}
-.lyrics-sync p{margin:0;font-size:17px;line-height:1.45;color:var(--muted);transition:color .3s ease;cursor:pointer}
+/* Synced lyrics: a drum, like the app. Native scrolling with the scrollbar hidden; share.js tilts, scales and fades
+   each line by its distance from the centre, where the active line sits. */
+.lyrics-sync{position:relative;height:min(52vh,440px);overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:12px;padding:0 6px;
+  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior:contain;touch-action:pan-y;perspective:900px}
+.lyrics-sync::-webkit-scrollbar{display:none;width:0;height:0;background:transparent}
+.lyrics-sync::before,.lyrics-sync::after{content:"";flex:none;height:calc(50% - 1.2em)}
+.lyrics-sync p{margin:0;font-size:18px;line-height:1.4;color:var(--muted);text-align:center;transition:color .3s ease,font-weight .3s ease;cursor:pointer;
+  transform-origin:50% 50%;will-change:transform,opacity;backface-visibility:hidden}
 .lyrics-sync p.on{color:var(--ink);font-weight:600}
+.lyrics-sync p:focus-visible{border-radius:4px}
 .lyrics-text p{margin:0 0 18px;display:flex;flex-direction:column;font-size:17px;line-height:1.6}
 .lyrics-text small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
 .note{text-align:center;padding:40px 28px}

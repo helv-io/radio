@@ -129,18 +129,65 @@
     }
 
     var lines = [], lineEls = [], cur = -1;
+    // Synced lyrics turn like a drum, the same way as in the app: the active line sits centred, frontmost and full
+    // size, and lines above and below tilt back, shrink and fade with their distance from the centre. Scrolling stays
+    // native, so wheel, touch and keys work; after a short idle the drum turns back to the active line.
+    var LYRIC_IDLE = 2500, userAt = 0, autoAt = 0, drumFrameId = 0;
+    function reduceMotion() { return matchMedia("(prefers-reduced-motion: reduce)").matches; }
+    function drum() { return lineEls.length ? lineEls[0].parentNode : null; }
+    // Top of a line within the drum, in the drum's untransformed layout. The drum is position:relative, so it is the
+    // lines' offsetParent; before that it was the page's .share grid, and offsetTop included everything above the
+    // lyrics, which sent the drum straight to the bottom. Bounding rects are avoided because the drum tilts lines.
+    function lineTop(box, el) {
+      var top = 0;
+      for (var n = el; n && n !== box; n = n.offsetParent) top += n.offsetTop;
+      return top;
+    }
+    function followLyric(changed) {
+      var box = drum(), el = lineEls[Math.max(0, cur)];
+      if (!box || !el || Date.now() - userAt < LYRIC_IDLE) return;
+      var target = Math.max(0, lineTop(box, el) + el.offsetHeight / 2 - box.clientHeight / 2);
+      if (!changed && Math.abs(box.scrollTop - target) < 3) return;
+      if (!changed && Date.now() - autoAt < 700) return;   // a smooth turn is still under way
+      autoAt = Date.now();
+      box.scrollTo({ top: target, behavior: reduceMotion() ? "auto" : "smooth" });
+      var a = document.activeElement;
+      if (a && a !== el && a.parentElement === box) { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }
+    }
+    function paintDrum() {
+      drumFrameId = 0;
+      var box = drum();
+      if (!box) return;
+      var mid = box.scrollTop + box.clientHeight / 2, half = Math.max(1, box.clientHeight / 2), reduce = reduceMotion();
+      lineEls.forEach(function (p) {
+        var d = Math.max(-1, Math.min(1, (lineTop(box, p) + p.offsetHeight / 2 - mid) / half));
+        var a = Math.abs(d);
+        var op = Math.max(0, 1 - Math.pow(a, 1.6) * 1.05);
+        p.style.opacity = op.toFixed(3);
+        p.style.visibility = op < 0.02 ? "hidden" : "";
+        p.style.transform = reduce ? "" : "rotateX(" + (-d * 62).toFixed(2) + "deg) scale(" + (1 - a * 0.22).toFixed(3) + ")";
+      });
+    }
+    function drumFrame() { if (!drumFrameId) drumFrameId = requestAnimationFrame(paintDrum); }
+    function mountDrum(box) {
+      var user = function () { userAt = Date.now(); };
+      box.addEventListener("scroll", drumFrame, { passive: true });
+      ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"].forEach(function (ev) { box.addEventListener(ev, user, { passive: true }); });
+      box.addEventListener("focusin", function () { if (Date.now() - autoAt > 300) user(); });
+      window.addEventListener("resize", function () { followLyric(true); drumFrame(); });
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { followLyric(true); drumFrame(); });
+      requestAnimationFrame(function () { followLyric(true); paintDrum(); });
+    }
     function tick() {
       if (!lines.length) return;
       var t = audio.currentTime, i = -1;
       for (var n = 0; n < lines.length; n++) { if (lines[n].t <= t + 0.15) i = n; else break; }
-      if (i === cur) return;
-      if (cur >= 0 && lineEls[cur]) lineEls[cur].classList.remove("on");
+      if (i === cur) { followLyric(false); return; }
+      if (cur >= 0 && lineEls[cur]) { lineEls[cur].classList.remove("on"); lineEls[cur].removeAttribute("aria-current"); }
       cur = i;
-      var el = lineEls[i];
-      if (!el) return;
-      el.classList.add("on");
-      var box = el.parentNode;
-      box.scrollTo({ top: Math.max(0, el.offsetTop - (box.clientHeight - el.offsetHeight) / 2), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      if (i >= 0 && lineEls[i]) { lineEls[i].classList.add("on"); lineEls[i].setAttribute("aria-current", "true"); }
+      followLyric(true);
+      drumFrame();
     }
     function showWords(lrc) {
       var box = $("lyrics");
@@ -148,6 +195,7 @@
       lines = parseLrc(lrc);
       if (lines.length) {
         var ly = document.createElement("div"); ly.className = "lyrics-sync";
+        ly.setAttribute("aria-live", "off");
         lines.forEach(function (line) {
           var p = document.createElement("p");
           p.textContent = line.text; p.tabIndex = 0; p.setAttribute("role", "button");
@@ -157,6 +205,7 @@
           ly.append(p); lineEls.push(p);
         });
         box.append(ly);
+        mountDrum(ly);
       } else if (d.lyrics && !d.instrumental) plainLyrics(box, d.lyrics);
       if (box.childNodes.length || d.caption) { $("words").hidden = false; share.classList.add("two"); }
     }

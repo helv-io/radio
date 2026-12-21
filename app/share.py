@@ -245,8 +245,11 @@ def share_asset(name: str):
     hit = ASSETS.get(name)
     if not hit or not hit[0].is_file():
         raise HTTPException(404)
+    # The page's script and stylesheet revalidate on every load (like the ticket page's own files), so a fix to the
+    # public pages reaches phones right away instead of after up to an hour of cached copies.
+    cache = "no-cache" if name in ("share.css", "share.js") else "public, max-age=3600"
     return FileResponse(hit[0], media_type=hit[1],
-                        headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "public, max-age=3600"}))
+                        headers=dict(PUBLIC_HEADERS, **{"Cache-Control": cache}))
 
 
 @router.get("/s/{token}")
