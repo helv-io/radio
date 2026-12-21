@@ -303,6 +303,7 @@ function toggleMulti(key, v) {
   const has = cur.some(x => x.toLowerCase() === v.toLowerCase());
   S.libFilters[key] = has ? cur.filter(x => x.toLowerCase() !== v.toLowerCase()) : [...cur, v];
   syncFilterChrome();
+  syncLibraryUrl(false);
   restartLibrary();
 }
 
@@ -479,6 +480,7 @@ function bindRange(root, spec) {
     if (same) return;
     spec.set(next);
     syncFilterChrome();
+    syncLibraryUrl(false);
     restartLibrary();
   }
   function setEnd(end, v) {
@@ -1109,23 +1111,149 @@ async function loadSongDetails(t) {
 }
 
 function tabNames() {
-  return new Set($$(".tabs button").map(b => b.dataset.tab).filter(Boolean));
+  return new Set($$(".tabs [data-tab]").map(b => b.dataset.tab).filter(Boolean));
 }
 
-function tabFromHash() {
-  let name = decodeURIComponent(location.hash.replace(/^#/, ""));
+// ---------- router: clean slash paths, History API ----------
+// Paths: / and /lyrics, /vibe, /stations, /stations/<id>, /singles, /library, /history.
+// Library search, filters and sort live in the query string: /library?q=alexa&sort=newest&genre=Jazz&mood=Warm
+//   &voice=vocals&rating=liked&bpm_min=80&bpm_max=120&dur_min=60&dur_max=240
+const ROUTES = ["lyrics", "vibe", "stations", "singles", "library", "history"];
+const LIB_PARAMS = ["q", "sort", "genre", "mood", "voice", "rating", "liked", "bpm_min", "bpm_max", "dur_min", "dur_max"];
+const LIB_SORTS = ["newest", "oldest", "plays", "longest", "shortest", "az", "bpm"];
+let routeStation = null;      // station id from /stations/<id>, opened once its card exists
+let applyingRoute = false;    // true while the URL is driving the UI, so UI updates don't rewrite it
+
+function parseRoute() {
+  const parts = location.pathname.replace(/\/+$/, "").split("/").filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+  let tab = "lyrics", station = null, known = true;
+  if (parts.length === 0) tab = "lyrics";
+  else if (parts[0] === "tune" && parts.length === 1) tab = "vibe";
+  else if (ROUTES.includes(parts[0]) && parts.length === 1) tab = parts[0];
+  else if (parts[0] === "stations" && parts.length === 2) { tab = "stations"; station = parts[1]; }
+  else known = false;
+  return { tab, station, known };
+}
+
+function tabPath(tab) {
+  return tab === "lyrics" ? "/" : "/" + tab;
+}
+
+function libraryParams() {
+  const p = new URLSearchParams();
+  const q = ($("#library-q") && $("#library-q").value || "").trim();
+  if (q) p.set("q", q);
+  if (S.libSort && S.libSort !== "newest") p.set("sort", S.libSort);
+  const f = S.libFilters || blankFilters();
+  f.genres.forEach(g => p.append("genre", g));
+  f.moods.forEach(m => p.append("mood", m));
+  if (f.voice !== "all") p.set("voice", f.voice);
+  if (f.rating !== "all") p.set("rating", f.rating);
+  if (f.bpm) { p.set("bpm_min", String(f.bpm.lo)); p.set("bpm_max", String(f.bpm.hi)); }
+  if (f.dur) { p.set("dur_min", String(f.dur.lo)); p.set("dur_max", String(f.dur.hi)); }
+  return p;
+}
+
+function urlFor(tab, station) {
+  let path = tabPath(tab);
+  if (tab === "stations" && station) path = "/stations/" + encodeURIComponent(station);
+  let search = "";
+  if (tab === "library") { const qs = libraryParams().toString(); if (qs) search = "?" + qs; }
+  // Keep unrelated params (for example ?source=pwa).
+  const keep = new URLSearchParams(location.search);
+  LIB_PARAMS.forEach(k => keep.delete(k));
+  const extra = keep.toString();
+  if (extra) search = search ? search + "&" + extra : "?" + extra;
+  return path + search;
+}
+
+function writeUrl(url, replace) {
+  const now = location.pathname + location.search;
+  if (url === now && !location.hash) return;
+  history[replace ? "replaceState" : "pushState"](null, "", url);
+}
+
+// Called by Library controls after they change. Typing in search replaces, so Back isn't one entry per keystroke.
+function syncLibraryUrl(replace) {
+  if (applyingRoute || S.tab !== "library") return;
+  writeUrl(urlFor("library"), !!replace);
+}
+
+function readLibraryParams(params) {
+  const q = $("#library-q");
+  if (q) q.value = params.get("q") || "";
+  const sort = params.get("sort") || "newest";
+  S.libSort = LIB_SORTS.includes(sort) ? sort : "newest";
+  const sel = $("#library-sort");
+  if (sel) sel.value = S.libSort;
+  const f = blankFilters();
+  f.genres = params.getAll("genre").map(x => x.trim()).filter(Boolean);
+  f.moods = params.getAll("mood").map(x => x.trim()).filter(Boolean);
+  const voice = params.get("voice");
+  if (voice === "vocals" || voice === "instrumental") f.voice = voice;
+  const rating = params.get("rating") || (params.get("liked") === "1" ? "liked" : "");
+  if (["liked", "disliked", "unrated"].includes(rating)) f.rating = rating;
+  const span = (a, b) => {
+    const lo = params.has(a) && params.get(a) !== "" ? Number(params.get(a)) : null;
+    const hi = params.has(b) && params.get(b) !== "" ? Number(params.get(b)) : null;
+    if ((lo === null || Number.isNaN(lo)) && (hi === null || Number.isNaN(hi))) return null;
+    return { lo: lo === null || Number.isNaN(lo) ? -Infinity : lo, hi: hi === null || Number.isNaN(hi) ? Infinity : hi };
+  };
+  f.bpm = span("bpm_min", "bpm_max");
+  f.dur = span("dur_min", "dur_max");
+  S.libFilters = f;
+  if (filterCount() > (q && q.value.trim() ? 1 : 0)) setFiltersOpen(true);
+  mountRanges();
+  syncFilterChrome();
+}
+
+function applyRoute() {
+  const r = parseRoute();
+  applyingRoute = true;
+  try {
+    routeStation = r.station;
+    if (r.tab === "library") readLibraryParams(new URLSearchParams(location.search));
+    showTab(r.tab);
+    if (r.tab === "library" && S.lib) restartLibrary();
+    if (r.tab === "stations") openRouteStation();
+  } finally {
+    applyingRoute = false;
+  }
+}
+
+// Old #tab links (/#library, /#tune) become /library, /vibe.
+function upgradeLegacyHash() {
+  if (!location.hash) return;
+  let name = "";
+  try { name = decodeURIComponent(location.hash.slice(1)); } catch { name = location.hash.slice(1); }
   if (name === "tune") name = "vibe";
-  return tabNames().has(name) ? name : "lyrics";
+  if (ROUTES.includes(name)) history.replaceState(null, "", tabPath(name) + location.search);
+  else history.replaceState(null, "", location.pathname + location.search);
+}
+
+function navigate(tab, opts) {
+  opts = opts || {};
+  if (tab === "tune") tab = "vibe";
+  if (!ROUTES.includes(tab)) tab = "lyrics";
+  const station = tab === "stations" ? (opts.station || null) : null;
+  writeUrl(urlFor(tab, station), !!opts.replace);
+  routeStation = station;
+  showTab(tab);
+  if (tab === "stations" && station) openRouteStation();
 }
 
 function showTab(tab) {
   if (tab === "tune") tab = "vibe";
-  if (!tabNames().has(tab)) tab = "lyrics";
-  const next = "#" + tab;
-  if (location.hash !== next) history.replaceState(null, "", next);
-  if (S.tab === tab && $$(".tabs button").some(b => b.dataset.tab === tab && b.getAttribute("aria-selected") === "true")) return;
+  if (!ROUTES.includes(tab)) tab = "lyrics";
+  if (S.tab === tab && $$(".tabs [data-tab]").some(b => b.dataset.tab === tab && b.getAttribute("aria-selected") === "true")) {
+    if (tab === "stations") openRouteStation();
+    return;
+  }
   S.tab = tab;
-  $$(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  $$(".tabs [data-tab]").forEach(b => {
+    b.setAttribute("aria-selected", b.dataset.tab === tab);
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   $$(".panel").forEach(p => p.hidden = p.id !== "p-" + tab);
   if (tab !== "lyrics") stopLyricClock();
   if (tab === "library") { startLibrary(); loadGuest(); }
@@ -1718,7 +1846,7 @@ async function playVibe() {
     S.started = true;
     S.waiting = true;
     S.waitFresh = true;
-    showTab("lyrics");
+    navigate("lyrics");
     render();
     loadLyrics();
     clearTimeout(next.t);
@@ -1753,6 +1881,7 @@ function renderStations() {
   for (const st of items) {
     const li = document.createElement("li");
     li.className = "station-card" + (st.id === activeId ? " active" : "");
+    li.dataset.station = st.id;
 
     const head = document.createElement("div"); head.className = "station-card-head";
     const title = document.createElement("b"); title.textContent = st.title;
@@ -1774,8 +1903,25 @@ function renderStations() {
     const songsBtn = document.createElement("button"); songsBtn.type = "button"; songsBtn.className = "pill";
     songsBtn.textContent = "Songs";
     const tracksBox = document.createElement("ul"); tracksBox.className = "history station-tracks"; tracksBox.hidden = true;
+    const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "pill";
+    delBtn.textContent = "Delete";
+    delBtn.onclick = () => openDeleteStation(st);
+
+    acts.append(playBtn, renameBtn, songsBtn, delBtn);
+
     songsBtn.onclick = async () => {
-      if (!tracksBox.hidden) { tracksBox.hidden = true; return; }
+      if (!tracksBox.hidden) { tracksBox.hidden = true; if (location.pathname !== "/stations") writeUrl("/stations", false); return; }
+      if (location.pathname !== "/stations/" + encodeURIComponent(st.id)) writeUrl("/stations/" + encodeURIComponent(st.id), false);
+      await openStationSongs(tracksBox, st, songsBtn);
+    };
+    li._openSongs = () => { if (tracksBox.hidden) songsBtn.onclick(); };
+    li.append(head, desc, acts, tracksBox);
+    list.append(li);
+  }
+  openRouteStation();
+}
+
+async function openStationSongs(tracksBox, st, songsBtn) {
       try {
         const { data } = await api("/api/stations/" + encodeURIComponent(st.id) + "/tracks");
         tracksBox.innerHTML = "";
@@ -1787,16 +1933,19 @@ function renderStations() {
         }
         tracksBox.hidden = false;
       } catch { toast("Couldn't load station songs."); }
-    };
+}
 
-    const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "pill";
-    delBtn.textContent = "Delete";
-    delBtn.onclick = () => openDeleteStation(st);
-
-    acts.append(playBtn, renameBtn, songsBtn, delBtn);
-    li.append(head, desc, acts, tracksBox);
-    list.append(li);
+function openRouteStation() {
+  const cards = $$("#stations-list .station-card");
+  for (const c of cards) {
+    const open = !!routeStation && c.dataset.station === routeStation;
+    c.classList.toggle("opened", open);
+    const box = $(".station-tracks", c);
+    if (!open && box && !box.hidden && location.pathname.replace(/\/+$/, "") === "/stations") box.hidden = true;
   }
+  if (!routeStation || S.tab !== "stations") return;
+  const card = cards.find(c => c.dataset.station === routeStation);
+  if (card && card._openSongs) { card._openSongs(); card.scrollIntoView({ block: "nearest" }); }
 }
 
 async function createStation() {
@@ -1829,7 +1978,7 @@ async function playSubStation(st) {
       S.track = null;
       S.waiting = true;
       S.waitFresh = true;
-      showTab("lyrics");
+      navigate("lyrics");
       render();
       loadLyrics();
       clearTimeout(next.t);
@@ -1837,7 +1986,7 @@ async function playSubStation(st) {
     } else if (data.track) {
       S.waiting = false;
       S.waitFresh = false;
-      showTab("lyrics");
+      navigate("lyrics");
       load(data.track);
     }
     renderStations();
@@ -2070,7 +2219,11 @@ function init() {
   $("#bar").addEventListener("click", seek);
   $$('[data-vocals]').forEach(b => b.onclick = () => setPref({ vocals: b.dataset.vocals === "1" }));
   $$('[data-format]').forEach(b => b.onclick = () => setPref({ format: b.dataset.format }));
-  $$(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  $$(".tabs [data-tab]").forEach(a => a.addEventListener("click", e => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;   // let the browser open a new tab
+    e.preventDefault();
+    navigate(a.dataset.tab);
+  }));
   $("#steer-form").onsubmit = e => { e.preventDefault(); steer($("#steer").value); };
   $("#mood-form").onsubmit = e => { e.preventDefault(); const v = $("#mood-custom").value.trim(); if (v) { setPref({ mood: v }); $("#mood-custom").value = ""; } };
   $("#genre-form").onsubmit = e => { e.preventDefault(); const typed = $("#genre-custom").value.split(/[,+&]|\s+and\s+/i).map(x => x.trim()).filter(Boolean);
@@ -2106,12 +2259,12 @@ function init() {
   for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
   $("#status").onclick = () => { if (document.documentElement.dataset.ui !== "tv") openJob(); };
   $("#library-search").onsubmit = e => { e.preventDefault(); $("#library-q").blur(); };
-  $("#library-q").addEventListener("input", () => { syncFilterChrome(); queueLibrary(); });
-  $("#library-sort").onchange = () => { S.libSort = $("#library-sort").value; restartLibrary(); };
+  $("#library-q").addEventListener("input", () => { syncFilterChrome(); syncLibraryUrl(true); queueLibrary(); });
+  $("#library-sort").onchange = () => { S.libSort = $("#library-sort").value; syncLibraryUrl(false); restartLibrary(); };
   $("#filters-toggle").onclick = () => setFiltersOpen($("#library-filters").hidden);
-  $("#filters-clear").onclick = () => clearLibraryFilters();
-  $$("#p-library [data-voice]").forEach(b => b.onclick = () => { S.libFilters.voice = b.dataset.voice; syncFilterChrome(); restartLibrary(); });
-  $$("#p-library [data-rate]").forEach(b => b.onclick = () => { S.libFilters.rating = b.dataset.rate; syncFilterChrome(); restartLibrary(); });
+  $("#filters-clear").onclick = () => { clearLibraryFilters(); syncLibraryUrl(false); };
+  $$("#p-library [data-voice]").forEach(b => b.onclick = () => { S.libFilters.voice = b.dataset.voice; syncFilterChrome(); syncLibraryUrl(false); restartLibrary(); });
+  $$("#p-library [data-rate]").forEach(b => b.onclick = () => { S.libFilters.rating = b.dataset.rate; syncFilterChrome(); syncLibraryUrl(false); restartLibrary(); });
   const watchSentinel = (id, tab, more) => {
     const el = $(id);
     if (!el || !("IntersectionObserver" in window)) return;
@@ -2156,8 +2309,10 @@ function init() {
   setupMediaSession();
   refresh(); loadSteers();
   setInterval(refresh, 5000);
-  showTab(tabFromHash());
-  window.addEventListener("hashchange", () => showTab(tabFromHash()));
+  upgradeLegacyHash();
+  applyRoute();
+  window.addEventListener("popstate", () => { upgradeLegacyHash(); applyRoute(); });
+  window.addEventListener("hashchange", () => { upgradeLegacyHash(); applyRoute(); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 init();

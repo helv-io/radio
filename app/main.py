@@ -1415,4 +1415,18 @@ def index(request: Request):
     return HTMLResponse(doc, headers={"Cache-Control": "no-cache"})
 
 
+# Clean slash routes for the single-page app. Each one serves the same index.html; the client router
+# reads the path. Anything else (unknown pages, unknown /api/*) keeps FastAPI's normal 404.
+SPA_PATHS = ("/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/history")
+
+
+@app.get("/stations/{station_id}")
+def spa_station(station_id: str, request: Request):
+    return index(request)
+
+
+for _spa_path in SPA_PATHS:
+    app.add_api_route(_spa_path, index, methods=["GET"], include_in_schema=False)
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

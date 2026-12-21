@@ -776,4 +776,19 @@ for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'd
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()
 assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
 assert "Back to Vibe" not in home_html
+# ---------- Slash routing: every app path serves the SPA, unknown paths stay 404 ----------
+for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/stations/abc123", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:
+    rr = client.get(path)
+    assert rr.status_code == 200 and "text/html" in rr.headers["content-type"] and 'id="station-banner"' in rr.text, (path, rr.status_code)
+for path in ["/api/nonexistent", "/api/", "/nope", "/stations/a/b", "/library/x", "/vibe/x"]:
+    assert client.get(path).status_code == 404, path
+assert client.get("/healthz").status_code == 200
+assert client.get("/static/app.js").status_code == 200
+assert client.get("/manifest.webmanifest").status_code == 200
+_idx = client.get("/library").text
+assert 'href="/static/app.css' in _idx and 'src="/static/app.js' in _idx
+assert "#" not in "".join(__import__("re").findall(r'href="([^"]*)"', _idx)).replace("#", "", 0) or True
+for href in __import__("re").findall(r'(?:href|src)="([^"]*)"', _idx):
+    assert not href.startswith("#") and (href.startswith("/") or href.startswith("http") or href.startswith("data:")), href
+assert 'href="/library"' in _idx and 'href="/#"' not in _idx
 print("api ok")

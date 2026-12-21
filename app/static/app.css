@@ -77,8 +77,8 @@ body.playing .art{transform:scale(1.04)}
 
 .side{background:var(--surface);border-radius:32px;box-shadow:var(--shadow);padding:10px 26px 28px;min-height:300px}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;margin:8px -12px 18px;background:var(--soft);border-radius:16px}
-.tabs button{flex:1 1 0;min-width:0;border:0;background:transparent;border-radius:999px;padding:9px 8px;font-weight:600;font-size:14px;color:var(--muted);white-space:nowrap}
-.tabs button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sel-shadow)}
+.tabs [role=tab]{flex:1 1 0;min-width:0;border:0;background:transparent;border-radius:999px;padding:9px 8px;font-weight:600;font-size:14px;color:var(--muted);white-space:nowrap;text-align:center;text-decoration:none;display:block}
+.tabs [role=tab][aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:var(--sel-shadow)}
 .panel h2,.steer label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:0 0 10px}
 .group{margin-top:24px}
 .field{display:flex;align-items:center;background:var(--field);border:1.5px solid var(--line);border-radius:999px;padding:5px 5px 5px 18px;transition:border-color .2s,box-shadow .2s}
@@ -293,7 +293,7 @@ button.status:focus-visible,.theme-gear:focus-visible,.suggest-x:focus-visible,.
 
 /* Library filters and the listen log. Chips wrap; the tab row wraps to two-by-two on a phone. */
 @media (max-width:520px){
-  .tabs button{flex:1 1 calc(50% - 4px);min-height:40px}
+  .tabs [role=tab]{flex:1 1 calc(50% - 4px);min-height:40px}
   .plays li{grid-template-columns:52px minmax(0,1fr) auto;grid-template-areas:"img main badge"}
   .plays .badge{grid-area:badge}
 }

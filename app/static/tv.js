@@ -363,7 +363,7 @@
 
   // ---------- the menu rail ----------
   function syncRail() {
-    var sel = document.querySelector('.tabs button[aria-selected="true"]');
+    var sel = document.querySelector('.tabs [data-tab][aria-selected="true"]');
     var tab = sel ? sel.dataset.tab : "lyrics";
     Array.prototype.forEach.call(document.querySelectorAll("[data-tv-tab]"), function (b) {
       if (b.dataset.tvTab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -377,7 +377,7 @@
   function wireRail() {
     Array.prototype.forEach.call(document.querySelectorAll("[data-tv-tab]"), function (b) {
       b.addEventListener("click", function () {
-        var t = document.querySelector('.tabs button[data-tab="' + b.dataset.tvTab + '"]');
+        var t = document.querySelector('.tabs [data-tab][data-tab="' + b.dataset.tvTab + '"]');
         if (t) t.click();
         var panel = document.getElementById("p-" + b.dataset.tvTab);
         if (panel) panel.scrollTop = 0;

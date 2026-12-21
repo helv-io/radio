@@ -36,7 +36,7 @@
     var q = new URLSearchParams(location.search).get("ui");
     if (q === "tv" || q === "desktop") localStorage.setItem("radio-ui", q);
     if (q === "auto") localStorage.removeItem("radio-ui");
-    if (q) history.replaceState(null, "", location.pathname + location.hash);
+    if (q) { var rest = new URLSearchParams(location.search); rest.delete("ui"); var qs = rest.toString(); history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash); }
     pref = localStorage.getItem("radio-ui") || "";
   } catch (e) {}
   if (pref !== "tv" && pref !== "desktop") pref = "";
@@ -57,7 +57,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.28.2">
+<link rel="stylesheet" href="/static/app.css?v=0.29.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -139,12 +139,12 @@
 
   <aside class="side" data-zone="panel">
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="lyrics">Lyrics</button>
-    <button role="tab" data-tab="vibe">Vibe</button>
-    <button role="tab" data-tab="stations">Stations</button>
-    <button role="tab" data-tab="singles">Singles</button>
-    <button role="tab" data-tab="library">Library</button>
-    <button role="tab" data-tab="history">History</button>
+    <a role="tab" data-tab="lyrics" href="/">Lyrics</a>
+    <a role="tab" data-tab="vibe" href="/vibe">Vibe</a>
+    <a role="tab" data-tab="stations" href="/stations">Stations</a>
+    <a role="tab" data-tab="singles" href="/singles">Singles</a>
+    <a role="tab" data-tab="library" href="/library">Library</a>
+    <a role="tab" data-tab="history" href="/history">History</a>
   </nav>
 
   <section id="p-lyrics" class="panel"><div id="lyrics"></div></section>
@@ -395,8 +395,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.28.2" defer></script>
-<script src="/static/tv.js?v=0.28.2" defer></script>
+<script src="/static/app.js?v=0.29.0" defer></script>
+<script src="/static/tv.js?v=0.29.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>
