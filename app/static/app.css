@@ -23,6 +23,8 @@
   background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 55% 42% / .38),transparent 70%),
              radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 50% 38% / .32),transparent 70%)}
 *{box-sizing:border-box}
+/* The hidden attribute must always win, even when a class sets display (e.g. .station-banner{display:flex}). */
+[hidden]{display:none!important}
 html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}

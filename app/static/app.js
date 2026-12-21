@@ -1275,8 +1275,10 @@ function render() {
   const banner = $("#station-banner");
   if (banner) {
     const sub = S.activeStation || (st && st.active_station);
-    banner.hidden = !sub;
-    if (sub) $("#station-banner-name").textContent = "Station: " + sub.title;
+    // Only a real sub-station with a name gets the bar; otherwise it stays hidden.
+    const name = sub ? String(sub.title || sub.description || "").trim() : "";
+    banner.hidden = !name;
+    if (name) $("#station-banner-name").textContent = "Station: " + name;
   }
   if (st) {
     const sh = $("#singles-heading");

@@ -730,7 +730,10 @@ assert "sng1" not in {i["id"] for i in client.get("/api/singles").json()["items"
 # ---------- UI & Privacy HTML check ----------
 home_html = (pathlib.Path(__file__).resolve().parent.parent / "app/static/index.html").read_text()
 for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'data-tab="singles"',
-               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe."):
+               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="station-banner" class="station-banner" hidden', ">Exit station</button>"):
     assert needle in home_html, needle
 
+css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()
+assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
+assert "Back to Vibe" not in home_html
 print("api ok")
