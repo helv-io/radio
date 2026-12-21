@@ -545,6 +545,54 @@ def single_add_to_library(tid: str, request: Request):
     return {"ok": True, "track": track_json(db.track(tid), "library")}
 
 
+def _drop_single(user: str, t: dict, st) -> bool:
+    """Delete one single of this user. Files are removed only when no other track of the user still uses them.
+    Returns True when the single was the song currently playing (playback is then stopped)."""
+    paths = list(audio.track_paths(user, t["id"], t.get("filename")).values())
+    paths.append(audio.lrc_path(user, t["id"], t.get("filename")))
+    was_current = st.current == t["id"]
+    db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
+    db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
+    db.ex("DELETE FROM tracks WHERE id=? AND user=? AND is_single=1", t["id"], user)
+    share.drop_track(t["id"])
+    st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != t["id"])
+    if was_current:
+        st.current = None
+        st.track_started = None
+    others = db.q("SELECT id, filename FROM tracks WHERE user=?", user)
+    used = set()
+    for o in others:
+        used.update(audio.track_paths(user, o["id"], o.get("filename")).values())
+        used.add(audio.lrc_path(user, o["id"], o.get("filename")))
+    for path in paths:
+        if path not in used:
+            path.unlink(missing_ok=True)
+    return was_current
+
+
+@app.delete("/api/singles/{tid}")
+def delete_single(tid: str, request: Request):
+    """Remove one of the caller's singles: its row, and its audio and cover files if nothing else uses them."""
+    user = user_of(request)
+    t = owned(user, tid)
+    if not t.get("is_single"):
+        raise HTTPException(404, "No such single")   # promoted or library songs are never touched here
+    stopped = _drop_single(user, t, cl().station(user))
+    return {"ok": True, "deleted": 1, "stopped": stopped}
+
+
+@app.delete("/api/singles")
+def clear_singles(request: Request):
+    """Remove all of the caller's singles. Library songs, including promoted singles, stay."""
+    user = user_of(request)
+    st = cl().station(user)
+    rows = db.q("SELECT * FROM tracks WHERE user=? AND is_single=1", user)
+    stopped = False
+    for t in rows:
+        stopped = _drop_single(user, t, st) or stopped
+    return {"ok": True, "deleted": len(rows), "stopped": stopped}
+
+
 def _one_edit(a: str, b: str) -> bool:
     """True when a and b are equal or a single insertion, deletion, or substitution apart."""
     if a == b:

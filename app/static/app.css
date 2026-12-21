@@ -730,3 +730,5 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 .privacy-footer h2{font-family:"Fraunces",serif;font-size:16px;font-weight:600;margin:0 0 6px;color:var(--ink)}
 .privacy-footer p{margin:0;font-size:13.5px;line-height:1.55;color:var(--muted)}
 :root[data-ui="tv"] .privacy-footer{display:none}
+
+.singles-clear{display:block;margin:0 0 10px auto}

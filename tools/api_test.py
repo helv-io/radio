@@ -727,10 +727,50 @@ assert atl.status_code == 200 and atl.json()["ok"]
 assert "sng1" in {i["id"] for i in client.get("/api/library?limit=50").json()["items"]}
 assert "sng1" not in {i["id"] for i in client.get("/api/singles").json()["items"]}
 
+# ---------- Deleting singles (per song and clear all) ----------
+from app import audio as _audio
+def _mk_single(tid, user="ada", single=1):
+    db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+             seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          tid, user, tid.title(), tid, "Pop", "Calm", "cap", "", 0, "{}", "n", "c",
+          100.0, 10.0, 100, "C major", 1, 10, time.time(), None, single)
+    for pth in list(_audio.track_paths(user, tid, tid).values()) + [_audio.lrc_path(user, tid, tid)]:
+        pth.write_bytes(b"x")
+def _files(tid, user="ada"):
+    return [p for p in list(_audio.track_paths(user, tid, tid).values()) + [_audio.lrc_path(user, tid, tid)] if p.exists()]
+_mk_single("sdel1"); _mk_single("sdel2"); _mk_single("sdel3")
+_mk_single("slib1", single=0)                      # a main library song
+_mk_single("sother", user="bob")                   # someone else's single
+assert len(_files("sdel1")) == 4
+assert client.delete("/api/singles/slib1").status_code == 404 and db.track("slib1") and len(_files("slib1")) == 4
+assert client.delete("/api/singles/sother").status_code == 404 and db.track("sother")
+assert client.delete("/api/singles/nope").status_code == 404
+_st = scheduler.cluster.station("ada")
+_st.current = "sdel1"                               # deleting the playing single stops playback
+d1 = client.delete("/api/singles/sdel1")
+assert d1.status_code == 200 and d1.json()["deleted"] == 1 and d1.json()["stopped"] is True
+assert _st.current is None
+assert db.track("sdel1") is None and _files("sdel1") == []
+assert "sdel1" not in {i["id"] for i in client.get("/api/singles").json()["items"]}
+# promoted single lives in the library and survives both singles deletes
+_mk_single("sprom")
+assert client.post("/api/singles/sprom/add-to-library").status_code == 200
+assert client.delete("/api/singles/sprom").status_code == 404 and db.track("sprom") and len(_files("sprom")) == 4
+_st.current = "sdel3"
+ca = client.delete("/api/singles")
+assert ca.json()["stopped"] is True and _st.current is None
+assert ca.status_code == 200 and ca.json()["deleted"] == 2, ca.json()
+assert db.track("sdel2") is None and db.track("sdel3") is None and _files("sdel2") == [] and _files("sdel3") == []
+assert db.track("slib1") and db.track("sprom") and len(_files("sprom")) == 4
+assert db.track("sother") and len(_files("sother", "bob")) == 4
+assert client.get("/api/singles").json()["items"] == []
+assert client.delete("/api/singles").json()["deleted"] == 0
+
 # ---------- UI & Privacy HTML check ----------
 home_html = (pathlib.Path(__file__).resolve().parent.parent / "app/static/index.html").read_text()
 for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'data-tab="singles"',
-               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="station-banner" class="station-banner" hidden', ">Exit station</button>"):
+               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="station-banner" class="station-banner" hidden', ">Exit station</button>", 'id="singles-clear"'):
     assert needle in home_html, needle
 
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()

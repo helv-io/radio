@@ -1947,9 +1947,9 @@ function simpleTrackRow(t, opts) {
       danger: true,
       onYes: async () => {
         try {
-          await api("/api/tracks/" + encodeURIComponent(t.id), undefined, "DELETE");
+          const { data: delRes } = await api((opts.deletePath || "/api/tracks/") + encodeURIComponent(t.id), undefined, "DELETE");
           toast("Deleted.");
-          if (opts.onDeleted) opts.onDeleted(t);
+          if (opts.onDeleted) opts.onDeleted(t, delRes);
         } catch { toast("Couldn't delete song."); }
       },
     });
@@ -2009,9 +2009,38 @@ function renderSingles() {
           refresh();
         } catch { toast("Couldn't add to library."); }
       },
-      onDeleted: () => { loadSingles(); refresh(); },
+      deletePath: "/api/singles/",
+      onDeleted: (track, res) => { if (res && res.stopped) stopDeletedPlayback(); loadSingles(); refresh(); },
     }));
   }
+  const clear = $("#singles-clear");
+  if (clear) clear.hidden = items.length === 0;
+}
+
+function stopDeletedPlayback() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  S.track = null;
+}
+
+async function clearSingles() {
+  openModal("delete", {
+    title: "Clear all singles",
+    body: "Delete all your singles permanently? Songs you added to your library stay.",
+    cancel: "Keep them",
+    go: "Clear all",
+    danger: true,
+    onYes: async () => {
+      try {
+        const { data } = await api("/api/singles", undefined, "DELETE");
+        if (data.stopped) stopDeletedPlayback();
+        toast(data.deleted === 1 ? "Deleted 1 single." : "Deleted " + data.deleted + " singles.");
+        loadSingles();
+        refresh();
+      } catch { toast("Couldn't clear singles."); }
+    },
+  });
 }
 
 async function createSingle() {
@@ -2064,6 +2093,7 @@ function init() {
   if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
     $("#station-chars").textContent = $("#station-desc").value.length + " / 500";
   });
+  if ($("#singles-clear")) $("#singles-clear").onclick = clearSingles;
   if ($("#single-form")) $("#single-form").onsubmit = e => { e.preventDefault(); createSingle(); };
   if ($("#single-prompt")) $("#single-prompt").addEventListener("input", () => {
     $("#single-chars").textContent = $("#single-prompt").value.length + " / 500";
