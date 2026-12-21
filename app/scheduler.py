@@ -27,11 +27,29 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import art, audio, db, filenames, maestro, taste, tuning
+from . import art, audio, db, filenames, lyricfix, maestro, taste, tuning
 from .config import settings
 from .workers import Registry, Worker
 
 log = logging.getLogger("radio")
+
+
+def guard_lyrics(spec: dict) -> None:
+    """Last gate before a song is rendered, aligned, tagged and saved: normalize its lyrics in place.
+
+    maestro.normalize already does this for every Maestro plan; this also covers plans that reach the renderer by
+    another road (fallbacks, adopted jobs, the bench), so stored lyrics, the prompt's lyrics, the synced LRC and the
+    audio tags always carry clean, properly capitalized, multi-line [Section] lyrics."""
+    inst = bool(spec.get("instrumental"))
+    before = spec.get("lyrics") or ""
+    after = lyricfix.normalize_lyrics(before, instrumental=inst)
+    if after != before:
+        log.info("lyrics normalized for '%s'", spec.get("title") or "")
+    if lyricfix.is_collapsed(after, inst):
+        log.warning("lyrics for '%s' still look collapsed after normalization", spec.get("title") or "")
+    spec["lyrics"] = after
+
+
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 Node = Worker   # pre-capability name
@@ -229,6 +247,7 @@ class Cluster:
                     try:
                         st = self.station(meta["user"])
                         spec = meta["spec"]
+                        guard_lyrics(spec)
                         spec["epoch"] = st.epoch
                         res = rec["result"]
                         raw, cover, lrc = await self.collect(node, spec, res)
@@ -506,6 +525,7 @@ class Cluster:
         the same time; release the render worker as soon as the audio is in; align the lyrics; file the track.
         Returns the track id, or None if the render worker answered busy (409; the spec is not consumed)."""
         node = lease.worker
+        guard_lyrics(spec)
         t0 = time.time()
         art_w = self.registry.route("render_art") if tuning.get("art") else None
         bundle = bool(tuning.get("art") and node.legacy and (art_w is None or art_w is node))
@@ -858,6 +878,9 @@ class Cluster:
 
     async def finish(self, st: Station, spec: dict, res: dict, raw: bytes, node: Worker, cover: dict | None = None,
                      lrc_text: str | None = None, pipeline: dict | None = None, t0: float | None = None):
+        guard_lyrics(spec)
+        if lrc_text:
+            lrc_text = lyricfix.normalize_lrc(lrc_text, spec.get("lyrics") or "")
         tid = uuid.uuid4().hex[:12]
         plan = res.get("plan") or {}
         prompt = {

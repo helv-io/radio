@@ -6,7 +6,7 @@ from app import maestro
 
 S = {"vocals": True, "genres": []}
 CAP = "An upbeat synth pop song with a bright female vocal and driving drums."
-want = "[Verse 1]\nline one\nline two\n\n[Chorus]\nhook one\nhook two"
+want = "[Verse 1]\nLine one\nLine two\n\n[Chorus]\nHook one\nHook two"
 cases = {
     "string": want,
     "lines": ["[Verse 1]", "line one", "line two", "", "[Chorus]", "hook one", "hook two"],
@@ -31,7 +31,7 @@ assert T("['[Verse 1]', 'a', '[Chorus]', 'c']") == "[Verse 1]\na\n\n[Chorus]\nc"
 assert T("[Pre-chorus]\nx\n[chorus]\ny") == "[Pre-chorus]\nx\n\n[chorus]\ny"   # correct tags are left as written
 assert T("just words\n\n\nmore words") == "just words\n\nmore words"
 assert T(want) == want and T(T("Verse 1:\nA\n(Chorus)\nB")) == T("Verse 1:\nA\n(Chorus)\nB")
-assert maestro.normalize({"title": "x", "caption": CAP, "lytics": "[Verse 1]\nline"}, S)["lyrics"] == "[Verse 1]\nline"
+assert maestro.normalize({"title": "x", "caption": CAP, "lytics": "[Verse 1]\nline"}, S)["lyrics"] == "[Verse 1]\nLine"
 from app import relyric
 assert relyric.tidy_lrc("[ti:X]\n[00:01.00] (Chorus)\n[00:02.50] hook line\n[00:03.00][Chorus") == \
     "[ti:X]\n[00:01.00] [Chorus]\n[00:02.50] hook line\n[00:03.00] [Chorus]"

@@ -72,7 +72,7 @@ FLAC = proc.stdout
 buf = io.BytesIO()
 Image.new("RGB", (512, 512), (20, 140, 200)).save(buf, "PNG")
 PNG = buf.getvalue()
-LYRICS = "[Verse 1]\nkitchen light at dawn\nslow coffee on\n\n[Chorus]\nstay a while"
+LYRICS = "[Verse 1]\nKitchen light at dawn\nSlow coffee on\n\n[Chorus]\nStay a while"
 PLAN = {"tracks": [{"title": "Kitchen Light", "genre": "Lo-fi", "mood": "Cozy", "art": "a sunlit kitchen window",
                     "caption": "Warm lo-fi beat with dusty drums, mellow Rhodes and a soft female vocal, 84 BPM",
                     "lyrics": LYRICS}]}
@@ -225,7 +225,7 @@ async def main():
     paths = audio.track_paths("ada", tid)
     cover = Image.open(paths["cover"])
     assert cover.size == (1000, 1000) and cover.getpixel((500, 500))[2] > 150, "the cpu cover, not the gradient"
-    assert "kitchen light at dawn" in audio.lrc_path("ada", tid).read_text()
+    assert "Kitchen light at dawn" in audio.lrc_path("ada", tid).read_text()
     # embeddings refined the brief (Chillhop +5 pulls toward Lo-fi's neighbours; Metal -5 pushes away)
     brief = S["compose_msgs"][-1][1]["content"]
     assert "Close cousins of what is landing" in brief, brief
@@ -292,7 +292,7 @@ async def main():
     assert "art" in S["render_body"], "bundled art for a legacy worker without a separate painter"
     t3 = db.track(st.upcoming[0])
     p3 = json.loads(t3["prompt"])
-    assert p3["pipeline"]["align_lyrics"] == "gpu" and "legacy synced line" in audio.lrc_path("ada", t3["id"]).read_text()
+    assert p3["pipeline"]["align_lyrics"] == "gpu" and "Legacy synced line" in audio.lrc_path("ada", t3["id"]).read_text()
     assert p3["art"]["node"] == "gpu"
     print("legacy worker ok")
     await cl.client.aclose()

@@ -142,7 +142,12 @@ with its bracketed tag on its OWN line. Short arrangement notes after the sectio
 encouraged, e.g. [Verse 1 - Soft Female Vocal, Piano Only], [Pre-Chorus], [Chorus - Full Band, Stacked
 Harmonies], [Bridge], [Final Chorus], [Outro]. There MUST be exactly one blank line between consecutive
 sections, and NO blank lines within a section (one phrase per line). Because "lyrics" is a JSON string,
-encode a line break inside a section as \\n and the blank line between sections as \\n\\n. Example:
+encode a line break inside a section as \\n and the blank line between sections as \\n\\n, and never put a raw
+line break, an unescaped quote or any control character inside a JSON string. CAPITALIZATION is a hard
+requirement too: write lyrics in normal sentence case, the way song lyrics are printed. Every sung line starts
+with a capital letter, the pronoun "I" and its contractions (I'm, I'll, I've, I'd) are always capitalized, and
+names keep their capitals. Never write lyrics in ALL CAPS and never write them all in lowercase. Section tags are
+capitalized the same way, e.g. [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Outro]. Example:
 "[Verse 1]\nline one\nline two\nline three\n\n[Pre-Chorus]\nline one\nline two\n\n[Chorus - Full Band]\nhook line one\nhook line two\n\n[Verse 2]\nline one\nline two\n\n[Outro]\nline one".
 Write the chorus words out every time it returns. Aim for a 2-4 minute song: two verses, a chorus sung
 2-3 times, usually a bridge. 120-260 words. Lyrics are usually English unless the listener's steer or
@@ -1141,7 +1146,8 @@ def normalize(raw: dict, s: dict) -> dict | None:
     if len(caption) < 20:
         return None
     instrumental = not s.get("vocals", True)
-    lyrics = tidy_lyrics(lyrics_field(raw) or "")
+    from .lyricfix import normalize_lyrics
+    lyrics = normalize_lyrics(lyrics_field(raw) or "", instrumental=instrumental)
     if instrumental:
         lyrics = "\n\n".join(l.strip() for l in lyrics.splitlines() if l.strip().startswith("["))
         if "instrumental" not in caption.lower():
@@ -1159,11 +1165,89 @@ def normalize(raw: dict, s: dict) -> dict | None:
             "instrumental": instrumental, "art": str(raw.get("art") or "").strip()[:400]}
 
 
+def loads_lenient(content: str):
+    """json.loads for a model's reply, repairing the mistakes that used to throw the whole plan away.
+
+    Accepts raw line breaks and tabs inside strings (strict=False keeps them, so multi-line lyrics stay
+    multi-line), curly quotes used as JSON delimiters, trailing commas, and a reply cut off at the end."""
+    content = (content or "").strip()
+    m = re.search(r"\{.*\}", content, re.S)
+    text = m.group(0) if m else content
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError:
+        pass
+    fixed = _repair_json(text)
+    try:
+        return json.loads(fixed, strict=False)
+    except json.JSONDecodeError:
+        closed = _close_json(fixed)
+        return json.loads(closed, strict=False)
+
+
+def _repair_json(text: str) -> str:
+    """Curly double quotes that delimit strings become straight quotes; trailing commas are dropped.
+    Curly quotes inside a string (lyric quotes) are kept."""
+    out = []
+    in_str = False
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if not in_str:
+            if ch in '"\u201c\u201d':
+                in_str, quote = True, ch
+                out.append('"')
+            else:
+                out.append(ch)
+        else:
+            if ch == "\\" and i + 1 < len(text):
+                out.append(text[i:i + 2])
+                i += 2
+                continue
+            if ch == '"' or (quote in "\u201c\u201d" and ch in "\u201c\u201d"):
+                # a straight quote inside a curly-delimited string, or the closing delimiter
+                in_str = False
+                out.append('"')
+            else:
+                out.append(ch)
+        i += 1
+    fixed = "".join(out)
+    return re.sub(r",(\s*[}\]])", r"\1", fixed)
+
+
+def _close_json(text: str) -> str:
+    """Best effort for a reply cut off at the end: close an open string and any open brackets."""
+    stack = []
+    in_str = False
+    esc = False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack:
+            stack.pop()
+    tail = text
+    if esc:
+        tail = tail[:-1]
+    if in_str:
+        tail += '"'
+    tail = re.sub(r",\s*$", "", tail)
+    return tail + "".join(reversed(stack))
+
+
 def parse(content: str, s: dict) -> tuple[list[dict], dict]:
     """Returns (track specs, mood read)."""
-    content = content.strip()
-    m = re.search(r"\{.*\}", content, re.S)
-    data = json.loads(m.group(0) if m else content)
+    data = loads_lenient(content)
     items = data.get("tracks") if isinstance(data, dict) else data
     out = []
     for it in items or []:

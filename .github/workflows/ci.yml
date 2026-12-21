@@ -33,6 +33,8 @@ jobs:
         run: python tools/worker_test.py
       - name: Maestro lyrics normalize test (list or object lyrics keep the song)
         run: python tools/maestro_test.py
+      - name: Lyric safeguards test (clean characters, line breaks, capitalized line starts, lenient JSON)
+        run: python tools/lyrics_test.py
       - name: Share link test (one public read-only track, nothing else)
         run: python tools/share_test.py
       - name: Sign-in and invites
