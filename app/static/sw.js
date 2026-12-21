@@ -65,6 +65,7 @@ self.addEventListener("fetch", e => {
   if (url.pathname.startsWith("/api/")) return;              // always live
   if (url.pathname.startsWith("/s/")) return;               // public share links: never touch the app shell
   if (url.pathname.startsWith("/t/")) return;               // public ticket pages: same
+  if (/^\/stations\/[A-Za-z0-9_-]+/.test(url.pathname)) return;   // shared station pages: never cache them as the app shell
   if (url.pathname.startsWith("/auth/")) return;            // sign-in and invites: always the network
   if (url.pathname === "/dev") return;                       // owner's bench: never cache it as the app shell
   if (/^\/media\/.+\.(mp3|flac)$/.test(url.pathname)) return e.respondWith(rangeFromCache(e.request));

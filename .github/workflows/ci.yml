@@ -39,8 +39,10 @@ jobs:
         run: python tools/auth_test.py
       - name: Sign in with another device (QR pairing)
         run: python tools/pair_test.py
+      - name: Shared stations (guests can listen, never create or change stations)
+        run: python tools/station_share_test.py
       - name: JavaScript syntax
-        run: node --check app/static/app.js && node --check app/static/tv.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js && node --check app/static/login.js
+        run: node --check app/static/app.js && node --check app/static/tv.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js && node --check app/static/login.js && node --check app/static/station.js
 
   docker:
     runs-on: ubuntu-latest

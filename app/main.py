@@ -416,7 +416,10 @@ def rename_station(sid: str, b: StationRename, request: Request):
 
 @app.get("/api/stations/{sid}/tracks")
 def station_tracks(sid: str, request: Request):
-    user = user_of(request)
+    viewer = _viewer(request)
+    if not viewer or not db.sub_station(viewer, sid):
+        return public_station_data(sid)   # shared station: read-only view of its existing songs
+    user = viewer
     row = db.sub_station(user, sid)
     if not row:
         raise HTTPException(404, "Station not found")
@@ -1420,9 +1423,153 @@ def index(request: Request):
 SPA_PATHS = ("/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/history")
 
 
+def _public_station(sid: str) -> dict | None:
+    return db.one("SELECT id, user, title, description, created FROM sub_stations WHERE id=?", sid)
+
+
+def _public_station_tracks(st: dict) -> list[dict]:
+    # Only this station's own songs. Singles are never part of a station.
+    return db.q("""SELECT * FROM tracks WHERE user=? AND station_id=? AND is_single=0 AND rating>=0
+                   ORDER BY created ASC LIMIT 200""", st["user"], st["id"])
+
+
+def _viewer(request: Request) -> str | None:
+    u, _ = auth.current_user(request)
+    return u or None
+
+
+@app.get("/stations/-/{name}")
+def public_station_asset(name: str):
+    if name not in ("station.css", "station.js"):
+        raise HTTPException(404)
+    mt = "text/css" if name.endswith(".css") else "text/javascript"
+    return FileResponse(STATIC / name, media_type=mt, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/stations/{station_id}")
 def spa_station(station_id: str, request: Request):
-    return index(request)
+    """The owner gets the app on their station. Anyone else (including signed-out visitors) gets the
+    public read-only station page, which plays only the station's existing songs."""
+    viewer = _viewer(request)
+    if viewer and db.sub_station(viewer, station_id):
+        return index(request)
+    st = _public_station(station_id)
+    if not st:
+        if not viewer and auth.oidc():
+            from fastapi.responses import RedirectResponse
+            return RedirectResponse("/auth/login?next=" + urllib.parse.quote("/stations/" + station_id, safe=""), status_code=302)
+        raise HTTPException(404, "Station not found")
+    return _public_station_page(st)
+
+
+def _public_station_page(st: dict):
+    import html as _html
+    import json as _json
+    base = "/stations/" + st["id"]
+    tracks = []
+    for t in _public_station_tracks(st):
+        tracks.append({
+            "id": t["id"], "title": t["title"], "genre": t.get("genre") or "", "mood": t.get("mood") or "",
+            "seconds": t.get("seconds") or 0, "lyrics": t.get("lyrics") or "",
+            "mp3": f"{base}/media/{t['id']}.mp3", "cover": f"{base}/media/{t['id']}.png",
+        })
+    blob = _json.dumps({"id": st["id"], "title": st["title"], "tracks": tracks}, ensure_ascii=False).replace("<", "\\u003c")
+    n = len(tracks)
+    body_player = """
+<section class="card player" aria-label="Station player">
+  <div class="art-wrap"><img class="art" id="art" src="/static/icons/placeholder.png" alt=""></div>
+  <div class="now"><h2 id="title"></h2><p class="meta" id="meta"></p></div>
+  <div class="bar" id="bar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+  <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+  <div class="transport">
+    <button id="shuffle" class="toggle" type="button" aria-label="Shuffle" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5 20.5 7 17 10.5V8.5h-2.2l-2.3 3-1.2-1.6L13.8 7H17zM3.5 6h3.1c2 0 3.3 1 4.6 2.8l3.1 4.4c1 1.4 1.8 2 3 2H17v-2l3.5 3.5L17 20.2v-2h-.5c-2 0-3.3-1-4.6-2.8L8.8 11c-1-1.4-1.8-2-3-2H3.5zm0 12h2.3c1.2 0 2-.6 3-2l.6-.9 1.2 1.6-.3.4c-1.3 1.8-2.6 2.9-4.6 2.9H3.5z"/></svg></button>
+    <button id="prev" type="button" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.2v14H6zm3.5 7L18 5.5v13z"/></svg></button>
+    <button id="play" class="play" type="button" aria-label="Play">
+      <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>
+      <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.4"/><rect x="13.5" y="5" width="4" height="14" rx="1.4"/></svg>
+    </button>
+    <button id="next" type="button" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.8 5H18v14h-2.2zM6 5.5 14.5 12 6 18.5z"/></svg></button>
+  </div>
+  <audio id="audio" preload="metadata"></audio>
+</section>
+<section class="card words" id="words" hidden><div id="lyrics"></div></section>
+<section class="card"><ul class="list" id="list"></ul></section>""" if n else """
+<section class="card"><p class="empty">No songs in this station yet.</p></section>"""
+    doc = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{_html.escape(st["title"])} · helv.io Radio</title>
+<link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/stations/-/station.css">
+<script src="/stations/-/station.js" defer></script>
+</head><body><main class="wrap">
+<header class="brand"><img src="/static/icons/radio-icon.svg" alt="" width="30" height="30"><span>helv.io Radio</span></header>
+<section class="card station"><h1>{_html.escape(st["title"])}</h1><p class="desc">{_html.escape(st["description"])}</p></section>
+{body_player}
+<p class="foot">A shared station. Plays the songs already made for it.</p>
+</main><script type="application/json" id="station-data">{blob}</script></body></html>"""
+    return HTMLResponse(doc, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+
+
+@app.get("/stations/{station_id}/data")
+def public_station_data(station_id: str):
+    """Public read-only station: title, description and its existing songs."""
+    st = _public_station(station_id)
+    if not st:
+        raise HTTPException(404, "Station not found")
+    base = "/stations/" + st["id"]
+    items = [{
+        "id": t["id"], "title": t["title"], "genre": t.get("genre") or "", "mood": t.get("mood") or "",
+        "seconds": t.get("seconds") or 0, "lyrics": t.get("lyrics") or "",
+        "mp3": f"{base}/media/{t['id']}.mp3", "cover": f"{base}/media/{t['id']}.png",
+    } for t in _public_station_tracks(st)]
+    return JSONResponse({"id": st["id"], "title": st["title"], "description": st["description"], "tracks": items},
+                        headers={"Cache-Control": "no-store"})
+
+
+def _public_station_track(station_id: str, tid: str) -> tuple[dict, dict]:
+    st = _public_station(station_id)
+    if not st:
+        raise HTTPException(404, "Station not found")
+    t = db.track(tid)
+    if not t or t["user"] != st["user"] or t.get("station_id") != st["id"] or t.get("is_single") or (t.get("rating") or 0) < 0:
+        raise HTTPException(404, "No such song")
+    return st, t
+
+
+@app.get("/api/stations/{station_id}")
+def public_station_api(station_id: str, request: Request):
+    """A station by id: the owner's own view when signed in as its owner, otherwise the public read-only view."""
+    viewer = _viewer(request)
+    if viewer:
+        row = db.sub_station(viewer, station_id)
+        if row:
+            rows = db.q("""SELECT * FROM tracks WHERE user=? AND station_id=? AND is_single=0
+                           ORDER BY created DESC LIMIT 100""", viewer, station_id)
+            return {"station": row, "items": [track_json(r, "station") for r in rows], "owner": True}
+    return public_station_data(station_id)
+
+
+@app.get("/stations/{station_id}/media/{name}")
+def public_station_media(station_id: str, name: str):
+    tid, _, ext = name.partition(".")
+    tid = tid.split("~", 1)[0]
+    if ext not in ("mp3", "flac", "png"):
+        raise HTTPException(404)
+    _, t = _public_station_track(station_id, tid)
+    p = audio.track_paths(t["user"], tid, t.get("filename"))["cover" if ext == "png" else ext]
+    if not p.exists():
+        raise HTTPException(404)
+    mt = {"mp3": "audio/mpeg", "flac": "audio/flac", "png": "image/png"}[ext]
+    return FileResponse(p, media_type=mt, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/stations/{station_id}/lyrics/{tid}")
+def public_station_lyrics(station_id: str, tid: str):
+    _, t = _public_station_track(station_id, tid)
+    p = audio.lrc_path(t["user"], tid, t.get("filename"))
+    text = p.read_text(encoding="utf-8") if p.is_file() else (t.get("lyrics") or "")
+    return Response(text, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
 for _spa_path in SPA_PATHS:

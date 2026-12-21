@@ -1903,11 +1903,16 @@ function renderStations() {
     const songsBtn = document.createElement("button"); songsBtn.type = "button"; songsBtn.className = "pill";
     songsBtn.textContent = "Songs";
     const tracksBox = document.createElement("ul"); tracksBox.className = "history station-tracks"; tracksBox.hidden = true;
+    const shareBtn = document.createElement("button"); shareBtn.type = "button"; shareBtn.className = "pill";
+    shareBtn.textContent = "Share";
+    shareBtn.setAttribute("aria-label", "Share " + st.title);
+    shareBtn.onclick = () => shareStation(st, shareBtn);
+
     const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "pill";
     delBtn.textContent = "Delete";
     delBtn.onclick = () => openDeleteStation(st);
 
-    acts.append(playBtn, renameBtn, songsBtn, delBtn);
+    acts.append(playBtn, renameBtn, songsBtn, shareBtn, delBtn);
 
     songsBtn.onclick = async () => {
       if (!tracksBox.hidden) { tracksBox.hidden = true; if (location.pathname !== "/stations") writeUrl("/stations", false); return; }
@@ -1933,6 +1938,21 @@ async function openStationSongs(tracksBox, st, songsBtn) {
         }
         tracksBox.hidden = false;
       } catch { toast("Couldn't load station songs."); }
+}
+
+async function shareStation(st, btn) {
+  const url = location.origin + "/stations/" + encodeURIComponent(st.id);
+  const touch = matchMedia("(pointer: coarse)").matches;
+  if (touch && navigator.share) {
+    try { await navigator.share({ title: st.title, url }); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  if (await copyText(url)) {
+    toast("Copied");
+    if (btn) { const was = btn.textContent; btn.textContent = "Copied"; setTimeout(() => { btn.textContent = was; }, 1600); }
+  } else {
+    toast(url);
+  }
 }
 
 function openRouteStation() {
@@ -2242,6 +2262,10 @@ function init() {
   $("#settings-open").onclick = () => openSettings();
   if ($("#vibe-play-btn")) $("#vibe-play-btn").onclick = () => playVibe();
   if ($("#station-exit")) $("#station-exit").onclick = () => exitSubStation();
+  if ($("#station-share")) $("#station-share").onclick = () => {
+    const sub = S.activeStation || (S.state && S.state.active_station);
+    if (sub) shareStation(sub, $("#station-share"));
+  };
   if ($("#station-form")) $("#station-form").onsubmit = e => { e.preventDefault(); createStation(); };
   if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
     $("#station-chars").textContent = $("#station-desc").value.length + " / 500";

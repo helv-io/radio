@@ -137,8 +137,17 @@ def _cookie(resp: Response, name: str, value: str, max_age: int) -> None:
 
 # ---------- the gate ----------
 
+# Shared stations: /stations/<id> and its read-only data, audio, covers and lyrics. Only GET is public (see gate).
+PUBLIC_STATION = re.compile(r"^(?:/api)?/stations/[A-Za-z0-9_-]{1,64}(?:/(?:data|tracks|media/[A-Za-z0-9_.~-]+|lyrics/[A-Za-z0-9_-]+))?$")
+PUBLIC_STATION_ASSET = re.compile(r"^/stations/-/[A-Za-z0-9_.-]+$")
+
+
 def is_public(path: str) -> bool:
     return path in PUBLIC_EXACT or path.startswith(PUBLIC)
+
+
+def is_public_station(path: str, method: str) -> bool:
+    return method in ("GET", "HEAD") and bool(PUBLIC_STATION.match(path) or PUBLIC_STATION_ASSET.match(path))
 
 
 PAIR_NEXT = re.compile(r"^/auth/pair(?:/[A-Za-z0-9_-]{43})?(?:\?code=[A-Z0-9-]{8,9})?$")
@@ -160,7 +169,7 @@ def quote_next(nxt: str) -> str:
 
 async def gate(request: Request, call_next):
     """Every route outside PUBLIC needs a session: the API and media answer 401, pages go to the login."""
-    if not oidc() or is_public(request.url.path) or session(request):
+    if not oidc() or is_public(request.url.path) or is_public_station(request.url.path, request.method) or session(request):
         return await call_next(request)
     path = request.url.path
     if path.startswith(("/api/", "/media/")):

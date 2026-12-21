@@ -57,7 +57,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.29.1">
+<link rel="stylesheet" href="/static/app.css?v=0.30.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -95,7 +95,10 @@
     <div class="now">
       <div id="station-banner" class="station-banner" hidden>
         <span id="station-banner-name"></span>
+        <span class="station-banner-actions">
+        <button type="button" id="station-share" class="pill">Share</button>
         <button type="button" id="station-exit" class="pill">Exit station</button>
+        </span>
       </div>
       <h1 id="title">Your own radio station</h1>
       <p id="artist" class="artist"></p>
@@ -395,8 +398,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.29.1" defer></script>
-<script src="/static/tv.js?v=0.29.1" defer></script>
+<script src="/static/app.js?v=0.30.0" defer></script>
+<script src="/static/tv.js?v=0.30.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

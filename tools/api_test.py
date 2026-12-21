@@ -777,7 +777,7 @@ css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css
 assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
 assert "Back to Vibe" not in home_html
 # ---------- Slash routing: every app path serves the SPA, unknown paths stay 404 ----------
-for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/stations/abc123", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:
+for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:
     rr = client.get(path)
     assert rr.status_code == 200 and "text/html" in rr.headers["content-type"] and 'id="station-banner"' in rr.text, (path, rr.status_code)
 for path in ["/api/nonexistent", "/api/", "/nope", "/stations/a/b", "/library/x", "/vibe/x"]:

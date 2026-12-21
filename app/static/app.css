@@ -734,3 +734,21 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 :root[data-ui="tv"] .privacy-footer{display:none}
 
 .singles-clear{display:block;margin:0 0 10px auto}
+
+/* Desktop: while the Lyrics tab is open, the side card matches the main player card height, top to bottom.
+   contain:size keeps the side card's own content from sizing the grid row, so the player sets it. */
+@media (min-width:901px){
+  html:not([data-ui=tv]) .app:has(> .side > #p-lyrics:not([hidden])){align-items:stretch}
+  html:not([data-ui=tv]) .side:has(> #p-lyrics:not([hidden])){overflow:hidden;display:flex;flex-direction:column;align-self:stretch;contain:size}
+  html:not([data-ui=tv]) .side > #p-lyrics:not([hidden]){flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  html:not([data-ui=tv]) #p-lyrics > #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+  html:not([data-ui=tv]) #p-lyrics .lyrics-sync{flex:1 1 auto;min-height:0;height:auto}
+}
+/* Lyrics empty state: centred both ways in the Lyrics panel. */
+#p-lyrics > #lyrics:has(> p.empty){display:flex;align-items:center;justify-content:center;text-align:center}
+#p-lyrics > #lyrics:has(> p.empty) > p.empty{margin:0}
+@media (max-width:900px){
+  html:not([data-ui=tv]) #p-lyrics > #lyrics:has(> p.empty){min-height:220px}
+}
+.station-banner-actions{display:flex;gap:6px;flex:none}
+#station-banner-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
