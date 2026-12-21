@@ -38,11 +38,57 @@
     document.querySelectorAll("#list li").forEach(li => li.classList.toggle("current", pos >= 0 && +li.dataset.i === order[pos]));
   }
 
+  // Next-song preload: near the end of a song (75% played, or 30 s left, whichever comes first) the next song in the
+  // current order is downloaded into a Blob, and the same <audio> element plays it from an object URL, so the change is
+  // instant on a slow connection. Picking another song, or toggling shuffle, drops a held song that is no longer next.
+  const PL = { idx: null, blobUrl: null, ctrl: null, playing: null };
+  function dropPreload() {
+    if (PL.ctrl) { PL.ctrl.abort(); PL.ctrl = null; }
+    if (PL.blobUrl) URL.revokeObjectURL(PL.blobUrl);
+    PL.blobUrl = null; PL.idx = null;
+  }
+  function nextIndex() { return tracks.length > 1 && pos >= 0 ? order[(pos + 1) % order.length] : null; }
+  async function preloadNext() {
+    if (pos < 0 || audio.paused || audio.readyState < 3 || !isFinite(audio.duration) || audio.duration <= 0) return;
+    if (navigator.connection && navigator.connection.saveData) return;
+    if (!(audio.currentTime / audio.duration >= 0.75 || audio.duration - audio.currentTime <= 30)) return;
+    const ni = nextIndex();
+    if (ni === null) return;
+    if (PL.idx !== null && PL.idx !== ni) dropPreload();
+    if (PL.idx === ni) return;                               // held or downloading already: never twice
+    const t = tracks[ni];
+    PL.idx = ni;
+    if (t.cover) { const img = new Image(); img.src = t.cover; }
+    const ctrl = new AbortController();
+    PL.ctrl = ctrl;
+    try {
+      const r = await fetch(t.mp3, { signal: ctrl.signal });
+      const type = (r.headers.get("content-type") || "").toLowerCase();
+      if (!r.ok || !type.startsWith("audio/")) throw new Error("not audio");
+      const blob = await r.blob();
+      if (PL.idx !== ni || PL.ctrl !== ctrl || !blob.size) return;
+      PL.blobUrl = URL.createObjectURL(blob);
+    } catch (e) {
+      if (!ctrl.signal.aborted && PL.idx === ni) PL.idx = null;
+    } finally {
+      if (PL.ctrl === ctrl) PL.ctrl = null;
+    }
+  }
+
   function playAt(n, autoplay = true) {
     if (!tracks.length) return;
     pos = (n + order.length) % order.length;   // loops through the existing songs
     const t = tracks[order[pos]];
-    audio.src = t.mp3;
+    const wasBlob = PL.playing;
+    if (PL.blobUrl && PL.idx === order[pos]) {
+      audio.src = PL.playing = PL.blobUrl;
+      PL.blobUrl = null; PL.idx = null;
+    } else {
+      dropPreload();
+      PL.playing = null;
+      audio.src = t.mp3;
+    }
+    if (wasBlob && wasBlob !== PL.playing) URL.revokeObjectURL(wasBlob);
     $("#title").textContent = t.title;
     $("#meta").textContent = [t.genre, t.mood].filter(Boolean).join(" · ");
     if (t.cover) $("#art").src = t.cover;
@@ -69,12 +115,21 @@
     const cur = pos >= 0 ? order[pos] : null;
     order = shuffle ? shuffled(tracks.map((_, i) => i)) : tracks.map((_, i) => i);
     if (cur !== null) pos = order.indexOf(cur);
+    if (PL.idx !== null && PL.idx !== nextIndex()) dropPreload();   // shuffle changed what comes next
     paintList();
   };
   audio.addEventListener("ended", () => playAt(pos + 1));
+  audio.addEventListener("error", () => {
+    const t = pos >= 0 ? tracks[order[pos]] : null;
+    if (t && PL.playing && (audio.getAttribute("src") || "").startsWith("blob:")) {
+      URL.revokeObjectURL(PL.playing); PL.playing = null;
+      audio.src = t.mp3; audio.play().catch(() => {});
+    }
+  });
   audio.addEventListener("play", setPlayIcon);
   audio.addEventListener("pause", setPlayIcon);
   audio.addEventListener("timeupdate", () => {
+    preloadNext();
     $("#pos").textContent = fmt(audio.currentTime);
     $("#dur").textContent = fmt(audio.duration);
     const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;

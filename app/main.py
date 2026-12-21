@@ -195,14 +195,13 @@ def replay(b: Replay, request: Request):
 
 @app.get("/api/peek")
 def peek(request: Request):
-    """The next fresh track, without taking it off the queue (so the player can preload it)."""
+    """The track /api/next is expected to play next, without taking it or counting a play (so the player can preload it).
+
+    Returns null while the station is waiting for a fresh song. A replay picked here is held, and /api/next plays it."""
     user = user_of(request)
-    st = cl().station(user)
-    for tid in st.upcoming:
-        t = db.track(tid)
-        if t and t["rating"] >= 0:
-            return track_json(t)
-    return None
+    c = cl()
+    t, source = c.peek_next(c.station(user))
+    return track_json(t, source) if t else None
 
 
 class Skip(BaseModel):

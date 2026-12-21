@@ -102,6 +102,7 @@ class Station:
     backoff_until: float = 0.0
     active_station_id: str | None = None
     wait_fresh: bool = False
+    peeked: str | None = None            # replay a peek chose ahead, so /api/next plays the preloaded song
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def active(self) -> bool:
@@ -992,17 +993,16 @@ class Cluster:
             self.kick()
 
     # ---------- playback ----------
-    def next_track(self, st: Station) -> tuple[dict | None, str]:
-        while st.upcoming:
-            tid = st.upcoming.popleft()
+    def _fresh_next(self, st: Station) -> dict | None:
+        """The first queued fresh track that may play on the listener's active station (or main Vibe)."""
+        for tid in st.upcoming:
             t = db.track(tid)
             if (t and t["rating"] >= 0 and not t.get("is_single")
                     and t.get("station_id") == st.active_station_id):
-                st.wait_fresh = False
-                return t, "fresh"
-        if st.wait_fresh:
-            return None, "waiting"
-        # Buffer ran dry: replay from this listener's active station (or main library) rather than stall.
+                return t
+        return None
+
+    def _replay_pool(self, st: Station) -> list[dict]:
         recent = {r["track_id"] for r in db.q(
             "SELECT track_id FROM plays WHERE user=? ORDER BY ts DESC LIMIT 12", st.user)}
         if st.current:
@@ -1014,11 +1014,59 @@ class Cluster:
         else:
             lib = db.q("""SELECT * FROM tracks WHERE user=? AND station_id IS NULL AND is_single=0 AND rating>=0
                           ORDER BY rating DESC, plays ASC, created DESC LIMIT 40""", st.user)
-        pool = [t for t in lib if t["id"] not in recent] or [t for t in lib if t["id"] != st.current]
+        return [t for t in lib if t["id"] not in recent] or [t for t in lib if t["id"] != st.current]
+
+    def _held_replay(self, st: Station) -> dict | None:
+        """The replay a peek picked ahead of time, while it is still one /api/next could pick now."""
+        if not st.peeked:
+            return None
+        return next((t for t in self._replay_pool(st) if t["id"] == st.peeked), None)
+
+    def peek_next(self, st: Station) -> tuple[dict | None, str]:
+        """What /api/next would most likely play next, without playing it or changing plays or history.
+
+        A fresh queued track is certain. When the queue is dry and the station replays from the library, the pick is
+        random, so it is made once here and held (st.peeked) for /api/next to play, which lets the player preload it.
+        """
+        fresh = self._fresh_next(st)
+        if fresh:
+            st.peeked = None
+            return fresh, "fresh"
+        if st.wait_fresh:
+            return None, "waiting"
+        held = self._held_replay(st)
+        if held:
+            return held, "replay"
+        pool = self._replay_pool(st)
+        if not pool:
+            st.peeked = None
+            return None, "waiting"
+        liked = [t for t in pool if t["rating"] > 0]
+        t = random.choice((liked if liked and random.random() < 0.6 else pool)[:12])
+        st.peeked = t["id"]
+        return t, "replay"
+
+    def next_track(self, st: Station) -> tuple[dict | None, str]:
+        while st.upcoming:
+            tid = st.upcoming.popleft()
+            t = db.track(tid)
+            if (t and t["rating"] >= 0 and not t.get("is_single")
+                    and t.get("station_id") == st.active_station_id):
+                st.wait_fresh = False
+                st.peeked = None
+                return t, "fresh"
+        if st.wait_fresh:
+            return None, "waiting"
+        # Buffer ran dry: replay from this listener's active station (or main library) rather than stall.
+        # A replay the player already peeked (and preloaded) is the one that plays.
+        held = self._held_replay(st)
+        st.peeked = None
+        if held:
+            return held, "replay"
+        pool = self._replay_pool(st)
         if pool:
             liked = [t for t in pool if t["rating"] > 0]
             return random.choice((liked if liked and random.random() < 0.6 else pool)[:12]), "replay"
         return None, "waiting"
-
 
 cluster: Cluster | None = None

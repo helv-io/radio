@@ -77,7 +77,9 @@ function load(t, opt) {
   if (!opt.fromPrev && S.track && S.track.id !== t.id) S.back.push(S.track);
   S.track = t;
   clearTrackError();
-  audio.src = t[S.settings.format] || t.mp3;
+  const wasBlob = PL.playing;
+  audio.src = sourceFor(t);
+  if (wasBlob && wasBlob !== PL.playing) URL.revokeObjectURL(wasBlob);   // the element has let go of the old song
   audio.play().catch(() => {});
   setHue(t.hue);
   render();
@@ -155,21 +157,143 @@ audio.addEventListener("error", () => {
   errorTimer = setTimeout(() => { errorTimer = 0; if (S.track === t) next("error"); }, 1200);
 });
 
-async function preloadNext() {
-  try {
-    const { data } = await api("/api/peek");
-    if (data && data.id !== S.preloaded) {
-      S.preloaded = data.id;
-      cacheTrack(data);                       // service worker keeps a copy
-      const img = new Image(); img.src = data.cover;
-      if (!navigator.serviceWorker?.controller) fetch(data[S.settings.format] || data.mp3, { credentials: "same-origin" }).catch(() => {});
-    }
-  } catch {}
+// Next-song preload. Near the end of the current song (75% played, or 30 s left, whichever comes first) the player asks
+// /api/peek what plays next and downloads that song, its cover and its synced lyrics ahead of time. The audio is kept as
+// a Blob and handed to the same <audio> element as an object URL, so the change of song starts instantly even on a slow
+// connection. The element itself never changes, so lock-screen, car and background controls keep working. If the
+// download isn't finished, failed, or the song that actually comes next is a different one, the normal stream is used.
+const PL = { forId: null, next: null, format: null, blobUrl: null, lrc: null, lrcId: null, ctrl: null, gen: 0,
+  tries: 0, lastTry: 0, again: 0, playing: null, playingId: null };
+const PL_MAX_BYTES = 80 * 1024 * 1024;
+
+function preloadDue() {
+  if (!S.track || !S.started || audio.paused || audio.readyState < 3) return false;
+  if (navigator.connection && navigator.connection.saveData) return false;
+  const d = audio.duration;
+  if (!isFinite(d) || d <= 0) return false;
+  const c = audio.currentTime || 0;
+  return c / d >= 0.75 || d - c <= 30;
 }
+
+function dropHeld() {
+  if (PL.ctrl) { PL.ctrl.abort(); PL.ctrl = null; }
+  if (PL.blobUrl) URL.revokeObjectURL(PL.blobUrl);
+  PL.blobUrl = null; PL.next = null; PL.format = null; PL.lrc = null; PL.lrcId = null;
+}
+
+// Forget the held song (skipped, station or Vibe changed, format changed...). A song already handed to the element stays.
+function resetPreload() {
+  PL.gen++;
+  dropHeld();
+  PL.forId = null; PL.tries = 0; PL.lastTry = 0;
+  clearTimeout(PL.again);
+}
+
+function maybePreload() {
+  if (!preloadDue()) return;
+  const cur = S.track.id;
+  if (PL.forId !== cur) { resetPreload(); PL.forId = cur; }
+  if (PL.ctrl) return;                                   // downloading
+  const now = Date.now();
+  if (now - PL.lastTry < 5000) return;
+  if (PL.next && PL.blobUrl && PL.format === S.settings.format) {
+    // Held already: now and then make sure it is still the song that comes next (one may have finished recording,
+    // or the held one was deleted).
+    if (now - PL.lastTry < 15000) return;
+    PL.lastTry = now;
+    recheckPreload(PL.gen, cur);
+    return;
+  }
+  if (PL.tries >= 6) return;
+  PL.lastTry = now;
+  fetchPreload(PL.gen, cur);
+}
+
+async function peekNext() {
+  const { data } = await api("/api/peek");
+  return data && data.id && (!S.track || data.id !== S.track.id) ? data : null;
+}
+
+async function recheckPreload(gen, cur) {
+  let n;
+  try { n = await peekNext(); } catch (e) { return; }
+  if (gen !== PL.gen || !S.track || S.track.id !== cur || !n || !PL.next || n.id === PL.next.id) return;
+  dropHeld();
+  PL.tries = 1;
+  fetchPreload(gen, cur);
+}
+
+async function fetchPreload(gen, cur) {
+  const stale = () => gen !== PL.gen || !S.track || S.track.id !== cur;
+  let n;
+  try { n = await peekNext(); } catch (e) { return; }
+  if (stale()) return;
+  if (!n) {
+    // Nothing known yet (the next song is still being recorded): look again while this song plays.
+    clearTimeout(PL.again);
+    PL.again = setTimeout(() => { if (!stale() && !audio.paused) { PL.lastTry = 0; maybePreload(); } }, 6000);
+    return;
+  }
+  const format = S.settings.format;
+  const url = n[format] || n.mp3;
+  if (PL.next && PL.next.id === n.id && PL.blobUrl && PL.format === format) return;   // never twice
+  dropHeld();
+  PL.next = n; PL.format = format;
+  if (n.cover) { const img = new Image(); img.src = n.cover; }
+  cacheTrack(n);                                          // the service worker keeps a copy too
+  fetchLrc(n.id).then(txt => { if (!stale() && PL.next && PL.next.id === n.id) { PL.lrc = txt; PL.lrcId = n.id; } }).catch(() => {});
+  const ctrl = new AbortController();
+  PL.ctrl = ctrl;
+  try {
+    const r = await fetch(url, { credentials: "same-origin", signal: ctrl.signal });
+    const type = (r.headers.get("content-type") || "").toLowerCase();
+    if (!r.ok || r.redirected || !(type.startsWith("audio/") || type.startsWith("application/ogg"))) throw new Error("not audio");
+    const blob = await r.blob();
+    if (stale() || PL.next !== n) return;
+    if (!blob.size || blob.size > PL_MAX_BYTES) throw new Error("bad size");
+    PL.blobUrl = URL.createObjectURL(blob);
+  } catch (e) {
+    if (ctrl.signal.aborted) return;
+    if (!stale() && PL.next === n) { PL.next = null; PL.format = null; PL.tries++; }
+  } finally {
+    if (PL.ctrl === ctrl) PL.ctrl = null;
+  }
+}
+
+function castingActive() {
+  try {
+    if (audio.remote && ["connecting", "connected"].includes(audio.remote.state)) return true;
+    if (audio.webkitCurrentPlaybackTargetIsWireless) return true;
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+// The source for a song that is starting: its preloaded object URL when we have it, else its normal stream.
+function sourceFor(t) {
+  const held = PL.next && PL.blobUrl && PL.next.id === t.id && PL.format === S.settings.format && !castingActive();
+  PL.gen++;
+  if (PL.ctrl) { PL.ctrl.abort(); PL.ctrl = null; }
+  clearTimeout(PL.again);
+  let src;
+  if (held) {
+    src = PL.playing = PL.blobUrl;
+    PL.playingId = t.id;
+    PL.blobUrl = null; PL.next = null;
+  } else {
+    if (PL.blobUrl) URL.revokeObjectURL(PL.blobUrl);
+    PL.blobUrl = null; PL.next = null;
+    src = trackUrl(t);
+  }
+  PL.format = null; PL.forId = null; PL.tries = 0; PL.lastTry = 0;
+  return src;
+}
+
+// Synced lyrics fetched ahead for this song, if any.
+function preloadedLrc(id) { return PL.lrcId === id && PL.lrc !== null ? Promise.resolve(PL.lrc) : fetchLrc(id); }
 
 function progress() {
   const d = audio.duration || S.track?.seconds || 0, c = audio.currentTime || 0;
-  if (d && d - c < 25 && S.preloadFor !== S.track?.id) { S.preloadFor = S.track?.id; preloadNext(); }
+  maybePreload();
   $("#bar").style.setProperty("--p", d ? (c / d) * 100 + "%" : "0%");
   $("#t-cur").textContent = fmt(c);
   $("#t-dur").textContent = fmt(d);
@@ -214,7 +338,7 @@ async function setPref(p, opt) {
   const { data } = await api("/api/settings", p);
   const fmtChanged = p.format && p.format !== S.settings.format;
   S.settings = data.settings;
-  if (fmtChanged && S.track) { const t = audio.currentTime, playing = !audio.paused; audio.src = S.track[S.settings.format]; audio.currentTime = t; if (playing) audio.play(); }
+  if (fmtChanged && S.track) { const t = audio.currentTime, playing = !audio.paused; resetPreload(); audio.src = S.track[S.settings.format]; audio.currentTime = t; if (playing) audio.play(); }
   if (!opt.quiet) {
     if (p.genres !== undefined) { const gs = S.settings.genres || []; toast(gs.length ? "Tuning to " + listWords(gs) + ". The next new song will follow." : "Back to surprise me"); }
     if (p.mood !== undefined) toast(p.mood ? "Mood set to " + p.mood.toLowerCase() + ". Maestro is on it." : "Maestro will read your mood from what you play");
@@ -905,7 +1029,9 @@ async function doDelete(t) {
   try { await api("/api/tracks/" + encodeURIComponent(t.id), undefined, "DELETE"); }
   catch (e) { toast("Couldn't remove that song."); return; }
   S.back = S.back.filter(x => x.id !== t.id);
+  if (PL.next && PL.next.id === t.id) resetPreload();   // the held song was removed
   if (S.track && S.track.id === t.id) {
+    resetPreload();
     S.track = null;
     audio.pause();
     audio.removeAttribute("src");
@@ -1067,7 +1193,7 @@ async function loadLyrics() {
   const token = ++lyricToken;
   const [{ data }, lrcText] = await Promise.all([
     api("/api/tracks/" + id + "/tags?format=" + S.settings.format),
-    fetchLrc(id),
+    preloadedLrc(id),
   ]);
   if (token !== lyricToken || !S.track || S.track.id !== id) return;
   let prompt = {}; try { prompt = JSON.parse(data.prompt); } catch {}
@@ -1881,6 +2007,7 @@ async function playVibe() {
     if (steerEl && typed) steerEl.value = "";
     S.settings = data.settings || S.settings;
     S.activeStation = null;
+    resetPreload();
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -2039,6 +2166,7 @@ async function playSubStation(st) {
     S.activeStation = data.station || st;
     S.started = true;
     if (status === 202 || data.waiting) {
+      resetPreload();
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -2066,6 +2194,7 @@ async function playSubStation(st) {
 async function exitSubStation() {
   try {
     await api("/api/stations/exit", {});
+    resetPreload();   // what comes next is chosen from the main Vibe again
     S.activeStation = null;
     S.waitFresh = false;
     render();
@@ -2237,6 +2366,7 @@ function renderSingles() {
 }
 
 function stopDeletedPlayback() {
+  resetPreload();
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
