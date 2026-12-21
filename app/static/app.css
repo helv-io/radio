@@ -736,7 +736,6 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 /* Desktop: while the Lyrics tab is open, the side card matches the main player card height, top to bottom.
    contain:size keeps the side card's own content from sizing the grid row, so the player sets it. */
 @media (min-width:901px){
-  html:not([data-ui=tv]) .app:has(> .side > #p-lyrics:not([hidden])){align-items:stretch}
   html:not([data-ui=tv]) .side:has(> #p-lyrics:not([hidden])){overflow:hidden;display:flex;flex-direction:column;align-self:stretch;contain:size}
   html:not([data-ui=tv]) .side > #p-lyrics:not([hidden]){flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
   html:not([data-ui=tv]) #p-lyrics > #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden}
@@ -750,3 +749,18 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 }
 .station-banner-actions{display:flex;gap:6px;flex:none}
 #station-banner-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Desktop: the whole app fits the window height, so the page itself never scrolls. Both cards may grow to the space
+   under the header and no further; long lists and panels scroll inside the side card. When the player content is
+   taller than that space (station banner, two-line title), only the album art gives up height, and it stays square.
+   Short content keeps its natural card height, so tall (QHD) windows look exactly as before. */
+@media (min-width:901px){
+  html:not([data-ui=tv]),html:not([data-ui=tv]) body{height:100%;overflow:hidden}
+  html:not([data-ui=tv]) .app{height:100dvh;grid-template-rows:auto auto;align-content:start;align-items:start;overflow:hidden;
+    padding-top:calc(clamp(12px,2dvh,20px) + var(--safe-t));padding-bottom:calc(clamp(16px,2.4dvh,40px) + var(--safe-b));
+    row-gap:clamp(14px,2.4dvh,28px)}
+  html:not([data-ui=tv]) .player{position:static;min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 38px - var(--safe-t) - var(--safe-b));overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+  html:not([data-ui=tv]) .art-wrap{flex:0 1 auto;min-height:300px;width:auto;height:auto;max-width:100%;align-self:center;aspect-ratio:1}
+  html:not([data-ui=tv]) .side{min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 38px - var(--safe-t) - var(--safe-b));display:flex;flex-direction:column;overflow:hidden}
+  html:not([data-ui=tv]) .side > .panel:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+}

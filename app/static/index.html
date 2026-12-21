@@ -57,17 +57,17 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.31.0">
+<link rel="stylesheet" href="/static/app.css?v=0.31.1">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
 <main class="app">
   <nav class="tv-rail" aria-label="Menu" data-zone="rail">
     <div class="tv-brand"><img src="/static/icons/radio-icon.svg" alt="" width="40" height="40"><span><b>Radio</b><small id="tv-station"></small></span></div>
+    <button type="button" class="tv-item" data-tv-tab="lyrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.5L5.6 20.5A1 1 0 0 1 4 19.7V17a2 2 0 0 1-1-1.7V6a2 2 0 0 1 2-2zm2.5 4.2a.9.9 0 0 0 0 1.8h9a.9.9 0 0 0 0-1.8zm0 3.4a.9.9 0 0 0 0 1.8h6a.9.9 0 0 0 0-1.8z"/></svg><span>Now Playing</span></button>
+    <button type="button" class="tv-item" data-tv-tab="stations"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4 1 1 0 0 1-1.4 1.4 8 8 0 0 1 0-11.2 1 1 0 0 1 1.4 1.4zm8.4 0a1 1 0 0 1 1.4-1.4 8 8 0 0 1 0 11.2 1 1 0 0 1-1.4-1.4 6 6 0 0 0 0-8.4zM4.9 4.9a10 10 0 0 0 0 14.2 1 1 0 0 1-1.4 1.4 12 12 0 0 1 0-17 1 1 0 0 1 1.4 1.4zm14.2 0a1 1 0 0 1 1.4-1.4 12 12 0 0 1 0 17 1 1 0 0 1-1.4-1.4 10 10 0 0 0 0-14.2z"/></svg><span>Stations</span>
     <button type="button" class="tv-item" data-tv-tab="vibe"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="1.7" rx=".85"/><rect x="3" y="11.15" width="18" height="1.7" rx=".85"/><rect x="3" y="16.3" width="18" height="1.7" rx=".85"/><circle cx="9" cy="6.85" r="2.35"/><circle cx="15" cy="12" r="2.35"/><circle cx="10" cy="17.15" r="2.35"/></svg><span>Vibe</span></button>
-    <button type="button" class="tv-item" data-tv-tab="lyrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.5L5.6 20.5A1 1 0 0 1 4 19.7V17a2 2 0 0 1-1-1.7V6a2 2 0 0 1 2-2zm2.5 4.2a.9.9 0 0 0 0 1.8h9a.9.9 0 0 0 0-1.8zm0 3.4a.9.9 0 0 0 0 1.8h6a.9.9 0 0 0 0-1.8z"/></svg><span>Lyrics</span></button>
     <button type="button" class="tv-item" data-tv-tab="library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3.5" width="4" height="17" rx="1.2"/><rect x="8.6" y="3.5" width="4" height="17" rx="1.2"/><path d="M14.6 5.3a1.2 1.2 0 0 1 1.5-.8l2.1.6a1.2 1.2 0 0 1 .8 1.5l-3.9 13.2a1.2 1.2 0 0 1-1.5.8l-2.1-.6z" transform="translate(1.6 0)"/></svg><span>Library</span></button>
-    <button type="button" class="tv-item" data-tv-tab="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1-8.9 12.8 1 1 0 0 1 1.9-.7A7.5 7.5 0 1 0 6 6.9V5a1 1 0 0 1 2 0v4a1 1 0 0 1-1 1H3a1 1 0 0 1 0-2h1.6A9.5 9.5 0 0 1 12 2.5zm0 4.5a1 1 0 0 1 1 1v3.6l2.7 2.7a1 1 0 0 1-1.4 1.4l-3-3a1 1 0 0 1-.3-.7V8a1 1 0 0 1 1-1z"/></svg><span>History</span></button>
     <div class="tv-rail-end">
       <button type="button" class="tv-item" data-tv-act="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/></svg><span>Theme <em id="tv-theme-name">System</em></span></button>
       <button type="button" class="tv-item" data-tv-act="desktop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 3.5h15A2.5 2.5 0 0 1 22 6v9a2.5 2.5 0 0 1-2.5 2.5H14v1.8h2.2a1 1 0 0 1 0 2H7.8a1 1 0 0 1 0-2H10v-1.8H4.5A2.5 2.5 0 0 1 2 15V6a2.5 2.5 0 0 1 2.5-2.5zm.3 2.3a.6.6 0 0 0-.6.6v8.2c0 .33.27.6.6.6h14.4a.6.6 0 0 0 .6-.6V6.4a.6.6 0 0 0-.6-.6z"/></svg><span>Desktop view</span></button>
@@ -398,8 +398,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.31.0" defer></script>
-<script src="/static/tv.js?v=0.31.0" defer></script>
+<script src="/static/app.js?v=0.31.1" defer></script>
+<script src="/static/tv.js?v=0.31.1" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

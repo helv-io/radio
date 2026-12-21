@@ -1209,6 +1209,11 @@ function readLibraryParams(params) {
 
 function applyRoute() {
   const r = parseRoute();
+  // The TV menu has no History; an old /history link opens Now Playing instead.
+  if (r.tab === "history" && document.documentElement.dataset.ui === "tv") {
+    r.tab = "lyrics";
+    history.replaceState(null, "", "/" + location.search);
+  }
   applyingRoute = true;
   try {
     routeStation = r.station;
