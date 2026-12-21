@@ -662,7 +662,9 @@ html[data-ui=tv] .song-meta{gap:6px 8px;display:flex;-webkit-line-clamp:unset;ov
 html[data-ui=tv] .song-meta .h-tag{font-size:15px;line-height:22px;padding:2px 11px}
 
 /* Player title on one line (desktop and TV): shrink to fit, then a gentle marquee; phones keep wrapping. */
-.now h1.one-line{white-space:nowrap;overflow:hidden;display:block;-webkit-line-clamp:unset;height:1.12em}
+/* One line: the box is exactly one line tall with overflow hidden, which cut descenders (g, y, p). Pad the bottom
+   so they paint fully, and pull the next line up by the same amount so nothing moves. */
+.now h1.one-line{white-space:nowrap;overflow:hidden;display:block;-webkit-line-clamp:unset;height:auto;padding-bottom:.25em;margin-bottom:-.25em}
 .now h1.one-line .t-in{display:inline-block;white-space:nowrap;font-size:calc(1em * var(--t-scale,1))}
 .now h1.is-ellipsis .t-in{display:block;overflow:hidden;text-overflow:ellipsis}
 .now h1.is-marquee{text-align:left;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
