@@ -62,6 +62,28 @@ assert lyricfix.normalize_lrc(lrc, lyr) == \
 assert lyricfix.normalize_lrc(lyricfix.normalize_lrc(lrc, lyr), lyr) == lyricfix.normalize_lrc(lrc, lyr)
 print("normalize_lrc ok")
 
+# --- separator / escape artifacts between lyric clauses (Eagles Over Valley Forge: a literal backslash-equals
+# glued two chorus lines together and reached the library, the LRC and the audio tags) ---
+BS = chr(92)
+assert N("[Chorus - Strings Enter]\nEagles over Valley Forge they circle round and round" + BS + "=riding every current that could ever hold them up\nSame wind") == \
+    "[Chorus - Strings Enter]\nEagles over Valley Forge they circle round and round\nRiding every current that could ever hold them up\nSame wind"
+for sep in (BS + "=", BS + "/", "=" + BS, "/" + BS, BS, "/=", "=/", "==", " " + BS + "= ", " = "):
+    got = N("[Chorus]\nThey circle round and round" + sep + "riding every current\nSame wind\nLast line")
+    assert got == "[Chorus]\nThey circle round and round\nRiding every current\nSame wind\nLast line", (sep, got)
+# ordinary text is left alone: a slash inside a word, a plus sign, apostrophes, hyphens
+keep2 = "[Verse 1]\nYou and/or me, 24/7\nCtrl+Z won't save us now\nIt's a well-known fact"
+assert N(keep2) == keep2, N(keep2)
+# an underscore glued between two words is a slipped space; code-like brackets are dropped from sung lines
+assert N("[Verse 2]\nHe's eating bland_salad alone at his desk\nLine {two} <three>\nLine four") == \
+    "[Verse 2]\nHe's eating bland salad alone at his desk\nLine two three\nLine four"
+assert N(N("[Chorus]\nRound and round" + BS + "=riding")) == N("[Chorus]\nRound and round" + BS + "=riding")
+# synced LRC: the glued line is split, both halves keep that line's timestamp, capitalization follows the lyrics
+lyr = N("[Chorus]\nEagles over Valley Forge they circle round and round" + BS + "=riding every current")
+lrc = "[ti:X]\n[00:41.24] Eagles over Valley Forge they circle round and round" + BS + "=riding every current\n"
+assert lyricfix.normalize_lrc(lrc, lyr) == \
+    "[ti:X]\n[00:41.24] Eagles over Valley Forge they circle round and round\n[00:41.24] Riding every current\n", lyricfix.normalize_lrc(lrc, lyr)
+print("separator artifacts ok")
+
 # --- lenient JSON parsing of Maestro replies: never lose the line breaks ---
 lyr = "[Verse 1]\nLine one\nLine two\n\n[Chorus]\nHook line\nHook two"
 good = json.dumps({"tracks": [{"title": "T", "caption": CAP, "lyrics": lyr}]})
@@ -82,6 +104,12 @@ for name, c in cases.items():
     assert got.count("\n") >= 5, (name, got)
     if name != "raw tabs inside the string":
         assert got == want, (name, got)
+# an invalid backslash escape (\=) inside the lyrics string used to throw the whole reply away
+for label, raw in (("double escaped", good.replace("Line one", "round and round" + BS + BS + "=riding every current")),
+                   ("single backslash", good.replace("Line one", "round and round" + BS + "=riding every current"))):
+    specs, _ = maestro.parse(raw, S)
+    assert specs and specs[0]["lyrics"] == "[Verse 1]\nRound and round\nRiding every current\nLine two\n\n[Chorus]\nHook line\nHook two", (label, specs)
+    print("invalid escape ok:", label)
 # unescaped quotes inside lyrics: repaired or rejected, never collapsed into one line
 q = good.replace("Line one", 'she said "hi"')
 try:

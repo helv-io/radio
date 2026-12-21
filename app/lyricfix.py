@@ -12,8 +12,19 @@ from . import maestro
 
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\ufffd]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_ESCAPED_NL = re.compile(r"\\+(?:r\\+n|n|r)")
+_ESCAPED_NL = re.compile(r"(?<![=/])\\+(?:r\\+n|n|r(?![a-z]))")   # "=/riding" is a separator, not an escaped CR
 _TAG_LINE = re.compile(r"^\[[^\[\]]*\]$")
+# Separator/escape artifacts the writer put where a line break belongs, glued between two lyric clauses:
+# any run that contains a backslash (\=  \/  =\  /\  \), "/=" or "=/" or "==", and an equals sign with a space
+# beside it ("round = Riding"). A slash on its own (and/or, 24/7) and "+" (Ctrl+Z) are ordinary text and stay.
+_SEP_ARTIFACT = re.compile(
+    r"(?<=[\w,.!?'\u2019\"\u201d)])"
+    r"(?:[ \t]*(?:[=/]*\\+[=/\\]*|/=+|=/+|={2,})[ \t]*|[ \t]+=+[ \t]*|[ \t]*=+[ \t]+)"
+    r"(?=[\w'\"\u201c(])")
+# An underscore glued between two words ("bland_salad") is a slipped space.
+_WORD_UNDERSCORE = re.compile(r"(?<=[A-Za-z])_+(?=[A-Za-z])")
+# Code-like brackets and angle brackets never belong in sung text.
+_CODE_BRACKETS = re.compile(r"[{}<>]")
 _INLINE_TAG = re.compile(r"\[[^\[\]\n]{1,80}\]")
 
 # Proper nouns that must keep their capital wherever they appear in a sung line.
@@ -39,7 +50,22 @@ def clean_chars(text: str) -> str:
         t = n
     t = t.replace("\u2028", "\n").replace("\u2029", "\n\n").replace("\u00a0", " ")
     t = _INVISIBLE.sub("", t)
-    return _CONTROL.sub("", t)
+    return split_separators(_CONTROL.sub("", t))
+
+
+def split_separators(t: str) -> str:
+    r"""Separator and escape artifacts between lyric clauses (\=, /=, stray backslashes, spaced =) become real line
+    breaks, a word_word underscore becomes a space, stray backslashes are dropped, and stray { } < > are removed
+    from sung lines. [Section] tags are untouched."""
+    t = _SEP_ARTIFACT.sub("\n", t)
+    t = re.sub(r"[ \t]*\\+[ \t]*", " ", t)      # a backslash left at a line edge or beside punctuation
+    t = _WORD_UNDERSCORE.sub(" ", t)
+    out = []
+    for line in t.split("\n"):
+        if not _TAG_LINE.match(line.strip()):
+            line = _CODE_BRACKETS.sub("", line)
+        out.append(line.rstrip() if line.strip() else "")
+    return "\n".join(out)
 
 
 def _letters(s: str) -> str:

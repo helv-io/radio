@@ -1166,10 +1166,11 @@ def normalize(raw: dict, s: dict) -> dict | None:
 
 
 def loads_lenient(content: str):
-    """json.loads for a model's reply, repairing the mistakes that used to throw the whole plan away.
+    r"""json.loads for a model's reply, repairing the mistakes that used to throw the whole plan away.
 
     Accepts raw line breaks and tabs inside strings (strict=False keeps them, so multi-line lyrics stay
-    multi-line), curly quotes used as JSON delimiters, trailing commas, and a reply cut off at the end."""
+    multi-line), curly quotes used as JSON delimiters, trailing commas, invalid backslash escapes such as \=,
+    and a reply cut off at the end."""
     content = (content or "").strip()
     m = re.search(r"\{.*\}", content, re.S)
     text = m.group(0) if m else content
@@ -1178,6 +1179,11 @@ def loads_lenient(content: str):
     except json.JSONDecodeError:
         pass
     fixed = _repair_json(text)
+    try:
+        return json.loads(fixed, strict=False)
+    except json.JSONDecodeError:
+        pass
+    fixed = _escape_stray_backslashes(fixed)
     try:
         return json.loads(fixed, strict=False)
     except json.JSONDecodeError:
@@ -1214,6 +1220,35 @@ def _repair_json(text: str) -> str:
         i += 1
     fixed = "".join(out)
     return re.sub(r",(\s*[}\]])", r"\1", fixed)
+
+
+def _escape_stray_backslashes(text: str) -> str:
+    r"""A backslash inside a JSON string that does not start a valid escape (\=, \', a lone \) is not valid JSON and
+    used to throw the whole reply away. Double it so it survives as a literal backslash; the lyric normalizer then
+    turns that stray backslash into the line break it stood for."""
+    out = []
+    in_str = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str and ch == "\\":
+            nxt = text[i + 1] if i + 1 < len(text) else ""
+            if nxt in '"\\/bfnrt':
+                out.append(ch + nxt)
+                i += 2
+                continue
+            if nxt == "u" and re.fullmatch(r"[0-9a-fA-F]{4}", text[i + 2:i + 6] or ""):
+                out.append(text[i:i + 6])
+                i += 6
+                continue
+            out.append("\\\\")
+            i += 1
+            continue
+        if ch == '"':
+            in_str = not in_str
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _close_json(text: str) -> str:
