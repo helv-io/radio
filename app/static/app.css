@@ -33,7 +33,7 @@ svg{width:22px;height:22px;fill:currentColor}
   background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 80% 78% / .55),transparent 70%),
              radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 75% 80% / .45),transparent 70%);
   filter:blur(30px);transition:background 1.2s ease}
-.app{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:calc(20px + var(--safe-t)) 28px calc(40px + var(--safe-b));
+.app{position:relative;z-index:1;max-width:1340px;margin:0 auto;padding:calc(20px + var(--safe-t)) 28px calc(40px + var(--safe-b));
   display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:28px;align-items:start;justify-content:center}
 .top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .brand{display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em}
