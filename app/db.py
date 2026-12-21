@@ -102,6 +102,15 @@ CREATE TABLE IF NOT EXISTS pairings (
   expires REAL NOT NULL,
   decided_at REAL
 );
+-- Sub-stations: immutable text-only station descriptions (max 500 chars) with editable short titles.
+CREATE TABLE IF NOT EXISTS sub_stations (
+  id TEXT PRIMARY KEY,
+  user TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sub_stations_user ON sub_stations(user, created);
 -- Maestro's control panel (/dev): one row per dial that differs from its default. See app/tuning.py.
 CREATE TABLE IF NOT EXISTS maestro_settings (
   key TEXT PRIMARY KEY,
@@ -131,7 +140,12 @@ def conn() -> sqlite3.Connection:
         cols = {r["name"] for r in _conn.execute("PRAGMA table_info(tracks)").fetchall()}
         if "filename" not in cols:
             _conn.execute("ALTER TABLE tracks ADD COLUMN filename TEXT NOT NULL DEFAULT ''")
+        if "station_id" not in cols:
+            _conn.execute("ALTER TABLE tracks ADD COLUMN station_id TEXT DEFAULT NULL")
+        if "is_single" not in cols:
+            _conn.execute("ALTER TABLE tracks ADD COLUMN is_single INTEGER NOT NULL DEFAULT 0")
         _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS tracks_user_filename ON tracks(user, filename) WHERE filename <> ''")
+        _conn.execute("CREATE INDEX IF NOT EXISTS tracks_station ON tracks(user, station_id, is_single, created)")
     return _conn
 
 
@@ -165,7 +179,7 @@ def purge_user(name: str) -> int:
     tids = [r["id"] for r in q("SELECT id FROM tracks WHERE user=?", name)]
     for tid in tids:
         ex("DELETE FROM share_links WHERE track_id=?", tid)
-    for tab in ("plays", "events", "embeddings", "tracks"):
+    for tab in ("plays", "events", "embeddings", "sub_stations", "tracks"):
         cols = [c["name"] for c in q(f"PRAGMA table_info({tab})")]
         if "user" in cols:
             ex(f"DELETE FROM {tab} WHERE user=?", name)
@@ -273,3 +287,69 @@ def filename_taken(user: str, filename: str, *, exclude_id: str | None = None) -
     if exclude_id:
         return bool(one("SELECT 1 FROM tracks WHERE user=? AND filename=? AND id<>? LIMIT 1", user, filename, exclude_id))
     return bool(one("SELECT 1 FROM tracks WHERE user=? AND filename=? LIMIT 1", user, filename))
+
+
+MAX_STATION_DESC = 500
+MAX_STATION_TITLE = 60
+
+
+def auto_station_title(description: str) -> str:
+    """Derive a concise title from a sub-station description."""
+    text = " ".join((description or "").split())
+    if not text:
+        return "Untitled station"
+    if len(text) <= 36:
+        return text.rstrip(".,;:!? ") or text[:36]
+    # Try first clause/sentence if it is short enough
+    first = re.split(r"[.!?;]+", text, maxsplit=1)[0].strip()
+    if 4 <= len(first) <= 36:
+        return first.rstrip(".,;:!? ")
+    words = text.split()
+    out: list[str] = []
+    for w in words:
+        cand = " ".join(out + [w])
+        if len(cand) > 36 and out:
+            break
+        out.append(w)
+        if len(out) >= 5:
+            break
+    res = " ".join(out).rstrip(".,;:!? ")
+    return res[:MAX_STATION_TITLE] or text[:36]
+
+
+def sub_stations(user: str) -> list[dict[str, Any]]:
+    return q("""SELECT s.id, s.user, s.title, s.description, s.created,
+                       (SELECT COUNT(*) FROM tracks t
+                        WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
+                FROM sub_stations s WHERE s.user=? ORDER BY s.created DESC""", user)
+
+
+def sub_station(user: str, sid: str) -> dict[str, Any] | None:
+    return one("""SELECT s.id, s.user, s.title, s.description, s.created,
+                         (SELECT COUNT(*) FROM tracks t
+                          WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
+                  FROM sub_stations s WHERE s.user=? AND s.id=?""", user, sid)
+
+
+def create_sub_station(user: str, description: str, title: str | None = None) -> dict[str, Any]:
+    import uuid
+    desc = " ".join((description or "").split())
+    if not desc:
+        raise ValueError("Describe the station first")
+    if len(desc) > MAX_STATION_DESC:
+        raise ValueError(f"Description must be {MAX_STATION_DESC} characters or fewer")
+    t = " ".join((title or "").split())[:MAX_STATION_TITLE] or auto_station_title(desc)
+    sid = uuid.uuid4().hex[:12]
+    ex("INSERT INTO sub_stations(id, user, title, description, created) VALUES(?,?,?,?,?)",
+       sid, user, t, desc, time.time())
+    return sub_station(user, sid)  # type: ignore[return-value]
+
+
+def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None:
+    t = " ".join((title or "").split())[:MAX_STATION_TITLE]
+    if not t:
+        raise ValueError("Title cannot be empty")
+    if not sub_station(user, sid):
+        return None
+    ex("UPDATE sub_stations SET title=? WHERE user=? AND id=?", t, user, sid)
+    return sub_station(user, sid)

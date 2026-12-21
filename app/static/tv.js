@@ -364,7 +364,7 @@
   // ---------- the menu rail ----------
   function syncRail() {
     var sel = document.querySelector('.tabs button[aria-selected="true"]');
-    var tab = sel ? sel.dataset.tab : "tune";
+    var tab = sel ? sel.dataset.tab : "lyrics";
     Array.prototype.forEach.call(document.querySelectorAll("[data-tv-tab]"), function (b) {
       if (b.dataset.tvTab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });

@@ -416,8 +416,10 @@ def taste_weights(user: str, *, now: datetime | None = None,
         return _time_slot_weight(ts, now_dt, sigma_min=sigma_min, halflife_days=halflife_days,
                                  min_slot_factor=min_slot)
 
-    tracks = {t["id"]: t for t in db.q("SELECT id, genre, mood, rating, plays, created FROM tracks WHERE user=?", user)}
-    if not tracks:
+    tracks = {t["id"]: t for t in db.q(
+        "SELECT id, genre, mood, rating, plays, created FROM tracks WHERE user=? AND is_single=0 AND station_id IS NULL", user)}
+    vibe_plays = db.q("SELECT value, ts FROM events WHERE user=? AND kind='vibe_play' ORDER BY ts ASC", user)
+    if not tracks and not vibe_plays:
         return [], []
 
     # Index latest like/dislike timestamps, repeat timestamps, and quick skips from events
@@ -486,6 +488,22 @@ def taste_weights(user: str, *, now: datetime | None = None,
         t = tracks[tid]
         credit(t["genre"], t["mood"], skip_w * weight_of(ts, min_slot=0.25))
 
+    # Timestamped Vibe plays feed the same time-of-day + weekday/weekend taste model.
+    for ev in vibe_plays:
+        try:
+            vp = json.loads(ev["value"] or "{}")
+        except Exception:
+            continue
+        ts = float(ev["ts"])
+        w = like_w * weight_of(ts)
+        if not w:
+            continue
+        gs = vp.get("genres") or ([] if not vp.get("genre") else [vp["genre"]])
+        for g in gs:
+            add("genre", str(g), w)
+        if vp.get("mood"):
+            add("mood", str(vp["mood"]), w)
+
     rounded = {k: int(round(v)) for k, v in scores.items() if abs(v) >= 0.5}
     landing = sorted(((labels[k], v) for k, v in rounded.items() if v > 0), key=lambda it: (-it[1], it[0].lower()))
     avoid = sorted(((labels[k], v) for k, v in rounded.items() if v < 0), key=lambda it: (it[1], it[0].lower()))
@@ -507,7 +525,7 @@ def clock_line(user: str, now: datetime) -> str:
 def served_rotation(user: str) -> list[str]:
     """Newest few genre/mood pairs (8 by default), in the order the brief tells Maestro not to repeat."""
     bits = []
-    for t in db.q("SELECT genre, mood FROM tracks WHERE user=? ORDER BY created DESC LIMIT ?", user, int(tuning.get("served_n"))):
+    for t in db.q("SELECT genre, mood FROM tracks WHERE user=? AND is_single=0 AND station_id IS NULL ORDER BY created DESC LIMIT ?", user, int(tuning.get("served_n"))):
         bit = _served_bit(t["genre"], t["mood"])
         if bit:
             bits.append(bit)
@@ -856,7 +874,7 @@ def time_slot_context_line(user: str, now: datetime, landing: list[tuple[str, in
 def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime | None = None,
                 semantic: dict | None = None) -> str:
     likes = db.q("""SELECT title, genre, caption FROM tracks
-                    WHERE user=? AND rating>0 ORDER BY created DESC LIMIT 2""", user)
+                    WHERE user=? AND is_single=0 AND station_id IS NULL AND rating>0 ORDER BY created DESC LIMIT 2""", user)
     now = _as_local(now)
     now_ts = now.timestamp()
     active_steers, fading_steers = classify_steers(user, steer=steer, now=now)
@@ -1217,3 +1235,58 @@ def fallback(s: dict, n: int, *, user: str | None = None, rng: random.Random | N
                     "lyrics": "[Intro]\n\n[Theme A]\n\n[Theme B]\n\n[Theme A]\n\n[Outro - Fade]",
                     "instrumental": True, "fallback": True, "art": ""})
     return out
+
+
+def sub_station_messages(station: dict, n: int, *, recent_titles: list[str] | None = None) -> list[dict]:
+    """Compose n songs strictly for an immutable text-only sub-station (never uses main Vibe preferences)."""
+    desc = " ".join((station.get("description") or "").split())[:500]
+    title = station.get("title") or desc[:36]
+    lines = [
+        f"Station: {title}.",
+        f"Station brief (follow this faithfully on every track): {desc}",
+    ]
+    if recent_titles:
+        lines.append("Recent titles on this station (do NOT reuse or echo these): " + "; ".join(recent_titles[:15]) + ".")
+    lines.append(
+        f"\nPlan the next {n} distinct songs for this station. Stay 100% faithful to the station brief, "
+        "while varying tempo, arrangement, hooks, and lyrics across tracks."
+    )
+    return [
+        {"role": "system", "content": system_prompt()},
+        {"role": "user", "content": "\n".join(lines)},
+    ]
+
+
+def sub_station_fallback(station: dict, n: int) -> list[dict]:
+    desc = " ".join((station.get("description") or "").split())[:200] or "Instrumental groove"
+    title = station.get("title") or "Station Track"
+    return [{
+        "title": clean_title(f"{title} {i + 1}") if i else clean_title(title),
+        "genre": title[:40],
+        "mood": "Focused",
+        "caption": enforce_shape(f"{desc}. Crisp studio production, cohesive arrangement."),
+        "lyrics": "",
+        "instrumental": True,
+        "hue": hue_for(title, desc),
+        "art": f"Atmospheric album cover inspired by {desc[:120]}, clean editorial framing, no text.",
+        "composer": "fallback",
+    } for i in range(max(1, n))]
+
+
+def single_messages(prompt: str, *, vocals: bool | None = None, recent_titles: list[str] | None = None) -> list[dict]:
+    """Compose one specific one-off Single song (completely isolated from main Vibe preferences)."""
+    req = " ".join((prompt or "").split())[:500]
+    lines = [
+        f"One-off song request (craft this exact song directly): {req}",
+    ]
+    if vocals is True:
+        lines.append("Voice: with vocals (full sung lyrics with [Section] markers).")
+    elif vocals is False:
+        lines.append("Voice: instrumental only (no vocals, empty lyrics).")
+    if recent_titles:
+        lines.append("Avoid reusing these recent titles: " + "; ".join(recent_titles[:12]) + ".")
+    lines.append("\nPlan 1 complete, vivid, high-craft song that nails this exact request.")
+    return [
+        {"role": "system", "content": system_prompt()},
+        {"role": "user", "content": "\n".join(lines)},
+    ]

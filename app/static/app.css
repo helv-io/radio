@@ -674,3 +674,57 @@ html[data-ui=tv] #p-library .lib-tools,html[data-ui=tv] #library-filters{display
 
 /* TV: no Settings. */
 html[data-ui=tv] #settings-open{display:none!important}
+
+/* Overhaul: Vibe bar, Song details, Sub-stations, Singles, Privacy footer (plain cards, no decorative accent bars) */
+.vibe-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.vibe-hint{font-size:13px;color:var(--muted)}
+.primary-btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:11px 20px;font-size:15px;font-weight:600;color:#fff;
+  background:linear-gradient(145deg,#f08a6a,#e2654e);box-shadow:0 6px 18px -8px rgba(226,101,78,.65);transition:transform .1s}
+.primary-btn:active{transform:scale(.96)}
+.primary-btn svg{width:18px;height:18px;fill:currentColor}
+.primary-btn.small{padding:8px 16px;font-size:14px}
+.primary-pill{background:var(--coral-soft);border-color:var(--coral);color:var(--coral-ink)}
+.primary-pill:hover{border-color:var(--coral);color:var(--coral-ink)}
+
+.station-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:8px 12px;border-radius:14px;background:var(--soft);font-size:13px;font-weight:600;color:var(--ink)}
+
+details.song-details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+details.song-details>summary{font-size:13px;color:var(--muted)}
+
+.section-head{margin-bottom:14px}
+.section-head h2{font-family:"Fraunces",serif;font-size:20px;font-weight:600;color:var(--ink);margin:0 0 4px}
+.field-note{margin:6px 0 0;font-size:13px;color:var(--muted)}
+
+.create-box{display:flex;flex-direction:column;gap:10px;margin-bottom:20px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.create-box label{font-size:13px;font-weight:600;color:var(--muted)}
+.create-box textarea{width:100%;resize:vertical;min-height:76px;border:1.5px solid var(--line);background:var(--field);border-radius:18px;padding:12px 14px;font:inherit;font-size:15px;color:inherit;outline:0}
+.create-box textarea:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.create-box textarea::placeholder{color:var(--placeholder)}
+.create-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.create-row input{flex:1 1 160px;min-width:0;border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 14px;font-size:14px;outline:0}
+.create-row input:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.char-count{font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+
+.station-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.station-card{background:var(--bg);border:1.5px solid var(--line);border-radius:20px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.station-card.active{border-color:var(--coral)}
+.station-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.station-card-head b{font-size:16px;font-weight:600}
+.station-count{font-size:12px;color:var(--muted);white-space:nowrap}
+.station-desc{margin:0;font-size:14px;color:var(--muted);line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.station-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.station-tracks{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.station-empty-row{padding:6px 4px;font-size:13px;color:var(--muted);cursor:default}
+
+.station-del-choices{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.danger-btn{border-color:var(--coral);color:var(--coral-ink)}
+
+.singles-making{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.single-job{background:var(--soft);border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;gap:3px;font-size:13px}
+.single-job b{color:var(--ink);font-weight:600}
+.single-job span{color:var(--muted)}
+
+.privacy-footer{grid-column:1/-1;background:var(--surface);border-radius:24px;box-shadow:var(--shadow);padding:18px 24px;margin-top:4px}
+.privacy-footer h2{font-family:"Fraunces",serif;font-size:16px;font-weight:600;margin:0 0 6px;color:var(--ink)}
+.privacy-footer p{margin:0;font-size:13.5px;line-height:1.55;color:var(--muted)}
+:root[data-ui="tv"] .privacy-footer{display:none}

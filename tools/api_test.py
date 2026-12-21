@@ -644,4 +644,93 @@ db.ensure_user("bench-x")
 assert "bench-x" not in client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()["listeners"]
 db.purge_user("bench-x")
 assert not db.one("SELECT name FROM users WHERE name='bench-x'")
+
+# ---------- Vibe Play (clean wait, no decoy track, time-stamped taste) ----------
+vp = client.post("/api/vibe/play", json={"genres": ["Synthwave"], "mood": "Neon", "vocals": True})
+assert vp.status_code == 200 and vp.json()["wait_fresh"] is True
+assert db.one("SELECT COUNT(*) n FROM events WHERE user='ada' AND kind='vibe_play'")["n"] >= 1
+# Even though ada has library tracks, /api/next must wait cleanly (202) instead of playing a decoy track!
+nxt = client.post("/api/next")
+assert nxt.status_code == 202 and nxt.json()["waiting"] is True and nxt.json()["wait_fresh"] is True
+# Once a fresh track arrives in upcoming, /api/next serves it and clears wait_fresh
+st_ada = scheduler.cluster.station("ada")
+fresh_id = db.one("SELECT id FROM tracks WHERE user='ada' AND rating>=0 LIMIT 1")["id"]
+st_ada.upcoming.append(fresh_id)
+nxt2 = client.post("/api/next")
+assert nxt2.status_code == 200 and nxt2.json()["id"] == fresh_id and st_ada.wait_fresh is False
+# Taste model learns from vibe_play events
+landing, _ = maestro.taste_weights("ada")
+assert any(k == "Synthwave" for k, _ in landing), landing
+
+# ---------- Sub-stations (immutable <=500 chars, editable title, delete vs transfer) ----------
+assert client.post("/api/stations", json={"description": ""}).status_code == 400
+assert client.post("/api/stations", json={"description": "x" * 501}).status_code == 400
+st_c1 = client.post("/api/stations", json={"description": "Metal Christmas Music"}).json()["station"]
+assert st_c1["title"] == "Metal Christmas Music" and st_c1["description"] == "Metal Christmas Music"
+long_desc = "Fast upbeat Japanese city pop with slapping basslines, brass stabs, and warm late-night Tokyo highway nostalgia for long drives"
+st_c2 = client.post("/api/stations", json={"description": long_desc}).json()["station"]
+assert len(st_c2["title"]) <= 36 and st_c2["description"] == long_desc
+# Rename title only; description stays immutable
+ren = client.patch(f"/api/stations/{st_c2['id']}", json={"title": "Tokyo Highway"}).json()["station"]
+assert ren["title"] == "Tokyo Highway" and ren["description"] == long_desc
+# Play empty sub-station -> 202 clean wait
+sp = client.post(f"/api/stations/{st_c1['id']}/play")
+assert sp.status_code == 202 and sp.json()["waiting"] is True
+assert client.get("/api/state").json()["active_station"]["id"] == st_c1["id"]
+# Insert a track belonging to st_c1 and verify isolation from main library
+base_t = db.one("SELECT * FROM tracks WHERE user='ada' AND id='t1'")
+db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+         seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+      "subt1", "ada", "Sleigh Riff", "sleigh-riff", "Metal", "Fierce", "cap", "", 0, "{}", "n", "c",
+      120.0, 10.0, 150, "E minor", 1, 10, time.time(), st_c1["id"], 0)
+lib_ids = {i["id"] for i in client.get("/api/library?limit=50").json()["items"]}
+assert "subt1" not in lib_ids
+assert [i["id"] for i in client.get(f"/api/stations/{st_c1['id']}/tracks").json()["items"]] == ["subt1"]
+# Transfer mode moves songs to main library and removes sub-station
+assert client.delete(f"/api/stations/{st_c1['id']}?mode=invalid").status_code == 400
+tr = client.delete(f"/api/stations/{st_c1['id']}?mode=transfer").json()
+assert tr["ok"] and tr["mode"] == "transfer" and tr["affected"] == 1
+assert "subt1" in {i["id"] for i in client.get("/api/library?limit=50").json()["items"]}
+assert client.get("/api/state").json()["active_station"] is None
+# Delete mode purges songs and removes sub-station
+db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+         seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+      "subt2", "ada", "Neon Exit", "neon-exit", "City Pop", "Warm", "cap", "", 0, "{}", "n", "c",
+      120.0, 10.0, 118, "A major", 2, 20, time.time(), st_c2["id"], 0)
+dl = client.delete(f"/api/stations/{st_c2['id']}?mode=delete").json()
+assert dl["ok"] and dl["mode"] == "delete" and dl["affected"] == 1
+assert db.track("subt2") is None
+
+# ---------- Logged-in user Singles (isolated one-off songs + optional Add to library) ----------
+ev_before = db.one("SELECT COUNT(*) n FROM events WHERE user='ada'")["n"]
+assert client.post("/api/singles", json={"prompt": ""}).status_code == 400
+sg = client.post("/api/singles", json={"prompt": "A sea shanty about debugging DNS", "vocals": True})
+assert sg.status_code == 202 and sg.json()["job"]["status"] == "queued"
+assert db.one("SELECT COUNT(*) n FROM events WHERE user='ada'")["n"] == ev_before  # zero Vibe/taste events!
+# Insert a completed Single and verify isolation + Add to library
+db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
+         seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+      "sng1", "ada", "Port 53 Shanty", "port-53-shanty", "Sea Shanty", "Rowdy", "cap", "", 0, "{}", "n", "c",
+      110.0, 12.0, 110, "D minor", 3, 30, time.time(), None, 1)
+assert "sng1" not in {i["id"] for i in client.get("/api/library?limit=50").json()["items"]}
+assert "sng1" in {i["id"] for i in client.get("/api/singles").json()["items"]}
+# Rating/skipping a Single does NOT create taste events
+client.post("/api/rate", json={"track_id": "sng1", "value": 1})
+client.post("/api/skip", json={"track_id": "sng1", "position": 5})
+assert db.one("SELECT COUNT(*) n FROM events WHERE user='ada'")["n"] == ev_before
+# Add to library promotes it cleanly
+atl = client.post("/api/singles/sng1/add-to-library")
+assert atl.status_code == 200 and atl.json()["ok"]
+assert "sng1" in {i["id"] for i in client.get("/api/library?limit=50").json()["items"]}
+assert "sng1" not in {i["id"] for i in client.get("/api/singles").json()["items"]}
+
+# ---------- UI & Privacy HTML check ----------
+home_html = (pathlib.Path(__file__).resolve().parent.parent / "app/static/index.html").read_text()
+for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'data-tab="singles"',
+               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe."):
+    assert needle in home_html, needle
+
 print("api ok")

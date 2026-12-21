@@ -3,7 +3,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();
 audio.preload = "auto";
-const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, started: false, tab: "tune",
+const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, waitFresh: false, started: false, tab: "lyrics", activeStation: null, singleVocals: true, stations: [], singles: [], singlesMaking: [],
   libFilters: { genres: [], moods: [], bpm: null, dur: null, voice: "all", rating: "all" }, libSort: "newest",
   libMore: { genres: null, moods: null } };
 
@@ -39,8 +39,16 @@ function setHue(h) {
 async function next(reason) {
   if (S.track && reason === "skip") api("/api/skip", { track_id: S.track.id, position: audio.currentTime }).catch(() => {});
   const { status, data } = await api("/api/next", {});
-  if (status === 202) { S.waiting = true; render(); setTimeout(() => S.waiting && S.started && next(), 4000); return; }
+  if (status === 202) {
+    S.waiting = true;
+    if (data && data.wait_fresh) S.waitFresh = true;
+    render();
+    clearTimeout(next.t);
+    next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+    return;
+  }
   S.waiting = false;
+  S.waitFresh = false;
   load(data);
 }
 
@@ -77,6 +85,7 @@ function load(t, opt) {
   if (S.tab === "history" && S.plays) paintHistory();
   mediaSession(t);
   cacheTrack(t);
+  loadSongDetails(t);
   if (S.tab === "lyrics") loadLyrics();
 }
 
@@ -1029,7 +1038,7 @@ async function loadLyrics() {
   const box = $("#lyrics");
   stopLyricClock();
   S.lyricLines = null;
-  if (!S.track) { box.innerHTML = '<p class="empty">Lyrics and the prompt appear once a song is playing.</p>'; return; }
+  if (!S.track) { box.innerHTML = '<p class="empty">Lyrics appear once a song is playing.</p>'; return; }
   const id = S.track.id;
   const token = ++lyricToken;
   const [{ data }, lrcText] = await Promise.all([
@@ -1064,17 +1073,39 @@ async function loadLyrics() {
     mountDrum(ly);
     startLyricClock();
   } else renderPlainLyrics(box, h, data.lyrics);
-  const det = h("details", "prompt");
-  const sum = document.createElement("summary"); sum.textContent = "Show the prompt"; det.append(sum);
-  const dl = document.createElement("dl"); det.append(dl);
-  const row = (k, v) => { if (!v) return; const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); };
-  row("Caption", prompt.caption);
-  row("Written by", prompt.composer);
-  row("Rendered on", prompt.ace?.node && (prompt.ace.node + (prompt.ace.gen_seconds ? " in " + Math.round(prompt.ace.gen_seconds) + "s" : "")));
-  row("Plan", prompt.ace?.plan && [prompt.ace.plan.bpm && prompt.ace.plan.bpm + " BPM", prompt.ace.plan.keyscale, prompt.ace.plan.timesignature && prompt.ace.plan.timesignature + "/4"].filter(Boolean).join(" · "));
-  row("What OpenBot knew about you", prompt.listener_brief);
-  const raw = document.createElement("pre"); raw.textContent = data.prompt; 
-  const rawd = document.createElement("details"); const rs = document.createElement("summary"); rs.textContent = "Raw, as stored in the " + data.source; rawd.append(rs, raw); det.append(rawd);
+}
+
+let detailsToken = 0;
+async function loadSongDetails(t) {
+  const det = $("#song-details"), body = $("#song-details-body");
+  if (!det || !body) return;
+  det.open = false;
+  if (!t) { det.hidden = true; body.innerHTML = ""; return; }
+  det.hidden = false;
+  const id = t.id;
+  const token = ++detailsToken;
+  try {
+    const { data } = await api("/api/tracks/" + encodeURIComponent(id) + "/tags?format=" + S.settings.format);
+    if (token !== detailsToken || !S.track || S.track.id !== id) return;
+    let prompt = {}; try { prompt = JSON.parse(data.prompt); } catch {}
+    body.innerHTML = "";
+    const dl = document.createElement("dl"); body.append(dl);
+    const row = (k, v) => { if (!v) return; const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); };
+    row("Caption", prompt.caption);
+    row("Written by", prompt.composer);
+    row("Rendered on", prompt.ace?.node && (prompt.ace.node + (prompt.ace.gen_seconds ? " in " + Math.round(prompt.ace.gen_seconds) + "s" : "")));
+    row("Plan", prompt.ace?.plan && [prompt.ace.plan.bpm && prompt.ace.plan.bpm + " BPM", prompt.ace.plan.keyscale, prompt.ace.plan.timesignature && prompt.ace.plan.timesignature + "/4"].filter(Boolean).join(" · "));
+    row("Brief", prompt.listener_brief);
+    if (data.prompt) {
+      const raw = document.createElement("pre"); raw.textContent = data.prompt;
+      const rawd = document.createElement("details");
+      const rs = document.createElement("summary"); rs.textContent = "Raw, as stored in the " + data.source;
+      rawd.append(rs, raw);
+      body.append(rawd);
+    }
+  } catch {
+    body.innerHTML = '<p class="empty">Details unavailable.</p>';
+  }
 }
 
 function tabNames() {
@@ -1082,12 +1113,14 @@ function tabNames() {
 }
 
 function tabFromHash() {
-  const name = decodeURIComponent(location.hash.replace(/^#/, ""));
-  return tabNames().has(name) ? name : "tune";
+  let name = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (name === "tune") name = "vibe";
+  return tabNames().has(name) ? name : "lyrics";
 }
 
 function showTab(tab) {
-  if (!tabNames().has(tab)) tab = "tune";
+  if (tab === "tune") tab = "vibe";
+  if (!tabNames().has(tab)) tab = "lyrics";
   const next = "#" + tab;
   if (location.hash !== next) history.replaceState(null, "", next);
   if (S.tab === tab && $$(".tabs button").some(b => b.dataset.tab === tab && b.getAttribute("aria-selected") === "true")) return;
@@ -1098,6 +1131,8 @@ function showTab(tab) {
   if (tab === "library") { startLibrary(); loadGuest(); }
   if (tab === "history") startHistory();
   if (tab === "lyrics") loadLyrics();
+  if (tab === "stations") loadStations();
+  if (tab === "singles") loadSingles();
 }
 
 // ---------- render ----------
@@ -1227,10 +1262,25 @@ function render() {
     $("#dl-mp3").href = "/api/tracks/" + t.id + "/download?format=mp3";
     $("#dl-flac").href = "/api/tracks/" + t.id + "/download?format=flac";
   } else {
-    setTitle(S.started ? "Warming up the studio" : "Your own radio station");
+    const det = $("#song-details"); if (det) { det.hidden = true; det.open = false; }
+    setTitle(S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
-    const meta = $("#meta"); meta.classList.remove("song-meta"); meta.replaceChildren(document.createTextNode(S.started ? "Writing and recording your first song. This takes a couple of minutes the first time." : "Original songs written and recorded for you, shaped by what you like."));
+    const meta = $("#meta"); meta.classList.remove("song-meta");
+    const waitCopy = S.waitFresh
+      ? "Hang tight. Takes about a minute, then plays automatically."
+      : "Writing and recording your first song. Takes about a minute.";
+    meta.replaceChildren(document.createTextNode(S.started ? waitCopy : "Original songs written and recorded for you, shaped by what you like."));
+  }
+  const banner = $("#station-banner");
+  if (banner) {
+    const sub = S.activeStation || (st && st.active_station);
+    banner.hidden = !sub;
+    if (sub) $("#station-banner-name").textContent = "Station: " + sub.title;
+  }
+  if (st) {
+    const sh = $("#singles-heading");
+    if (sh) sh.textContent = first(st.display || st.user) + "'s Singles";
   }
   $$('[data-vocals]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.vocals === "1") === String(!!S.settings.vocals)));
   $$('[data-format]').forEach(b => b.setAttribute("aria-pressed", b.dataset.format === S.settings.format));
@@ -1302,10 +1352,11 @@ async function refresh() {
   try {
     const { data } = await api("/api/state");
     S.state = data;
+    S.activeStation = data.active_station || null;
     if (S.loadedSettings) { S.settings.mood_read = data.settings.mood_read; S.settings.mood_reason = data.settings.mood_reason; }
     if (!S.loadedSettings) {
       S.settings = data.settings; S.loadedSettings = true;
-      if (!S.track && data.current) { S.track = data.current; audio.src = data.current[S.settings.format] || data.current.mp3; setHue(data.current.hue); mediaSession(data.current); if (S.tab === "lyrics") loadLyrics(); }
+      if (!S.track && data.current) { S.track = data.current; audio.src = data.current[S.settings.format] || data.current.mp3; setHue(data.current.hue); mediaSession(data.current); loadSongDetails(data.current); if (S.tab === "lyrics") loadLyrics(); }
     }
     render();
   } catch (e) { console.warn(e); }
@@ -1458,6 +1509,9 @@ function openModal(mode, opts) {
   $("#sheet-job").hidden = mode !== "job";
   $("#sheet-delete").hidden = mode !== "delete";
   $("#sheet-share").hidden = mode !== "share";
+  $("#sheet-station-delete").hidden = mode !== "station-delete";
+  $("#sheet-station-rename").hidden = mode !== "station-rename";
+  $("#sheet-go").hidden = mode === "station-delete";
   if (mode === "share") $("#share-url").value = opts.url || "";
   $("#sheet-cancel").hidden = !opts.cancel;
   if (opts.cancel) $("#sheet-cancel").textContent = opts.cancel;
@@ -1645,6 +1699,335 @@ async function loadGuest() {
   } catch (e) { $("#guest-section").hidden = true; }
 }
 
+
+// ---------- Vibe Play (timestamped + clean wait, no decoy track) ----------
+async function playVibe() {
+  const steerEl = $("#steer");
+  const typed = steerEl ? steerEl.value.trim() : "";
+  try {
+    const { data } = await api("/api/vibe/play", typed ? { steer: typed } : {});
+    if (steerEl && typed) steerEl.value = "";
+    S.settings = data.settings || S.settings;
+    S.activeStation = null;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    S.track = null;
+    S.started = true;
+    S.waiting = true;
+    S.waitFresh = true;
+    showTab("lyrics");
+    render();
+    loadLyrics();
+    clearTimeout(next.t);
+    next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+    refresh();
+  } catch (e) {
+    toast("Couldn't start that Vibe.");
+  }
+}
+
+// ---------- Sub-stations (immutable description <= 500 chars, editable title) ----------
+async function loadStations() {
+  try {
+    const { data } = await api("/api/stations");
+    S.stations = data.items || [];
+    if (data.active) {
+      S.activeStation = S.stations.find(x => x.id === data.active) || S.activeStation;
+    } else {
+      S.activeStation = null;
+    }
+    renderStations();
+  } catch {}
+}
+
+function renderStations() {
+  const list = $("#stations-list"), empty = $("#stations-empty");
+  if (!list) return;
+  list.innerHTML = "";
+  const items = S.stations || [];
+  if (empty) empty.hidden = items.length > 0;
+  const activeId = S.activeStation ? S.activeStation.id : null;
+  for (const st of items) {
+    const li = document.createElement("li");
+    li.className = "station-card" + (st.id === activeId ? " active" : "");
+
+    const head = document.createElement("div"); head.className = "station-card-head";
+    const title = document.createElement("b"); title.textContent = st.title;
+    const count = document.createElement("span"); count.className = "station-count";
+    count.textContent = st.track_count === 1 ? "1 song" : st.track_count + " songs";
+    head.append(title, count);
+
+    const desc = document.createElement("p"); desc.className = "station-desc"; desc.textContent = st.description;
+
+    const acts = document.createElement("div"); acts.className = "station-actions";
+    const playBtn = document.createElement("button"); playBtn.type = "button"; playBtn.className = "pill primary-pill";
+    playBtn.textContent = st.id === activeId ? "Playing" : "Play";
+    playBtn.onclick = () => playSubStation(st);
+
+    const renameBtn = document.createElement("button"); renameBtn.type = "button"; renameBtn.className = "pill";
+    renameBtn.textContent = "Rename";
+    renameBtn.onclick = () => openRenameStation(st);
+
+    const songsBtn = document.createElement("button"); songsBtn.type = "button"; songsBtn.className = "pill";
+    songsBtn.textContent = "Songs";
+    const tracksBox = document.createElement("ul"); tracksBox.className = "history station-tracks"; tracksBox.hidden = true;
+    songsBtn.onclick = async () => {
+      if (!tracksBox.hidden) { tracksBox.hidden = true; return; }
+      try {
+        const { data } = await api("/api/stations/" + encodeURIComponent(st.id) + "/tracks");
+        tracksBox.innerHTML = "";
+        if (!(data.items || []).length) {
+          const p = document.createElement("li"); p.className = "station-empty-row"; p.textContent = "No songs recorded yet.";
+          tracksBox.append(p);
+        } else {
+          for (const t of data.items) tracksBox.append(simpleTrackRow(t, { onDeleted: () => { loadStations(); songsBtn.click(); } }));
+        }
+        tracksBox.hidden = false;
+      } catch { toast("Couldn't load station songs."); }
+    };
+
+    const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "pill";
+    delBtn.textContent = "Delete";
+    delBtn.onclick = () => openDeleteStation(st);
+
+    acts.append(playBtn, renameBtn, songsBtn, delBtn);
+    li.append(head, desc, acts, tracksBox);
+    list.append(li);
+  }
+}
+
+async function createStation() {
+  const descEl = $("#station-desc"), titleEl = $("#station-title-in");
+  const description = (descEl.value || "").trim();
+  const title = (titleEl.value || "").trim();
+  if (!description) { toast("Describe the station first."); descEl.focus(); return; }
+  if (description.length > 500) { toast("Keep descriptions under 500 characters."); return; }
+  try {
+    await api("/api/stations", { description, title: title || undefined });
+    descEl.value = "";
+    titleEl.value = "";
+    $("#station-chars").textContent = "0 / 500";
+    toast("Station created.");
+    loadStations();
+  } catch (e) {
+    toast("Couldn't create station.");
+  }
+}
+
+async function playSubStation(st) {
+  try {
+    const { status, data } = await api("/api/stations/" + encodeURIComponent(st.id) + "/play", {});
+    S.activeStation = data.station || st;
+    S.started = true;
+    if (status === 202 || data.waiting) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      S.track = null;
+      S.waiting = true;
+      S.waitFresh = true;
+      showTab("lyrics");
+      render();
+      loadLyrics();
+      clearTimeout(next.t);
+      next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+    } else if (data.track) {
+      S.waiting = false;
+      S.waitFresh = false;
+      showTab("lyrics");
+      load(data.track);
+    }
+    renderStations();
+    refresh();
+  } catch (e) {
+    toast("Couldn't start that station.");
+  }
+}
+
+async function exitSubStation() {
+  try {
+    await api("/api/stations/exit", {});
+    S.activeStation = null;
+    S.waitFresh = false;
+    render();
+    if (S.tab === "stations") renderStations();
+    toast("Back to your main Vibe.");
+    refresh();
+  } catch {}
+}
+
+function openRenameStation(st) {
+  const inp = $("#station-rename-input");
+  inp.value = st.title || "";
+  openModal("station-rename", {
+    title: "Rename station",
+    cancel: "Cancel",
+    go: "Save",
+    onYes: async () => {
+      const nextTitle = inp.value.trim();
+      if (!nextTitle) return;
+      try {
+        const { data } = await api("/api/stations/" + encodeURIComponent(st.id), { title: nextTitle }, "PATCH");
+        if (S.activeStation && S.activeStation.id === st.id) S.activeStation = data.station;
+        toast("Station renamed.");
+        loadStations();
+        render();
+      } catch { toast("Couldn't rename station."); }
+    },
+  });
+  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+}
+
+function openDeleteStation(st) {
+  const copy = $("#station-delete-copy");
+  const n = st.track_count || 0;
+  copy.textContent = n
+    ? "Delete \"" + st.title + "\"? Choose what to do with its " + (n === 1 ? "1 song" : n + " songs") + "."
+    : "Delete \"" + st.title + "\"? It has no songs yet.";
+  const finish = async mode => {
+    $("#sheet").close();
+    try {
+      await api("/api/stations/" + encodeURIComponent(st.id) + "?mode=" + mode, undefined, "DELETE");
+      if (S.activeStation && S.activeStation.id === st.id) S.activeStation = null;
+      toast(mode === "transfer" ? "Songs moved to your library." : "Station and its songs deleted.");
+      loadStations();
+      render();
+      refresh();
+    } catch { toast("Couldn't delete station."); }
+  };
+  $("#station-del-transfer").hidden = n === 0;
+  $("#station-del-transfer").onclick = () => finish("transfer");
+  $("#station-del-purge").textContent = n ? "Delete songs & station" : "Delete station";
+  $("#station-del-purge").onclick = () => finish("delete");
+  openModal("station-delete", { title: "Delete station", cancel: "Keep it", go: "Done" });
+}
+
+// ---------- Logged-in user Singles ("<User>'s Singles") ----------
+let singlesTimer = 0;
+
+function simpleTrackRow(t, opts) {
+  opts = opts || {};
+  const li = document.createElement("li");
+  const img = document.createElement("img"); img.src = t.cover; img.alt = ""; img.loading = "lazy";
+  const main = document.createElement("div"); main.className = "h-main";
+  const b = document.createElement("b"); b.textContent = t.title;
+  const sp = document.createElement("span");
+  sp.textContent = [t.genre, t.mood, t.seconds ? fmt(t.seconds) : ""].filter(Boolean).join(" · ");
+  main.append(b, sp);
+  const dl = document.createElement("div"); dl.className = "h-dl";
+  if (opts.onAddToLibrary) {
+    const add = document.createElement("button"); add.type = "button"; add.className = "pill primary-pill";
+    add.textContent = "Add to library";
+    add.onclick = e => { e.stopPropagation(); opts.onAddToLibrary(t); };
+    dl.append(add);
+  }
+  for (const f of ["mp3", "flac"]) {
+    const a = document.createElement("a"); a.className = "pill"; a.textContent = f.toUpperCase();
+    a.href = "/api/tracks/" + encodeURIComponent(t.id) + "/download?format=" + f;
+    a.setAttribute("download", "");
+    a.onclick = e => e.stopPropagation();
+    dl.append(a);
+  }
+  if (document.documentElement.dataset.ui !== "tv") {
+    const sh = document.createElement("button"); sh.type = "button"; sh.className = "pill"; sh.textContent = "Share";
+    sh.onclick = e => { e.stopPropagation(); shareTrack(t); };
+    dl.append(sh);
+  }
+  const rm = document.createElement("button"); rm.type = "button"; rm.className = "pill"; rm.textContent = "Delete";
+  rm.onclick = e => {
+    e.stopPropagation();
+    openModal("delete", {
+      title: "Delete song",
+      body: "Delete \"" + t.title + "\" permanently?",
+      cancel: "Keep it",
+      go: "Delete",
+      danger: true,
+      onYes: async () => {
+        try {
+          await api("/api/tracks/" + encodeURIComponent(t.id), undefined, "DELETE");
+          toast("Deleted.");
+          if (opts.onDeleted) opts.onDeleted(t);
+        } catch { toast("Couldn't delete song."); }
+      },
+    });
+  };
+  dl.append(rm);
+  li.append(img, main, dl);
+  li.tabIndex = 0; li.setAttribute("role", "button");
+  li.onclick = e => { if (e.target.closest("a, button")) return; playAgain(t); };
+  li.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === li) { e.preventDefault(); playAgain(t); } };
+  if (S.track && S.track.id === t.id) li.classList.add("current");
+  return li;
+}
+
+async function loadSingles() {
+  clearTimeout(singlesTimer);
+  try {
+    const { data } = await api("/api/singles");
+    S.singles = data.items || [];
+    S.singlesMaking = data.making || [];
+    const sh = $("#singles-heading");
+    if (sh && data.owner) sh.textContent = first(data.owner) + "'s Singles";
+    renderSingles();
+    if (S.singlesMaking.some(j => j.status === "queued" || j.status === "making")) {
+      singlesTimer = setTimeout(() => { if (S.tab === "singles") loadSingles(); }, 4000);
+    }
+  } catch {}
+}
+
+function renderSingles() {
+  const mk = $("#singles-making"), list = $("#singles-list"), empty = $("#singles-empty");
+  if (!list) return;
+  const active = (S.singlesMaking || []).filter(j => j.status === "queued" || j.status === "making" || j.status === "failed");
+  if (mk) {
+    mk.innerHTML = "";
+    mk.hidden = !active.length;
+    for (const j of active) {
+      const div = document.createElement("div"); div.className = "single-job";
+      const label = j.status === "failed"
+        ? "Failed: " + (j.error || "Try again.")
+        : (j.status === "making" ? "Crafting" + (j.title ? " \"" + j.title + "\"" : "") + "... takes about a minute." : "Queued: waiting for the studio...");
+      const b = document.createElement("b"); b.textContent = label;
+      const p = document.createElement("span"); p.textContent = j.prompt;
+      div.append(b, p);
+      mk.append(div);
+    }
+  }
+  list.innerHTML = "";
+  const items = S.singles || [];
+  if (empty) empty.hidden = items.length > 0 || active.length > 0;
+  for (const t of items) {
+    list.append(simpleTrackRow(t, {
+      onAddToLibrary: async track => {
+        try {
+          await api("/api/singles/" + encodeURIComponent(track.id) + "/add-to-library", {});
+          toast("Added to your library.");
+          loadSingles();
+          refresh();
+        } catch { toast("Couldn't add to library."); }
+      },
+      onDeleted: () => { loadSingles(); refresh(); },
+    }));
+  }
+}
+
+async function createSingle() {
+  const el = $("#single-prompt");
+  const prompt = (el.value || "").trim();
+  if (!prompt) { toast("Describe the song you want."); el.focus(); return; }
+  if (prompt.length > 500) { toast("Keep descriptions under 500 characters."); return; }
+  try {
+    await api("/api/singles", { prompt, vocals: S.singleVocals });
+    el.value = "";
+    $("#single-chars").textContent = "0 / 500";
+    toast("Crafting your single. Takes about a minute.");
+    loadSingles();
+  } catch {
+    toast("Couldn't start that single.");
+  }
+}
+
 // ---------- wire up ----------
 function init() {
   $("#play").onclick = () => togglePlay();
@@ -1673,6 +2056,20 @@ function init() {
     $("#instrument-custom").value = "";
   };
   $("#settings-open").onclick = () => openSettings();
+  if ($("#vibe-play-btn")) $("#vibe-play-btn").onclick = () => playVibe();
+  if ($("#station-exit")) $("#station-exit").onclick = () => exitSubStation();
+  if ($("#station-form")) $("#station-form").onsubmit = e => { e.preventDefault(); createStation(); };
+  if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
+    $("#station-chars").textContent = $("#station-desc").value.length + " / 500";
+  });
+  if ($("#single-form")) $("#single-form").onsubmit = e => { e.preventDefault(); createSingle(); };
+  if ($("#single-prompt")) $("#single-prompt").addEventListener("input", () => {
+    $("#single-chars").textContent = $("#single-prompt").value.length + " / 500";
+  });
+  $$("[data-single-vocals]").forEach(b => b.onclick = () => {
+    S.singleVocals = b.dataset.singleVocals === "1";
+    $$("[data-single-vocals]").forEach(x => x.setAttribute("aria-pressed", String((x.dataset.singleVocals === "1") === S.singleVocals)));
+  });
   $("#ticket-new").onclick = () => newTicket();
   for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
   $("#status").onclick = () => { if (document.documentElement.dataset.ui !== "tv") openJob(); };

@@ -82,6 +82,8 @@ class Station:
     composing: bool = False
     error: str = ""
     backoff_until: float = 0.0
+    active_station_id: str | None = None
+    wait_fresh: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def active(self) -> bool:
@@ -101,6 +103,8 @@ class Cluster:
         self.watching: set[str] = set()   # worker job ids a render task is waiting on
         self.plans: dict[str, tuple[float, str, list]] = {}   # bench dry-runs, so a later record uses the same specs
         self.renders: dict[str, dict] = {}
+        self.single_queue: deque = deque()         # logged-in user one-off Singles waiting for a studio
+        self.single_jobs: dict[str, dict] = {}     # job_id -> {id, user, status, prompt, vocals, queued, title, error, track_id}
         self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
         self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
 
@@ -131,6 +135,7 @@ class Cluster:
             st = self.stations[user] = Station(user)
             # tracks generated but never played survive a restart as the start of the queue
             for r in db.q("""SELECT id FROM tracks WHERE user=? AND plays=0 AND rating>=0
+                             AND is_single=0 AND station_id IS NULL
                              ORDER BY created DESC LIMIT 2""", user)[::-1]:
                 st.upcoming.append(r["id"])
         return st
@@ -141,6 +146,36 @@ class Cluster:
         st.prompts.clear()
         st.upcoming.clear()   # those tracks stay in the library for replay
         st.backoff_until = 0
+        self.kick()
+
+    def play_vibe(self, st: Station):
+        """Play from Vibe: clear old queue, hold playback cleanly (no decoy), craft a fresh song."""
+        st.active_station_id = None
+        st.wait_fresh = True
+        st.current = None
+        st.playing = True
+        st.last_seen = time.time()
+        self.retune(st)
+
+    def play_sub_station(self, st: Station, sid: str, *, fresh: bool = False):
+        """Switch playback to a predictable, immutable sub-station."""
+        switched = st.active_station_id != sid
+        st.active_station_id = sid
+        st.playing = True
+        st.last_seen = time.time()
+        if switched or fresh:
+            st.epoch += 1
+            st.prompts.clear()
+            st.upcoming.clear()
+            st.backoff_until = 0
+        has_tracks = bool(db.one(
+            "SELECT 1 FROM tracks WHERE user=? AND station_id=? AND is_single=0 AND rating>=0 LIMIT 1",
+            st.user, sid))
+        if fresh or not has_tracks:
+            st.wait_fresh = True
+            st.current = None
+        else:
+            st.wait_fresh = False
         self.kick()
 
     def kick(self):
@@ -270,6 +305,17 @@ class Cluster:
             t = asyncio.create_task(self.produce(st, lease, job))
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
+        # Logged-in user one-off Singles
+        while self.single_queue:
+            node = self.pick_node()
+            if not node:
+                return
+            jid = self.single_queue.popleft()
+            if jid not in self.single_jobs:
+                continue
+            t = asyncio.create_task(self._single_render(jid, Lease(node, "render_audio", "generating")))
+            self.tasks.add(t)
+            t.add_done_callback(self.tasks.discard)
         # Tickets are low priority: they only get a studio that no listener's station asked for this round.
         while self.guest_queue:
             node = self.pick_node()
@@ -281,6 +327,69 @@ class Cluster:
             t = asyncio.create_task(self._guest_render(token, Lease(node, "render_audio", "generating")))
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
+
+    # ---------- logged-in user Singles (isolated one-off songs; never affect Vibe preferences) ----------
+    def single_ask(self, user: str, prompt: str, vocals: bool | None = None) -> dict:
+        now = time.time()
+        self.single_jobs = {k: v for k, v in self.single_jobs.items()
+                            if v["status"] in ("queued", "making") or now - v["queued"] < 3600}
+        jid = uuid.uuid4().hex[:12]
+        job = {"id": jid, "user": user, "status": "queued", "prompt": prompt, "vocals": vocals,
+               "queued": now, "title": "", "error": "", "track_id": None}
+        self.single_jobs[jid] = job
+        self.single_queue.append(jid)
+        self.kick()
+        return job
+
+    def user_single_jobs(self, user: str) -> list[dict]:
+        now = time.time()
+        out = []
+        for j in self.single_jobs.values():
+            if j["user"] != user:
+                continue
+            if j["status"] in ("queued", "making") or now - j["queued"] < 600:
+                out.append({k: j[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")})
+        out.sort(key=lambda x: x["queued"], reverse=True)
+        return out
+
+    async def _single_render(self, jid: str, lease: Lease):
+        job = self.single_jobs[jid]
+        job["status"] = "making"
+        node = lease.worker
+        user = job["user"]
+        try:
+            st = self.station(user)
+            neutral = {"vocals": True if job["vocals"] is None else bool(job["vocals"]), "genres": [], "mood": ""}
+            recent = [r["title"] for r in db.q("SELECT title FROM tracks WHERE user=? AND is_single=1 ORDER BY created DESC LIMIT 12", user)]
+            specs = []
+            comp = self.composer_node()
+            if comp:
+                msgs = maestro.single_messages(job["prompt"], vocals=job["vocals"], recent_titles=recent)
+                try:
+                    specs, _ = maestro.parse(await self.ask_maestro(msgs, 1), neutral)
+                except Exception as e:
+                    log.warning("single compose for %s: %s", user, e)
+            if not specs:
+                raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
+            spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
+            spec["epoch"] = -1          # isolated: never queued on the live radio station
+            spec["is_single"] = 1
+            spec["station_id"] = None
+            spec["messages_user"] = job["prompt"]
+            spec.setdefault("composer", f"Maestro (OpenBot on {comp.name if comp else node.name})")
+            job["title"] = spec.get("title") or ""
+            tid = await self.render_song(st, lease, spec, tuning.pick_seed())
+            if tid is None:
+                raise RuntimeError("The studio got busy. Try again in a minute.")
+            job.update(status="done", track_id=tid)
+            log.info("single %s '%s' filed for %s", tid, spec["title"], user)
+        except Exception as e:
+            log.warning("single render for %s on %s failed: %s", user, node.name, e)
+            job.update(status="failed", error=str(e)[:200] if isinstance(e, RuntimeError) else
+                       "Something went wrong making your single. You can try again.")
+        finally:
+            lease.release()
+            self.kick()
 
     # ---------- tickets (one free song for someone without an account; see ticket.py) ----------
     def guest_ask(self, token: str, prompt: str):
@@ -453,10 +562,42 @@ class Cluster:
         if st.prompts and st.prompts[0]["epoch"] == st.epoch:
             return st.prompts.popleft()
         st.prompts.clear()
-        s = db.user_settings(st.user)
         epoch = st.epoch
-        specs = []
         comp = self.composer_node()
+        if st.active_station_id:
+            sub = db.sub_station(st.user, st.active_station_id)
+            if sub:
+                neutral = {"vocals": True, "genres": [], "mood": ""}
+                recent = [r["title"] for r in db.q(
+                    "SELECT title FROM tracks WHERE user=? AND station_id=? ORDER BY created DESC LIMIT 15",
+                    st.user, sub["id"])]
+                specs = []
+                if comp:
+                    try:
+                        t0 = time.time()
+                        batch = tuning.get("compose_batch")
+                        msgs = maestro.sub_station_messages(sub, batch, recent_titles=recent)
+                        content = await self.ask_maestro(msgs, batch)
+                        specs, _ = maestro.parse(content, neutral)
+                        specs = await self.dedupe_titles(st.user, specs, comp)
+                        log.info("Maestro composed %d sub-station songs (%s) for %s on %s in %.0fs",
+                                 len(specs), sub["title"], st.user, comp.name, time.time() - t0)
+                    except Exception as e:
+                        log.warning("sub-station compose failed: %s", e)
+                        st.error = "Maestro couldn't be reached; playing a stand-in instrumental."
+                if not specs:
+                    specs = maestro.sub_station_fallback(sub, 1)
+                for sp in specs:
+                    sp["epoch"] = epoch
+                    sp["station_id"] = sub["id"]
+                    sp["is_single"] = 0
+                    sp["composer"] = "fallback" if sp.get("fallback") else f"Maestro (OpenBot on {comp.name if comp else '?'})"
+                    sp["messages_user"] = sub["description"]
+                st.prompts.extend(specs[1:])
+                return specs[0]
+            st.active_station_id = None
+        s = db.user_settings(st.user)
+        specs = []
         sem = await self.semantic(st.user, s) if comp else None
         if comp:
             try:
@@ -749,10 +890,11 @@ class Cluster:
         t["prompt"] = json.dumps(prompt, ensure_ascii=False, indent=1)
         await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"), lrc_text)
         db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
-                 seconds,gen_seconds,bpm,keyscale,seed,hue,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
               tid, st.user, title, filename, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
               t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
-              t["seed"], t["hue"], t["created"])
+              t["seed"], t["hue"], t["created"], spec.get("station_id"), int(bool(spec.get("is_single"))))
         node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
         if spec["epoch"] == st.epoch:
             st.upcoming.append(tid)
@@ -831,15 +973,24 @@ class Cluster:
         while st.upcoming:
             tid = st.upcoming.popleft()
             t = db.track(tid)
-            if t and t["rating"] >= 0:
+            if (t and t["rating"] >= 0 and not t.get("is_single")
+                    and t.get("station_id") == st.active_station_id):
+                st.wait_fresh = False
                 return t, "fresh"
-        # Buffer ran dry: replay from this listener's library rather than stall.
+        if st.wait_fresh:
+            return None, "waiting"
+        # Buffer ran dry: replay from this listener's active station (or main library) rather than stall.
         recent = {r["track_id"] for r in db.q(
             "SELECT track_id FROM plays WHERE user=? ORDER BY ts DESC LIMIT 12", st.user)}
         if st.current:
             recent.add(st.current)
-        lib = db.q("""SELECT * FROM tracks WHERE user=? AND rating>=0 ORDER BY rating DESC, plays ASC,
-                      created DESC LIMIT 40""", st.user)
+        if st.active_station_id:
+            lib = db.q("""SELECT * FROM tracks WHERE user=? AND station_id=? AND is_single=0 AND rating>=0
+                          ORDER BY rating DESC, plays ASC, created DESC LIMIT 40""",
+                       st.user, st.active_station_id)
+        else:
+            lib = db.q("""SELECT * FROM tracks WHERE user=? AND station_id IS NULL AND is_single=0 AND rating>=0
+                          ORDER BY rating DESC, plays ASC, created DESC LIMIT 40""", st.user)
         pool = [t for t in lib if t["id"] not in recent] or [t for t in lib if t["id"] != st.current]
         if pool:
             liked = [t for t in pool if t["rating"] > 0]

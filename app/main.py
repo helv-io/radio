@@ -90,6 +90,7 @@ def track_json(t: dict | None, source: str = "fresh") -> dict | None:
             "instrumental": bool(t["instrumental"]), "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"],
             "node": node_label(t["node"]), "composer": node_text(t["composer"]), "gen_seconds": t["gen_seconds"], "hue": t["hue"],
             "rating": t["rating"], "plays": t["plays"], "created": t["created"], "source": source,
+        "station_id": t.get("station_id"), "is_single": bool(t.get("is_single")),
             "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
 
 
@@ -117,7 +118,10 @@ def state(request: Request):
     user = user_of(request)
     st = cl().station(user)
     u = db.one("SELECT display FROM users WHERE name=?", user)
-    lib = db.one("SELECT COUNT(*) n FROM tracks WHERE user=?", user)["n"]
+    lib = db.one("SELECT COUNT(*) n FROM tracks WHERE user=? AND is_single=0 AND station_id IS NULL", user)["n"]
+    active_sub = db.sub_station(user, st.active_station_id) if st.active_station_id else None
+    if st.active_station_id and not active_sub:
+        st.active_station_id = None
     return {
         "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
         "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
@@ -127,6 +131,10 @@ def state(request: Request):
         "mp3_bitrate": settings.mp3_bitrate,
         "making": [job_public(j) for j in st.inflight if j["epoch"] == st.epoch],
         "nodes": [n.public() for n in cl().nodes],
+        "active_station": active_sub,
+        "wait_fresh": bool(st.wait_fresh),
+        "sub_stations": db.sub_stations(user),
+        "singles_making": cl().user_single_jobs(user),
         "version": __version__,
     }
 
@@ -157,7 +165,7 @@ def next_track(request: Request):
     t, source = c.next_track(st)
     if not t:
         c.kick()
-        return JSONResponse({"waiting": True, "making": len(st.inflight)}, status_code=202)
+        return JSONResponse({"waiting": True, "wait_fresh": bool(st.wait_fresh), "making": len(st.inflight)}, status_code=202)
     st.current = t["id"]
     st.track_started = time.time()
     db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
@@ -204,8 +212,9 @@ class Skip(BaseModel):
 @app.post("/api/skip")
 def skip(b: Skip, request: Request):
     user = user_of(request)
-    owned(user, b.track_id)
-    db.event(user, "skip", f"{b.position:.0f}", b.track_id)
+    t = owned(user, b.track_id)
+    if not t.get("is_single") and not t.get("station_id"):
+        db.event(user, "skip", f"{b.position:.0f}", b.track_id)
     return {"ok": True}
 
 
@@ -217,12 +226,14 @@ class Rate(BaseModel):
 @app.post("/api/rate")
 def rate(b: Rate, request: Request):
     user = user_of(request)
-    owned(user, b.track_id)
+    t = owned(user, b.track_id)
     v = max(-1, min(1, b.value))
     db.ex("UPDATE tracks SET rating=? WHERE id=?", v, b.track_id)
-    db.event(user, {1: "like", -1: "dislike", 0: "unrate"}[v], None, b.track_id)
     st = cl().station(user)
-    st.prompts.clear()  # re-plan with the new taste; keep what's already rendered unless disliked
+    if not t.get("is_single") and not t.get("station_id"):
+        db.event(user, {1: "like", -1: "dislike", 0: "unrate"}[v], None, b.track_id)
+        if not st.active_station_id:
+            st.prompts.clear()  # re-plan with the new taste; keep what's already rendered unless disliked
     if v < 0:
         st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != b.track_id)
     cl().kick()
@@ -310,6 +321,228 @@ def steer(b: Steer, request: Request):
     db.event(user, "steer", text)
     cl().retune(cl().station(user))
     return {"ok": True}
+
+
+class VibePlay(Prefs):
+    steer: str | None = None
+
+
+@app.post("/api/vibe/play")
+def vibe_play(b: VibePlay | None, request: Request):
+    """Save Vibe selection, stamp it with current time-of-day + weekday logic, and craft a fresh song (no decoy)."""
+    user = user_of(request)
+    s = db.user_settings(user)
+    if b is not None:
+        if b.genres is not None or b.genre is not None:
+            gs = db.norm_genres(b.genres if b.genres is not None else b.genre)
+            s["genres"] = gs
+            s["genre"] = db.genre_label(gs)
+        if b.mood is not None:
+            s["mood"] = " ".join(b.mood.split())[:int(tuning.get("mood_chars"))]
+        if b.vocals is not None:
+            s["vocals"] = b.vocals
+        if b.format in ("mp3", "flac"):
+            s["format"] = b.format
+        if b.energy is not None:
+            s["energy"] = db.clip_text(b.energy, 120)
+        if b.scene is not None:
+            s["scene"] = db.clip_text(b.scene, 120)
+        if b.era is not None:
+            s["era"] = db.clip_text(b.era, 120)
+        if b.instruments is not None:
+            s["instruments"] = db.norm_list(b.instruments, 4, 40)
+        if b.steer is not None:
+            st_txt = " ".join(b.steer.split())[:300]
+            if st_txt:
+                db.event(user, "steer", st_txt)
+        db.save_settings(user, s)
+    # Stamp selection with current timestamp so Maestro's time-of-day + weekday/weekend taste model learns it.
+    stamp = {
+        "genres": list(s.get("genres") or []), "mood": s.get("mood") or "",
+        "vocals": bool(s.get("vocals", True)), "energy": s.get("energy") or "",
+        "scene": s.get("scene") or "", "era": s.get("era") or "",
+        "instruments": list(s.get("instruments") or []),
+    }
+    db.event(user, "vibe_play", json.dumps(stamp, ensure_ascii=False))
+    c = cl()
+    st = c.station(user)
+    c.play_vibe(st)
+    return {"ok": True, "waiting": True, "wait_fresh": True, "settings": s}
+
+
+# ---------- Sub-stations (immutable text-only stations, max 500 chars) ----------
+
+class StationCreate(BaseModel):
+    description: str
+    title: str | None = None
+
+
+class StationRename(BaseModel):
+    title: str
+
+
+class StationPlay(BaseModel):
+    fresh: bool = False
+
+
+@app.get("/api/stations")
+def list_stations(request: Request):
+    user = user_of(request)
+    st = cl().station(user)
+    return {"items": db.sub_stations(user), "active": st.active_station_id}
+
+
+@app.post("/api/stations")
+def create_station(b: StationCreate, request: Request):
+    user = user_of(request)
+    try:
+        row = db.create_sub_station(user, b.description, b.title)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "station": row}
+
+
+@app.patch("/api/stations/{sid}")
+def rename_station(sid: str, b: StationRename, request: Request):
+    user = user_of(request)
+    try:
+        row = db.rename_sub_station(user, sid, b.title)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not row:
+        raise HTTPException(404, "Station not found")
+    return {"ok": True, "station": row}
+
+
+@app.get("/api/stations/{sid}/tracks")
+def station_tracks(sid: str, request: Request):
+    user = user_of(request)
+    row = db.sub_station(user, sid)
+    if not row:
+        raise HTTPException(404, "Station not found")
+    rows = db.q("""SELECT * FROM tracks WHERE user=? AND station_id=? AND is_single=0
+                   ORDER BY created DESC LIMIT 100""", user, sid)
+    return {"station": row, "items": [track_json(r, "station") for r in rows]}
+
+
+@app.post("/api/stations/{sid}/play")
+def play_station(sid: str, request: Request, b: StationPlay | None = None):
+    user = user_of(request)
+    row = db.sub_station(user, sid)
+    if not row:
+        raise HTTPException(404, "Station not found")
+    c = cl()
+    st = c.station(user)
+    c.play_sub_station(st, sid, fresh=bool(b and b.fresh))
+    if st.wait_fresh:
+        return JSONResponse({"ok": True, "waiting": True, "wait_fresh": True, "station": row}, status_code=202)
+    t, source = c.next_track(st)
+    if not t:
+        return JSONResponse({"ok": True, "waiting": True, "wait_fresh": True, "station": row}, status_code=202)
+    st.current = t["id"]
+    st.track_started = time.time()
+    db.ex("UPDATE tracks SET plays=plays+1 WHERE id=?", t["id"])
+    db.ex("INSERT INTO plays(user, track_id, ts, source) VALUES(?,?,?,?)", user, t["id"], time.time(), source)
+    c.kick()
+    return {"ok": True, "waiting": False, "station": row, "track": track_json(db.track(t["id"]), source)}
+
+
+@app.post("/api/stations/exit")
+def exit_station(request: Request):
+    """Return from a sub-station to the listener's main Vibe radio without forcing a retune."""
+    user = user_of(request)
+    c = cl()
+    st = c.station(user)
+    if st.active_station_id is not None:
+        st.active_station_id = None
+        st.wait_fresh = False
+        st.epoch += 1
+        st.prompts.clear()
+        st.upcoming.clear()
+        c.kick()
+    return {"ok": True}
+
+
+@app.delete("/api/stations/{sid}")
+def delete_station(sid: str, request: Request, mode: str = Query(...)):
+    """Delete a sub-station: mode='delete' removes its songs, mode='transfer' moves them to main library."""
+    user = user_of(request)
+    if mode not in ("delete", "transfer"):
+        raise HTTPException(400, "mode must be 'delete' or 'transfer'")
+    row = db.sub_station(user, sid)
+    if not row:
+        raise HTTPException(404, "Station not found")
+    tracks = db.q("SELECT * FROM tracks WHERE user=? AND station_id=? AND is_single=0", user, sid)
+    st = cl().station(user)
+    if mode == "delete":
+        for t in tracks:
+            _purge_track(user, t, st)
+    else:
+        db.ex("UPDATE tracks SET station_id=NULL WHERE user=? AND station_id=? AND is_single=0", user, sid)
+    db.ex("DELETE FROM sub_stations WHERE user=? AND id=?", user, sid)
+    if st.active_station_id == sid:
+        st.active_station_id = None
+        st.wait_fresh = False
+        st.epoch += 1
+        st.prompts.clear()
+        st.upcoming.clear()
+        cl().kick()
+    return {"ok": True, "mode": mode, "affected": len(tracks)}
+
+
+# ---------- Logged-in user Singles ("<User>'s Singles": isolated one-off songs) ----------
+
+class SingleAsk(BaseModel):
+    prompt: str
+    vocals: bool | None = None
+
+
+@app.get("/api/singles")
+def list_singles(request: Request):
+    user = user_of(request)
+    u = db.one("SELECT display FROM users WHERE name=?", user)
+    rows = db.q("SELECT * FROM tracks WHERE user=? AND is_single=1 ORDER BY created DESC LIMIT 100", user)
+    return {
+        "owner": (u or {}).get("display") or user,
+        "items": [track_json(r, "single") for r in rows],
+        "making": cl().user_single_jobs(user),
+    }
+
+
+@app.post("/api/singles")
+def create_single(b: SingleAsk, request: Request):
+    user = user_of(request)
+    prompt = " ".join((b.prompt or "").split())
+    if not prompt:
+        raise HTTPException(400, "Describe the song you want to make")
+    if len(prompt) > 500:
+        raise HTTPException(400, "Description must be 500 characters or fewer")
+    job = cl().single_ask(user, prompt, b.vocals)
+    return JSONResponse({"ok": True, "job": {k: job[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")}}, status_code=202)
+
+
+@app.get("/api/singles/jobs/{job_id}")
+def single_job_status(job_id: str, request: Request):
+    user = user_of(request)
+    job = cl().single_jobs.get(job_id)
+    if not job or job["user"] != user:
+        raise HTTPException(404, "Job not found")
+    out = {k: job[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")}
+    if job.get("track_id"):
+        t = db.track(job["track_id"])
+        if t:
+            out["track"] = track_json(t, "single")
+    return out
+
+
+@app.post("/api/singles/{tid}/add-to-library")
+def single_add_to_library(tid: str, request: Request):
+    user = user_of(request)
+    t = owned(user, tid)
+    if not t.get("is_single"):
+        return {"ok": True, "track": track_json(t, "library")}
+    db.ex("UPDATE tracks SET is_single=0, station_id=NULL WHERE id=? AND user=?", tid, user)
+    return {"ok": True, "track": track_json(db.track(tid), "library")}
 
 
 def _one_edit(a: str, b: str) -> bool:
@@ -429,7 +662,7 @@ def _library_item(r: dict) -> dict:
 def library_facets(request: Request):
     """Distinct genres and moods, plus the bpm and duration span, from this listener's songs."""
     user = user_of(request)
-    rows = db.q("SELECT genre, mood, bpm, seconds FROM tracks WHERE user=?", user)
+    rows = db.q("SELECT genre, mood, bpm, seconds FROM tracks WHERE user=? AND is_single=0 AND station_id IS NULL", user)
     genres: dict[str, str] = {}
     moods: dict[str, str] = {}
     bpms: list[int] = []
@@ -474,7 +707,7 @@ def library(
     drops songs that have no value there; leaving the slider at its ends does not send those params."""
     user = user_of(request)
     limit, offset = min(100, max(1, limit)), max(0, offset)
-    where = ["t.user=?"]
+    where = ["t.user=?", "t.is_single=0", "t.station_id IS NULL"]
     args: list = [user]
     picked_genres = _multi(genres)
     bpm_lo, bpm_hi = _clamp_num(bpm_min, 0, 400), _clamp_num(bpm_max, 0, 400)
@@ -599,11 +832,7 @@ def job_public(j: dict) -> dict:
     }
 
 
-@app.delete("/api/tracks/{tid}")
-def delete_track(tid: str, request: Request):
-    """Remove one of the caller's songs: the row, its plays, and the audio and cover files."""
-    user = user_of(request)
-    t = owned(user, tid)
+def _purge_track(user: str, t: dict, st) -> None:
     for p in audio.track_paths(user, t["id"], t.get("filename")).values():
         p.unlink(missing_ok=True)
     audio.lrc_path(user, t["id"], t.get("filename")).unlink(missing_ok=True)
@@ -611,11 +840,18 @@ def delete_track(tid: str, request: Request):
     db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM tracks WHERE id=? AND user=?", t["id"], user)
     share.drop_track(t["id"])
-    st = cl().station(user)
     st.upcoming = type(st.upcoming)(x for x in st.upcoming if x != t["id"])
     if st.current == t["id"]:
         st.current = None
         st.track_started = None
+
+
+@app.delete("/api/tracks/{tid}")
+def delete_track(tid: str, request: Request):
+    """Remove one of the caller's songs: the row, its plays, and the audio and cover files."""
+    user = user_of(request)
+    t = owned(user, tid)
+    _purge_track(user, t, cl().station(user))
     return {"ok": True}
 
 
