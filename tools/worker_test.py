@@ -194,7 +194,8 @@ async def main():
     cpu.learn({"node": "cpu-box-b", "protocol": 1, "capabilities": ["align_lyrics", "embed", "render_art"]}, True)
     assert sup.public()["name"] == "gpu-box-a" and sup.name == "gpu"
     assert cl.registry.label("cpu") == "cpu-box-b" and cl.registry.label("elsewhere") == "elsewhere"
-    assert cl.registry.relabel("Maestro on gpu") == "Maestro on gpu-box-a"
+    assert workers.credit_display(cl.registry.relabel("Maestro Gpu")) == "Maestro Gpu-box-a"  # reported name, capitalized
+    assert workers.credit_display(cl.registry.relabel("Maestro on gpu")) == "Maestro Gpu-box-a"  # older stored credit
     cpu.learn(None, False)
     assert cpu.label == "cpu-box-b", "an offline worker keeps the name it reported"
     await cl.poll_once()

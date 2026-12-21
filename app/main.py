@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
 from . import __version__, audio, auth, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
+from .workers import composer_credit, credit_display
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -80,7 +81,7 @@ def node_label(name: str) -> str:
 
 def node_text(text: str) -> str:
     c = scheduler.cluster
-    return c.registry.relabel(text) if c and text else text
+    return credit_display(c.registry.relabel(text) if c and text else text)
 
 
 def track_json(t: dict | None, source: str = "fresh") -> dict | None:
@@ -1239,7 +1240,7 @@ async def dev_compose(b: Bench, request: Request):
     who = comp.label if comp else "?"
     for sp in specs:
         sp["messages_user"] = brief
-        sp["composer"] = f"Maestro on {who}"
+        sp["composer"] = composer_credit(who)
     hints = music_hints(raw)
     stand_in = [spec_card(sp) for sp in maestro.fallback(s, 1)] if not specs else []
     body = scheduler.compose_body(msgs, n)

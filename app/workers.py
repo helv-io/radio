@@ -185,12 +185,12 @@ class Registry:
 
     def relabel(self, text: str) -> str:
         """Display text with configured worker names swapped for the names the workers report
-        (composer credits such as 'Maestro on <worker>')."""
+        (composer credits such as 'Maestro <Worker>')."""
         if not text:
             return text
         for w in self.workers:
-            if w.label != w.name:
-                text = re.sub(r"(?<![\w-])" + re.escape(w.name) + r"(?![\w-])", lambda _m, l=w.label: l, text)
+            if w.label != w.name:   # case-insensitive: credits capitalize the worker name ('Maestro Gpu')
+                text = re.sub(r"(?<![\w-])" + re.escape(w.name) + r"(?![\w-])", lambda _m, l=w.label: l, text, flags=re.I)
         return text
 
     def summary(self) -> dict[str, list[str]]:
@@ -213,3 +213,19 @@ def discover_sync(conf: list[tuple[str, str]], cap: str, default_token: str = ""
         except Exception as e:
             w.learn({"error": str(e)[:200]}, False)
     return reg.route(cap)
+
+
+def composer_credit(name: str) -> str:
+    """Composer credit in the 'Maestro <Worker>' form, the worker name capitalized like a last name."""
+    name = (name or "?").strip() or "?"
+    return "Maestro " + name[:1].upper() + name[1:]
+
+
+def credit_display(text: str) -> str:
+    """A stored composer credit as shown: older forms ('Maestro on <worker>', 'Maestro (ACE on <worker>)',
+    'Maestro (<worker>)') become 'Maestro <Worker>', and the worker name always starts with a capital."""
+    if not text:
+        return text
+    m = re.fullmatch(r"Maestro(?: \(ACE)? on ([^()]+?)\)?", text.strip()) or re.fullmatch(r"Maestro \(([^()]+)\)", text.strip()) \
+        or re.fullmatch(r"Maestro ([^()]+)", text.strip())
+    return composer_credit(m.group(1)) if m else text
