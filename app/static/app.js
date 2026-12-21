@@ -1430,10 +1430,15 @@ function render() {
   const banner = $("#station-banner");
   if (banner) {
     const sub = S.activeStation || (st && st.active_station);
-    // Only a real sub-station with a name gets the bar; otherwise it stays hidden.
+    // Tuned into a named station: the header shows its name plus Share and Exit; otherwise "helv.io Radio".
     const name = sub ? String(sub.title || sub.description || "").trim() : "";
     banner.hidden = !name;
-    if (name) $("#station-banner-name").textContent = "Station: " + name;
+    const brand = $("#brand-name");
+    if (brand) { brand.textContent = name || "helv.io Radio"; brand.title = name || ""; }
+    brand?.parentElement.classList.toggle("tuned", !!name);
+    const tvName = document.querySelector(".tv-brand b");
+    if (tvName) tvName.textContent = name || "Radio";
+    placeStationActions();
   }
   if (st) {
     const sh = $("#singles-heading");
@@ -1447,6 +1452,16 @@ function render() {
   renderFormat();
   renderStatus();
 }
+
+// The station's Share and Exit buttons live in the top header; on TV (where the header is hidden) they sit in the menu rail brand.
+function placeStationActions() {
+  const banner = $("#station-banner"), brand = document.querySelector(".top .brand"), rail = document.querySelector(".tv-brand");
+  if (!banner || !brand || !rail) return;
+  const tv = document.documentElement.dataset.ui === "tv";
+  const host = tv ? rail : brand;
+  if (banner.parentElement !== host) host.append(banner);
+}
+new MutationObserver(placeStationActions).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui"] });
 
 // Concurrent jobs as one sentence: one job "Recording “A” on box", two "Recording “A” and “B” on box",
 // three or more "Recording “A”, “B” and 1 more on box". Jobs on different computers are grouped per computer in the

@@ -770,7 +770,7 @@ assert client.delete("/api/singles").json()["deleted"] == 0
 # ---------- UI & Privacy HTML check ----------
 home_html = (pathlib.Path(__file__).resolve().parent.parent / "app/static/index.html").read_text()
 for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'data-tab="singles"',
-               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="station-banner" class="station-banner" hidden', ">Exit station</button>", 'id="singles-clear"'):
+               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="station-banner" class="station-banner" hidden', 'id="station-exit" class="icon-btn-sm" aria-label="Exit station"', 'id="brand-name"', 'id="singles-clear"'):
     assert needle in home_html, needle
 
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()

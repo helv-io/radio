@@ -691,7 +691,8 @@ html[data-ui=tv] #settings-open{display:none!important}
 .primary-pill{background:var(--coral-soft);border-color:var(--coral);color:var(--coral-ink)}
 .primary-pill:hover{border-color:var(--coral);color:var(--coral-ink)}
 
-.station-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:8px 12px;border-radius:14px;background:var(--soft);font-size:13px;font-weight:600;color:var(--ink)}
+/* Station controls (Share, Exit) sit inline in the header right after the station name; the old banner row is gone. */
+.station-banner{display:inline-flex;align-items:center;gap:2px;flex:none;margin-left:-2px}
 
 details.song-details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
 details.song-details>summary{font-size:13px;color:var(--muted)}
@@ -747,8 +748,6 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 @media (max-width:900px){
   html:not([data-ui=tv]) #p-lyrics > #lyrics:has(> p.empty){min-height:220px}
 }
-.station-banner-actions{display:flex;gap:6px;flex:none}
-#station-banner-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Desktop: the whole app fits the window height, so the page itself never scrolls. Both cards may grow to the space
    under the header and no further; long lists and panels scroll inside the side card. When the player content is
@@ -773,7 +772,6 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 .icon-btn-sm:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 .icon-btn-sm.remove:hover,.h-dl .remove:hover{background:var(--coral-soft);color:var(--coral-ink)}
 .station-actions .icon-btn-sm{align-self:center}
-.station-banner-actions{align-items:center}
 
 /* Lists: the track length sits centred directly under the mini album art. */
 .history .h-art{display:flex;flex-direction:column;align-items:center;gap:3px;width:52px;align-self:center}
@@ -804,3 +802,27 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
   #singles-list .h-dl,.station-tracks .h-dl{gap:4px}
   #singles-list .h-dl .pill,.station-tracks .h-dl .pill{padding:4px 7px}
 }
+
+/* Header: the brand shows the tuned station's name (or "helv.io Radio"), on one line, never wrapping. */
+.brand{min-width:0;flex:0 1 auto}
+.brand img{flex:none}
+#brand-name{min-width:0}
+.brand.tuned #brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .who{margin-left:auto}
+/* TV: the rail brand names the tuned station; its Exit button drops to its own line under it, so the name keeps the full width. */
+html[data-ui=tv] .tv-brand{flex-wrap:wrap}
+html[data-ui=tv] .tv-brand b{display:block;overflow-wrap:anywhere}
+html[data-ui=tv] .tv-brand > span:not(.station-banner){flex:1 1 0}
+html[data-ui=tv] .tv-brand .station-banner{flex-basis:100%;justify-content:flex-start;margin:0 0 0 52px}
+html[data-ui=tv] .station-banner .icon-btn-sm{width:44px;height:44px}
+html[data-ui=tv] .station-banner .icon-btn-sm svg{width:22px;height:22px}
+/* Narrow phones: while a station is tuned, the header controls tighten a little so the station name fits beside Share and Exit. */
+@media (max-width:420px){
+  .top:has(#station-banner:not([hidden])){gap:8px}
+  .top:has(#station-banner:not([hidden])) .who{gap:6px}
+  .top:has(#station-banner:not([hidden])) .brand{gap:6px}
+  .top:has(#station-banner:not([hidden])) .theme button{width:31px}
+  .top:has(#station-banner:not([hidden])) .theme-gear{width:32px;height:32px}
+  .top:has(#station-banner:not([hidden])) .station-banner .icon-btn-sm{width:30px;height:30px}
+}
+@media (max-width:380px){.brand.tuned #brand-name{font-size:18px}}
