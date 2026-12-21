@@ -809,13 +809,10 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
 #brand-name{min-width:0}
 .brand.tuned #brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top .who{margin-left:auto}
-/* TV: the rail brand names the tuned station; its Exit button drops to its own line under it, so the name keeps the full width. */
-html[data-ui=tv] .tv-brand{flex-wrap:wrap}
+/* TV: the rail brand names the tuned station; long names wrap onto more lines. Station actions (Share, Exit) are not shown on TV. */
 html[data-ui=tv] .tv-brand b{display:block;overflow-wrap:anywhere}
 html[data-ui=tv] .tv-brand > span:not(.station-banner){flex:1 1 0}
-html[data-ui=tv] .tv-brand .station-banner{flex-basis:100%;justify-content:flex-start;margin:0 0 0 52px}
-html[data-ui=tv] .station-banner .icon-btn-sm{width:44px;height:44px}
-html[data-ui=tv] .station-banner .icon-btn-sm svg{width:22px;height:22px}
+html[data-ui=tv] .tv-brand .station-banner{display:none!important}
 /* Narrow phones: while a station is tuned, the header controls tighten a little so the station name fits beside Share and Exit. */
 @media (max-width:420px){
   .top:has(#station-banner:not([hidden])){gap:8px}
