@@ -171,6 +171,7 @@
     try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
     reveal(el);
     ring();
+    syncRail();
   }
   function reveal(el) {
     // Keep the item comfortably inside its scroll area (scroll-padding gives the margin).
@@ -332,13 +333,14 @@
       if (z !== "dialog" && z !== "page") mem[z] = t;
     }
     ring();
+    syncRail();
   }, true);
   document.addEventListener("focusout", function (e) {
     if (!remote()) return;
     var t = e.target;
     if (t === editing && !(e.relatedTarget === t)) { /* typing ends when focus really moves on */ setTimeout(function () { if (current() !== t) stopEditing(false); }, 0); }
     if (t && t.getBoundingClientRect) lastLost = { rect: t.getBoundingClientRect(), zone: zoneOf(t), text: label(t) };
-    setTimeout(function () { if (current() !== t && t.dataset && t.dataset.tvRo && current() !== t) releaseText(t); ensureFocus(); }, 60);
+    setTimeout(function () { if (current() !== t && t.dataset && t.dataset.tvRo && current() !== t) releaseText(t); ensureFocus(); syncRail(); }, 60);
   }, true);
   window.addEventListener("keydown", onKey, true);
   document.addEventListener("pointerdown", function (e) {
@@ -362,7 +364,7 @@
   }
 
   // ---------- the menu rail ----------
-  function syncRail() {
+  function syncRailItems() {
     var sel = document.querySelector('.tabs [data-tab][aria-selected="true"]');
     var tab = sel ? sel.dataset.tab : "lyrics";
     Array.prototype.forEach.call(document.querySelectorAll("[data-tv-tab]"), function (b) {
@@ -382,7 +384,7 @@
         var panel = document.getElementById("p-" + b.dataset.tvTab);
         if (panel) panel.scrollTop = 0;
         delete mem.panel;
-        syncRail();
+        syncRailItems();
       });
     });
     var act = function (name, fn) { var b = document.querySelector('[data-tv-act="' + name + '"]'); if (b) b.addEventListener("click", fn); };
@@ -390,7 +392,7 @@
       var nxt = { system: "light", light: "dark", dark: "system" }[root.dataset.themePref || "system"] || "system";
       var pick = document.querySelector('[data-theme-pick="' + nxt + '"]');
       if (pick) pick.click();
-      syncRail();
+      syncRailItems();
     });
     act("desktop", function () { setMode("desktop"); });
     // Log out asks first. The remote starts on Cancel, Back cancels, and the dialog keeps focus inside it.
@@ -406,16 +408,34 @@
     if (open) open.addEventListener("click", function () { setMode("tv"); });
     var tabs = document.querySelector(".tabs"), st = document.getElementById("station");
     if (window.MutationObserver) {
-      var mo = new MutationObserver(syncRail);
+      var mo = new MutationObserver(syncRailItems);
       if (tabs) mo.observe(tabs, { subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
       if (st) mo.observe(st, { childList: true, characterData: true, subtree: true });
       mo.observe(root, { attributes: true, attributeFilter: ["data-theme-pref"] });
     }
-    syncRail();
+    syncRailItems();
+    var rail = document.querySelector(".tv-rail");
+    if (rail) {
+      rail.addEventListener("mouseenter", syncRail);
+      rail.addEventListener("mouseleave", function () { setTimeout(syncRail, 0); });
+      rail.addEventListener("focusin", syncRail);
+      rail.addEventListener("focusout", function () { setTimeout(syncRail, 0); });
+    }
   }
 
   // ---------- switching experiences ----------
   var api = { back: back, media: media, move: move, setMode: setMode, version: 2, app: true };
+  function railOpen() {
+    var rail = document.querySelector(".tv-rail");
+    if (!rail || !isTv()) return false;
+    if (rail.matches(":hover") || rail.matches(":focus-within")) return true;
+    var a = current();
+    return !!(a && rail.contains(a));
+  }
+  function syncRail() {
+    if (!isTv()) { delete root.dataset.rail; return; }
+    root.dataset.rail = railOpen() ? "open" : "collapsed";
+  }
   function apply() {
     if (remote()) { root.dataset.remote = "1"; window.__radioTv = api; }
     else {
@@ -423,6 +443,12 @@
       if (ringed) { ringed.classList.remove("tv-focus"); ringed = null; }
       Array.prototype.forEach.call(document.querySelectorAll("[data-tv-ro]"), releaseText);
     }
+    var details = document.getElementById("song-details");
+    if (details) {
+      if (isTv()) { details.hidden = true; details.open = false; details.setAttribute("inert", ""); }
+      else details.removeAttribute("inert");
+    }
+    syncRail();
     // On a TV the job status is plain text: its details are noise from the couch, so it is out of the focus order.
     // Lyric lines are plain text on a TV, even when they were drawn before switching to the TV experience.
     Array.prototype.forEach.call(document.querySelectorAll(".lyrics-sync p"), function (p) {
@@ -432,7 +458,7 @@
     var status = document.getElementById("status");
     if (status) { if (isTv()) { status.tabIndex = -1; status.setAttribute("aria-disabled", "true"); } else status.removeAttribute("tabindex"); }
     var bar = document.getElementById("bar");
-    if (bar) { if (isTv()) { bar.tabIndex = 0; bar.setAttribute("aria-valuetext", "Seek, left and right"); } else { bar.removeAttribute("tabindex"); } }
+    if (bar) { bar.tabIndex = 0; if (isTv()) bar.setAttribute("aria-valuetext", "Seek, left and right"); }
     fit();
   }
   function setMode(mode) {
@@ -445,6 +471,8 @@
       if (mode === "tv") focusEl(document.getElementById("play") || home());
       else if (tvDevice()) focusEl(document.getElementById("tv-open") || home());
       else { var b = document.getElementById("tv-open"); if (b) b.focus(); }
+      if (mode !== "tv" && typeof loadSongDetails === "function" && typeof S !== "undefined") loadSongDetails(S.track);
+      syncRail();
     }, 30);
   }
 

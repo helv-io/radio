@@ -88,6 +88,7 @@ function load(t, opt) {
   mediaSession(t);
   cacheTrack(t);
   loadSongDetails(t);
+  loadWave(t);
   if (S.tab === "lyrics") loadLyrics();
 }
 
@@ -122,9 +123,14 @@ function cacheTrack(t) {
 }
 
 audio.addEventListener("ended", () => next("ended"));
-audio.addEventListener("play", () => { render(); beat(); tickLyrics(); });
+audio.addEventListener("play", () => { render(); beat(); tickLyrics(); waveClock(); });
 audio.addEventListener("pause", () => { render(); beat(); tickLyrics(); });
 audio.addEventListener("timeupdate", () => { progress(); tickLyrics(); });
+function waveClock() {
+  if (audio.paused) return;
+  progress();
+  requestAnimationFrame(waveClock);
+}
 audio.addEventListener("seeked", () => tickLyrics());
 audio.addEventListener("loadedmetadata", progress);
 // Elapsed and remaining only show once a track with a known length is loaded.
@@ -294,18 +300,137 @@ function preloadedLrc(id) { return PL.lrcId === id && PL.lrc !== null ? Promise.
 function progress() {
   const d = audio.duration || S.track?.seconds || 0, c = audio.currentTime || 0;
   maybePreload();
-  $("#bar").style.setProperty("--p", d ? (c / d) * 100 + "%" : "0%");
+  const pct = d ? (c / d) * 100 : 0;
+  const bar = $("#bar");
+  bar.style.setProperty("--p", pct + "%");
+  bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+  bar.setAttribute("aria-valuetext", fmt(c) + " of " + fmt(d));
   $("#t-cur").textContent = fmt(c);
   $("#t-dur").textContent = fmt(d);
+  drawWave();
   if ("mediaSession" in navigator && d && isFinite(d)) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch {}
   }
 }
 
-function seek(e) {
-  const r = $("#bar").getBoundingClientRect();
-  const d = audio.duration; if (!d) return;
-  audio.currentTime = Math.min(d, Math.max(0, ((e.clientX - r.left) / r.width) * d));
+// Waveform seek bar: peaks come from the server (a small JSON sidecar). Drawing is a canvas paint, never an
+// AudioContext decode, so playback is untouched. Played fill is coral; the rest is the muted track colour.
+const WAVE = { id: null, peaks: null };
+function fallbackPeaks(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : i / (n - 1);
+    out.push(0.18 + 0.10 * Math.sin(t * Math.PI * 5) ** 2 + 0.05 * Math.sin(t * Math.PI * 11) ** 2);
+  }
+  return out;
+}
+async function loadWave(t) {
+  WAVE.id = t && t.id; WAVE.peaks = null; drawWave();
+  if (!t) return;
+  try {
+    const { data } = await api("/api/tracks/" + t.id + "/peaks");
+    if (WAVE.id === t.id) { WAVE.peaks = data.peaks || []; drawWave(); }
+  } catch { /* fallback wave stays; seeking still works */ }
+}
+function samplePeak(peaks, x, w) {
+  const n = peaks.length;
+  if (!n) return 0.2;
+  const t = w <= 1 ? 0 : (x / (w - 1)) * (n - 1);
+  const i = Math.floor(t), f = t - i;
+  const a = peaks[Math.max(0, Math.min(n - 1, i))] || 0;
+  const b = peaks[Math.max(0, Math.min(n - 1, i + 1))] || 0;
+  const u = (1 - Math.cos(f * Math.PI)) / 2;
+  return a + (b - a) * u;
+}
+function cssColor(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+function drawWave() {
+  const bar = $("#bar"), c = $("#wave");
+  if (!bar || !c) return;
+  const w = Math.max(1, bar.clientWidth), h = Math.max(1, bar.clientHeight);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const bw = Math.round(w * dpr), bh = Math.round(h * dpr);
+  if (c.width !== bw || c.height !== bh) {
+    c.width = bw; c.height = bh;
+    c.style.width = w + "px"; c.style.height = h + "px";
+  }
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const peaks = (WAVE.peaks && WAVE.peaks.length) ? WAVE.peaks : fallbackPeaks(64);
+  const mid = h / 2, amp = Math.max(3, mid - 2);
+  const dur = audio.duration || S.track?.seconds || 0;
+  const pos = dur ? Math.min(1, Math.max(0, (audio.currentTime || 0) / dur)) : 0;
+  const px = pos * w;
+  const coral = cssColor("--coral", "#e8735a");
+  const muted = cssColor("--line", "#ecdccb");
+  const ink = cssColor("--ink", "#2d221c");
+  const trace = () => {
+    ctx.beginPath();
+    ctx.moveTo(0, mid);
+    for (let x = 0; x <= w; x++) ctx.lineTo(x, mid - Math.max(0.08, samplePeak(peaks, x, w)) * amp);
+    for (let x = w; x >= 0; x--) ctx.lineTo(x, mid + Math.max(0.08, samplePeak(peaks, x, w)) * amp);
+    ctx.closePath();
+  };
+  ctx.save();
+  ctx.beginPath(); ctx.rect(px, 0, Math.max(0, w - px), h); ctx.clip();
+  trace(); ctx.fillStyle = muted; ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, px, h); ctx.clip();
+  trace(); ctx.fillStyle = coral; ctx.fill();
+  ctx.restore();
+  const hx = Math.max(1, Math.min(w - 2, Math.round(px)));
+  ctx.fillStyle = ink;
+  ctx.fillRect(hx - 1, 1, 2.5, h - 2);
+}
+(() => {
+  const bar = document.getElementById("bar");
+  if (!bar) return;
+  if (window.ResizeObserver) new ResizeObserver(() => drawWave()).observe(bar);
+  window.addEventListener("resize", () => drawWave());
+  const themeWatch = new MutationObserver(() => drawWave());
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-ui"] });
+})();
+function seekRatio(clientX) {
+  const bar = $("#bar");
+  const r = bar.getBoundingClientRect();
+  const d = audio.duration; if (!d || !r.width) return;
+  audio.currentTime = Math.min(d, Math.max(0, ((clientX - r.left) / r.width) * d));
+  progress();
+}
+function seek(e) { seekRatio(e.clientX); }
+function bindSeek() {
+  const bar = $("#bar");
+  if (!bar) return;
+  bar.addEventListener("pointerdown", e => {
+    if (e.button != null && e.button !== 0) return;
+    seekRatio(e.clientX);
+    try { bar.setPointerCapture(e.pointerId); } catch {}
+    const move = ev => seekRatio(ev.clientX);
+    const up = () => {
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", up);
+      bar.removeEventListener("pointercancel", up);
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointercancel", up);
+  });
+  bar.addEventListener("keydown", e => {
+    const d = audio.duration; if (!d) return;
+    let next = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(d, (audio.currentTime || 0) + 5);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, (audio.currentTime || 0) - 5);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = Math.max(0, d - 0.05);
+    if (next == null) return;
+    e.preventDefault();
+    audio.currentTime = next;
+    progress();
+  });
 }
 
 async function beat() {
@@ -1230,7 +1355,7 @@ async function loadSongDetails(t) {
   const det = $("#song-details"), body = $("#song-details-body");
   if (!det || !body) return;
   det.open = false;
-  if (!t) { det.hidden = true; body.innerHTML = ""; return; }
+  if (!t || document.documentElement.dataset.ui === "tv") { det.hidden = true; if (!t) body.innerHTML = ""; return; }
   det.hidden = false;
   const id = t.id;
   const token = ++detailsToken;
@@ -1544,6 +1669,7 @@ function render() {
     $("#dl-flac").href = "/api/tracks/" + t.id + "/download?format=flac";
   } else {
     const det = $("#song-details"); if (det) { det.hidden = true; det.open = false; }
+    WAVE.id = null; WAVE.peaks = null; drawWave();
     setTitle(S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
@@ -1654,7 +1780,7 @@ async function refresh() {
     if (S.loadedSettings) { S.settings.mood_read = data.settings.mood_read; S.settings.mood_reason = data.settings.mood_reason; }
     if (!S.loadedSettings) {
       S.settings = data.settings; S.loadedSettings = true;
-      if (!S.track && data.current) { S.track = data.current; audio.src = data.current[S.settings.format] || data.current.mp3; setHue(data.current.hue); mediaSession(data.current); loadSongDetails(data.current); if (S.tab === "lyrics") loadLyrics(); }
+      if (!S.track && data.current) { S.track = data.current; audio.src = data.current[S.settings.format] || data.current.mp3; setHue(data.current.hue); mediaSession(data.current); loadSongDetails(data.current); loadWave(data.current); if (S.tab === "lyrics") loadLyrics(); }
     }
     render();
   } catch (e) { console.warn(e); }
@@ -2416,7 +2542,8 @@ function init() {
   $("#like").onclick = () => rate(1);
   $("#dislike").onclick = () => rate(-1);
   $("#share").onclick = () => shareTrack(S.track);
-  $("#bar").addEventListener("click", seek);
+  bindSeek();
+  drawWave();
   $$('[data-vocals]').forEach(b => b.onclick = () => setPref({ vocals: b.dataset.vocals === "1" }));
   $$('[data-format]').forEach(b => b.onclick = () => setPref({ format: b.dataset.format }));
   $$(".tabs [data-tab]").forEach(a => a.addEventListener("click", e => {

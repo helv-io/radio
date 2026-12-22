@@ -21,7 +21,7 @@ from mutagen.id3 import ID3, TIT2, ID3NoHeaderError
 from . import filenames
 from .config import settings
 
-EXTS = (".flac", ".mp3", ".png", ".lrc")
+EXTS = (".flac", ".mp3", ".png", ".lrc", ".peaks.json")
 
 
 def _retag_title(flac_path: pathlib.Path, mp3_path: pathlib.Path, title: str, prompt_json: str | None) -> None:
