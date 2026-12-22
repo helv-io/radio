@@ -1,6 +1,9 @@
 // helv.io Radio share page: plays the one song this link points at. It knows no other route.
 (function () {
   "use strict";
+  var stop = function (e) { e.preventDefault(); };
+  ["gesturestart", "gesturechange", "gestureend"].forEach(function (ev) { document.addEventListener(ev, stop, { passive: false }); });
+  document.addEventListener("touchmove", function (e) { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
   var COLORS = { light: "#f7efe6", dark: "#1d1613" };
   var dark = matchMedia("(prefers-color-scheme: dark)");
   function pref() { var p = "system"; try { p = localStorage.getItem("radio-theme") || "system"; } catch (e) {} return ["light", "dark", "system"].indexOf(p) >= 0 ? p : "system"; }

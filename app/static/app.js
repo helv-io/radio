@@ -1,4 +1,10 @@
 // radio.helv.io player
+// iOS Safari ignores user-scalable=no for pinch gestures, so block multi-touch zoom here too.
+(() => {
+  const stop = e => { e.preventDefault(); };
+  ["gesturestart", "gesturechange", "gestureend"].forEach(ev => document.addEventListener(ev, stop, { passive: false }));
+  document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+})();
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();

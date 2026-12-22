@@ -1534,7 +1534,7 @@ def _public_station_page(st: dict):
 <section class="card"><ul class="list" id="list"></ul></section>""" if n else """
 <section class="card"><p class="empty">No songs in this station yet.</p></section>"""
     doc = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>{_html.escape(st["title"])} · helv.io Radio</title>
 <link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">

@@ -28,7 +28,8 @@
 *{box-sizing:border-box}
 /* The hidden attribute must always win, even when a class sets display (e.g. .station-banner{display:flex}). */
 [hidden]{display:none!important}
-html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased;touch-action:pan-x pan-y}
+button,a,input,textarea,select,summary,[role=button],[role=tab],[role=slider]{touch-action:manipulation}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 svg{width:22px;height:22px;fill:currentColor}
@@ -99,7 +100,7 @@ body.playing .art{transform:scale(1.04)}
 .chip[aria-pressed=true]{background:var(--coral-soft);border-color:var(--coral);color:var(--coral-ink);font-weight:600}
 .chip.ghost{background:transparent;border-style:dashed;color:var(--muted);font-size:13px;padding:5px 12px}
 .genre-custom{margin-top:10px}
-.genre-custom input{width:100%;max-width:280px;border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 16px;font-size:14px;outline:0}
+.genre-custom input{width:100%;max-width:280px;border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 16px;font-size:16px;outline:0}
 .genre-custom input:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
 .row{display:grid;grid-template-columns:auto auto 1fr;gap:22px;align-items:end}
 .row .group{margin-top:24px}
@@ -739,12 +740,12 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 
 .create-box{display:flex;flex-direction:column;gap:10px;margin-bottom:20px;padding-bottom:18px;border-bottom:1px solid var(--line)}
 .create-box label{font-size:13px;font-weight:600;color:var(--muted)}
-.create-box textarea{width:100%;resize:vertical;min-height:76px;border:1.5px solid var(--line);background:var(--field);border-radius:18px;padding:12px 14px;font:inherit;font-size:15px;color:inherit;outline:0}
+.create-box textarea{width:100%;resize:vertical;min-height:76px;border:1.5px solid var(--line);background:var(--field);border-radius:18px;padding:12px 14px;font:inherit;font-size:16px;color:inherit;outline:0}
 #single-prompt{line-height:1.45;min-height:calc(8 * 1.45em + 24px + 3px)}
 .create-box textarea:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
 .create-box textarea::placeholder{color:var(--placeholder)}
 .create-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.create-row input{flex:1 1 160px;min-width:0;border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 14px;font-size:14px;outline:0}
+.create-row input{flex:1 1 160px;min-width:0;border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 14px;font-size:16px;outline:0}
 .create-row input:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
 .char-count{font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
 

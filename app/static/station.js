@@ -1,5 +1,8 @@
 // Public read-only station page (/stations/<id> for visitors). Plays only the station's existing songs.
 (() => {
+  const stop = e => { e.preventDefault(); };
+  ["gesturestart", "gesturechange", "gestureend"].forEach(ev => document.addEventListener(ev, stop, { passive: false }));
+  document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
   const data = JSON.parse(document.getElementById("station-data").textContent);
   const audio = document.getElementById("audio");
   const $ = s => document.querySelector(s);

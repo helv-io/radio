@@ -25,7 +25,8 @@
   background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 55% 42% / .38),transparent 70%),
              radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 50% 38% / .32),transparent 70%)}
 *{box-sizing:border-box}
-html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased;touch-action:pan-x pan-y}
+button,a,input,textarea,select,[role=button],[role=slider]{touch-action:manipulation}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 svg{width:22px;height:22px;fill:currentColor}
 .glow{position:fixed;inset:0;z-index:0;pointer-events:none;
