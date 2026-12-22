@@ -35,6 +35,11 @@ try:
     raise SystemExit("subtitle without language should fail")
 except ValueError:
     pass
+try:
+    db.station_langs("en", "en")
+    raise SystemExit("same Lyrics and Subtitles language should fail")
+except ValueError as e:
+    assert "differ" in str(e).lower()
 
 # ---------- Maestro briefs: unset language is a no-op ----------
 plain = {"title": "Night Kitchen", "description": "Warm late-night songs"}
@@ -72,6 +77,11 @@ with TestClient(app) as client:
     assert bad.status_code == 400, bad.text
     bad2 = client.post("/api/stations", json={"description": "Night songs", "language": "fr"})
     assert bad2.status_code == 400, bad2.text
+    same_create = client.post("/api/stations", json={
+        "description": "Night songs", "language": "en", "subtitle": "en",
+    })
+    assert same_create.status_code == 400, same_create.text
+    assert "differ" in (same_create.json().get("detail") or "").lower()
     plain_st = client.post("/api/stations", json={"description": "Plain station"}).json()["station"]
     assert plain_st.get("language") in (None, "") and plain_st.get("subtitle") in (None, "")
     st = client.post("/api/stations", json={
@@ -97,6 +107,14 @@ with TestClient(app) as client:
     assert cleared["language"] in (None, "") and cleared["subtitle"] in (None, "")
     saved = client.patch(f"/api/stations/{st['id']}", json={"language": "it", "subtitle": "en", "title": "Cucina"}).json()["station"]
     assert saved["title"] == "Cucina" and saved["language"] == "it" and saved["subtitle"] == "en"
+    same_update = client.patch(f"/api/stations/{st['id']}", json={"language": "en", "subtitle": "en"})
+    assert same_update.status_code == 400, same_update.text
+    assert "differ" in (same_update.json().get("detail") or "").lower()
+    # changing Lyrics to the current Subtitles language is also rejected
+    collide = client.patch(f"/api/stations/{st['id']}", json={"language": "en"})
+    assert collide.status_code == 400, collide.text
+    still = client.get(f"/api/stations/{st['id']}").json()["station"]
+    assert still["language"] == "it" and still["subtitle"] == "en"
     # rename-only PATCH still works
     renamed = client.patch(f"/api/stations/{plain_st['id']}", json={"title": "Still Plain"}).json()["station"]
     assert renamed["title"] == "Still Plain" and renamed.get("language") in (None, "")
@@ -155,4 +173,6 @@ assert ">Lyrics<" in html and ">Subtitles<" in html
 assert "<select" not in html.split('id="station-form"')[1].split("</form>")[0]
 js = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.js").read_text()
 assert "FLAG_SVG" in js and "mountLangDrop" in js
+assert "exclude: () => lyrics.getValue()" in js
+assert "subs.getValue() === lang" in js
 print("station lang ui ok")

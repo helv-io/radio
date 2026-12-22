@@ -342,11 +342,14 @@ def norm_lang(v) -> str | None:
 
 
 def station_langs(language, subtitle) -> tuple[str | None, str | None]:
-    """Validate the Lyrics / Subtitles pair. Subtitles require Lyrics; both may be unset."""
+    """Validate the Lyrics / Subtitles pair. Subtitles require Lyrics; both may be unset.
+    Subtitles must use a different language from Lyrics."""
     lang = norm_lang(language)
     sub = norm_lang(subtitle)
     if sub and not lang:
         raise ValueError("Choose a Lyrics language before adding Subtitles")
+    if sub and lang and sub == lang:
+        raise ValueError("Subtitles language must differ from Lyrics language")
     return lang, sub
 
 
@@ -431,7 +434,8 @@ def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None
 def update_sub_station(user: str, sid: str, *, title: str | None = None,
                        language=..., subtitle=...) -> dict[str, Any] | None:
     """Edit a station's title and/or Lyrics / Subtitles languages. Description stays immutable.
-    Pass language/subtitle as Ellipsis to leave them unchanged. Clearing language also clears subtitle."""
+    Pass language/subtitle as Ellipsis to leave them unchanged. Clearing language also clears subtitle.
+    Subtitles must use a different language from Lyrics."""
     row = sub_station(user, sid)
     if not row:
         return None
