@@ -119,6 +119,8 @@ def song_data(t: dict, expires: float) -> dict:
     base = f"/s/{tok}"
     return {"title": t["title"], "genre": t["genre"] or "", "mood": t["mood"] or "",
             "caption": t["caption"] or "", "lyrics": t["lyrics"] or "", "instrumental": bool(t["instrumental"]),
+            "subtitles": t.get("subtitles") or "", "language": t.get("language") or None,
+            "subtitle_language": t.get("subtitle_language") or None,
             "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"] or "", "hue": t["hue"],
             "audio": base + "/audio.mp3", "cover": base + "/cover.png", "lrc": base + "/lyrics.lrc",
             "mp3": base + "/download.mp3", "flac": base + "/download.flac"}

@@ -1333,18 +1333,26 @@ async function fetchLrc(id) {
   return r.text();
 }
 
-function renderPlainLyrics(box, h, lyrics) {
+function renderPlainLyrics(box, h, lyrics, subtitles) {
   if (!lyrics) { h("p", "empty", "Instrumental, no lyrics."); return; }
   const ly = h("div", "lyrics-text");
+  const map = subtitleMap(lyrics, subtitles);
+  if (map) ly.classList.add("has-subs");
+  let idx = 0;
+  const rawLines = String(lyrics).split("\n");
   for (const block of lyrics.split(/\n\s*\n/)) {
     const p = document.createElement("p");
     for (const line of block.split("\n")) {
+      while (idx < rawLines.length && rawLines[idx] !== line && rawLines[idx].trim() === "") idx++;
       const m = line.match(/^\[(.+?)\]$/);
       const s = document.createElement(m ? "small" : "span");
       s.textContent = m ? m[1].split(" - ")[0] : line;
       p.append(s);
+      if (map && !m) appendLyricSub(p, map[idx] && !/^\[.+\]$/.test(map[idx]) ? map[idx] : "");
+      idx++;
     }
     ly.append(p);
+    while (idx < rawLines.length && rawLines[idx].trim() === "") idx++;
   }
 }
 
@@ -1364,14 +1372,23 @@ async function loadLyrics() {
   box.innerHTML = "";
   const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; box.append(e); return e; };
   const lines = parseLrc(lrcText);
+  const lyricsText = data.lyrics || "";
+  const subtitles = data.subtitles || "";
   if (lines.length) {
     S.lyricLines = lines;
     const ly = h("div", "lyrics-sync");
+    if (subtitles) ly.classList.add("has-subs");
     ly.setAttribute("aria-live", "off");
     lines.forEach((line, n) => {
       const p = document.createElement("p");
       p.dataset.i = String(n);
-      p.textContent = line.text;
+      const sub = subtitleForLine(lyricsText, subtitles, line.text);
+      if (sub) {
+        p.classList.add("has-sub");
+        const main = document.createElement("span"); main.className = "lyric-line"; main.textContent = line.text;
+        p.append(main);
+        appendLyricSub(p, sub);
+      } else p.textContent = line.text;
       if (document.documentElement.dataset.ui !== "tv") { p.tabIndex = 0; p.setAttribute("role", "button"); }
       const jump = () => { audio.currentTime = Math.max(0, line.t - 1); };
       p.onclick = () => { if (document.documentElement.dataset.ui !== "tv") jump(); };
@@ -1386,7 +1403,7 @@ async function loadLyrics() {
     S.lyricUserAt = 0;
     mountDrum(ly);
     startLyricClock();
-  } else renderPlainLyrics(box, h, data.lyrics);
+  } else renderPlainLyrics(box, h, data.lyrics, data.subtitles);
 }
 
 let detailsToken = 0;
@@ -2191,6 +2208,237 @@ async function playVibe() {
   }
 }
 
+// ---------- Station Lyrics / Subtitles language dropdowns (custom, SVG flags) ----------
+const LANGS = [
+  { id: "", name: "Any language", flag: "" },
+  { id: "en", name: "English", flag: "us" },
+  { id: "pt", name: "Portuguese", flag: "br" },
+  { id: "es", name: "Spanish", flag: "es" },
+  { id: "it", name: "Italian", flag: "it" },
+  { id: "zh", name: "Chinese", flag: "cn" },
+];
+const FLAG_SVG = {
+  us: '<svg viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" fill="#b22234"/><path fill="#fff" d="M0 2h26v2H0zm0 4h26v2H0zm0 4h26v2H0zm0 4h26v2H0z"/><rect width="11" height="10" fill="#3c3b6e"/></svg>',
+  br: '<svg viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" fill="#009c3b"/><polygon points="13,2.2 23.4,9 13,15.8 2.6,9" fill="#ffdf00"/><circle cx="13" cy="9" r="3.5" fill="#002776"/></svg>',
+  es: '<svg viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" fill="#c60b1e"/><rect y="4.5" width="26" height="9" fill="#ffc400"/></svg>',
+  it: '<svg viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" fill="#fff"/><rect width="8.67" height="18" fill="#009246"/><rect x="17.33" width="8.67" height="18" fill="#ce2b37"/></svg>',
+  cn: '<svg viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" fill="#de2910"/><polygon fill="#ffde00" points="5.2,3.1 5.9,5.2 8.1,5.2 6.3,6.5 7,8.6 5.2,7.3 3.4,8.6 4.1,6.5 2.3,5.2 4.5,5.2"/></svg>',
+};
+const CHECK_SVG = '<svg class="lang-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>';
+const CARET_SVG = '<svg class="lang-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+
+function flagBadge(code) {
+  const lang = LANGS.find(x => x.id === code);
+  const el = document.createElement("span");
+  el.className = "flag-badge" + (lang && lang.flag ? "" : " empty");
+  if (lang && lang.flag) el.innerHTML = FLAG_SVG[lang.flag];
+  return el;
+}
+
+function langName(code, emptyLabel) {
+  const hit = LANGS.find(x => x.id === (code || ""));
+  return hit && hit.id ? hit.name : (emptyLabel || "Any language");
+}
+
+function closeLangDrops(except) {
+  $$(".lang-drop.open").forEach(d => { if (d !== except) d._close && d._close(); });
+}
+
+function mountLangDrop(host, opts) {
+  if (!host) return null;
+  opts = opts || {};
+  const emptyLabel = opts.emptyLabel || "Any language";
+  host.innerHTML = "";
+  host.classList.add("lang-drop");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "lang-drop-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  if (opts.labelledBy) btn.setAttribute("aria-labelledby", opts.labelledBy);
+  if (opts.ariaLabel) btn.setAttribute("aria-label", opts.ariaLabel);
+  const list = document.createElement("ul");
+  list.className = "lang-drop-list";
+  list.hidden = true;
+  list.setAttribute("role", "listbox");
+  host.append(btn, list);
+  let value = opts.value || "";
+  let hi = 0;
+  const choices = () => LANGS.map(x => x.id === "" ? { ...x, name: emptyLabel } : x);
+
+  function paintBtn() {
+    btn.innerHTML = "";
+    btn.append(flagBadge(value));
+    const name = document.createElement("span"); name.className = "lang-name";
+    name.textContent = langName(value, emptyLabel);
+    btn.append(name);
+    btn.insertAdjacentHTML("beforeend", CARET_SVG);
+    btn.disabled = !!opts.disabled;
+  }
+  function paintList() {
+    list.innerHTML = "";
+    choices().forEach((lang, i) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "lang-opt" + (i === hi ? " hi" : "");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String((lang.id || "") === (value || "")));
+      b.dataset.value = lang.id;
+      b.append(flagBadge(lang.id));
+      const name = document.createElement("span"); name.className = "lang-name"; name.textContent = lang.name;
+      b.append(name);
+      b.insertAdjacentHTML("beforeend", CHECK_SVG);
+      b.onclick = e => { e.preventDefault(); choose(lang.id); };
+      li.append(b);
+      list.append(li);
+    });
+  }
+  function open() {
+    if (btn.disabled) return;
+    closeLangDrops(host);
+    host.classList.add("open");
+    list.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    hi = Math.max(0, choices().findIndex(x => (x.id || "") === (value || "")));
+    paintList();
+    const cur = list.querySelector('[aria-selected=true]') || list.querySelector(".lang-opt");
+    if (cur) try { cur.focus({ preventScroll: true }); } catch (e) { cur.focus(); }
+  }
+  function close(focusBtn) {
+    host.classList.remove("open");
+    list.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    if (focusBtn) btn.focus();
+  }
+  function choose(id) {
+    value = id || "";
+    paintBtn();
+    close(true);
+    if (opts.onChange) opts.onChange(value);
+  }
+  function move(dir) {
+    const items = [...list.querySelectorAll(".lang-opt")];
+    if (!items.length) return;
+    hi = dir === "down" ? (hi + 1) % items.length : (hi - 1 + items.length) % items.length;
+    items.forEach((el, i) => el.classList.toggle("hi", i === hi));
+    try { items[hi].focus({ preventScroll: true }); } catch (e) { items[hi].focus(); }
+  }
+  btn.onclick = e => { e.preventDefault(); host.classList.contains("open") ? close(true) : open(); };
+  btn.onkeydown = e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (!host.classList.contains("open")) open();
+    }
+  };
+  host.addEventListener("keydown", e => {
+    if (!host.classList.contains("open")) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); move("down"); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); move("up"); }
+    else if (e.key === "Enter" || e.key === " ") {
+      const cur = list.querySelector(".lang-opt.hi") || document.activeElement;
+      if (cur && cur.dataset) { e.preventDefault(); choose(cur.dataset.value || ""); }
+    }
+  });
+  host._close = () => close(false);
+  host._move = move;
+  host._choose = () => {
+    const cur = list.querySelector(".lang-opt.hi") || list.querySelector(".lang-opt:focus");
+    if (cur) choose(cur.dataset.value || "");
+  };
+  host._open = open;
+  host.getValue = () => value || "";
+  host.setValue = v => { value = v || ""; paintBtn(); if (host.classList.contains("open")) paintList(); };
+  host.setDisabled = d => { opts.disabled = !!d; btn.disabled = !!d; if (d) close(false); paintBtn(); };
+  paintBtn();
+  return host;
+}
+
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest || !e.target.closest(".lang-drop")) closeLangDrops();
+});
+
+function bindStationLangPair(lyricsHost, subsHost, hintEl, initial) {
+  const lyrics = mountLangDrop(lyricsHost, {
+    emptyLabel: "Any language",
+    ariaLabel: "Lyrics",
+    value: (initial && initial.language) || "",
+    onChange: () => sync(),
+  });
+  const subs = mountLangDrop(subsHost, {
+    emptyLabel: "None",
+    ariaLabel: "Subtitles",
+    value: (initial && initial.subtitle) || "",
+  });
+  function sync() {
+    const lang = lyrics.getValue();
+    if (!lang) {
+      if (subs.getValue()) subs.setValue("");
+      subs.setDisabled(true);
+      if (hintEl) hintEl.hidden = false;
+    } else {
+      subs.setDisabled(false);
+      if (hintEl) hintEl.hidden = true;
+    }
+  }
+  lyrics._sync = sync;
+  sync();
+  return { lyrics, subs, sync };
+}
+
+let createLangs = null, editLangs = null;
+
+function stationLangPayload(pair) {
+  const language = pair && pair.lyrics ? pair.lyrics.getValue() : "";
+  const subtitle = pair && pair.subs ? pair.subs.getValue() : "";
+  return { language: language || null, subtitle: language && subtitle ? subtitle : null };
+}
+
+function stationLangBadges(st) {
+  if (!st || (!st.language && !st.subtitle)) return null;
+  const wrap = document.createElement("div");
+  wrap.className = "station-langs";
+  wrap.setAttribute("aria-label", [st.language && ("Lyrics " + langName(st.language)), st.subtitle && ("Subtitles " + langName(st.subtitle))].filter(Boolean).join(", "));
+  if (st.language) wrap.append(flagBadge(st.language));
+  if (st.language && st.subtitle) {
+    const arrow = document.createElement("span"); arrow.className = "lang-arrow"; arrow.textContent = "→";
+    wrap.append(arrow);
+  }
+  if (st.subtitle) wrap.append(flagBadge(st.subtitle));
+  return wrap;
+}
+
+function subtitleMap(lyrics, subtitles) {
+  const src = String(lyrics || "").split("\n");
+  const dst = String(subtitles || "").split("\n");
+  if (!subtitles || !String(subtitles).trim()) return null;
+  const map = [];
+  for (let i = 0; i < src.length; i++) map.push((dst[i] || "").trim());
+  return map;
+}
+
+function subtitleForLine(lyrics, subtitles, text) {
+  const map = subtitleMap(lyrics, subtitles);
+  if (!map) return "";
+  const want = String(text || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const src = String(lyrics || "").split("\n");
+  for (let i = 0; i < src.length; i++) {
+    const line = src[i].trim();
+    if (!line || /^\[.+\]$/.test(line)) continue;
+    if (line.replace(/\s+/g, " ").trim().toLowerCase() === want) return map[i] && !/^\[.+\]$/.test(map[i]) ? map[i] : "";
+  }
+  return "";
+}
+
+function appendLyricSub(parent, text) {
+  if (!text) return;
+  const s = document.createElement("span");
+  s.className = "lyric-sub";
+  s.textContent = text;
+  parent.append(s);
+}
+
 // ---------- Sub-stations (immutable description <= 500 chars, editable title) ----------
 async function loadStations() {
   try {
@@ -2224,6 +2472,7 @@ function renderStations() {
     head.append(title, count);
 
     const desc = document.createElement("p"); desc.className = "station-desc"; desc.textContent = st.description;
+    const langs = stationLangBadges(st);
 
     const acts = document.createElement("div"); acts.className = "station-actions";
     const playBtn = document.createElement("button"); playBtn.type = "button"; playBtn.className = "pill primary-pill";
@@ -2231,7 +2480,7 @@ function renderStations() {
     playBtn.onclick = () => playSubStation(st);
 
     const renameBtn = document.createElement("button"); renameBtn.type = "button"; renameBtn.className = "pill";
-    renameBtn.textContent = "Rename";
+    renameBtn.textContent = "Edit";
     renameBtn.onclick = () => openRenameStation(st);
 
     const songsBtn = document.createElement("button"); songsBtn.type = "button"; songsBtn.className = "pill";
@@ -2259,7 +2508,9 @@ function renderStations() {
       await openStationSongs(tracksBox, st, songsBtn);
     };
     li._openSongs = () => { if (tracksBox.hidden) songsBtn.onclick(); };
-    li.append(head, desc, acts, tracksBox);
+    li.append(head, desc);
+    if (langs) li.append(langs);
+    li.append(acts, tracksBox);
     list.append(li);
   }
   openRouteStation();
@@ -2313,11 +2564,14 @@ async function createStation() {
   const title = (titleEl.value || "").trim();
   if (!description) { toast("Describe the station first."); descEl.focus(); return; }
   if (description.length > 500) { toast("Keep descriptions under 500 characters."); return; }
+  const langs = stationLangPayload(createLangs);
+  if (langs.subtitle && !langs.language) { toast("Choose Lyrics before adding Subtitles."); return; }
   try {
-    await api("/api/stations", { description, title: title || undefined });
+    await api("/api/stations", { description, title: title || undefined, language: langs.language, subtitle: langs.subtitle });
     descEl.value = "";
     titleEl.value = "";
     $("#station-chars").textContent = "0 / 500";
+    if (createLangs) { createLangs.lyrics.setValue(""); createLangs.subs.setValue(""); createLangs.sync(); }
     toast("Station created.");
     loadStations();
   } catch (e) {
@@ -2373,20 +2627,24 @@ async function exitSubStation() {
 function openRenameStation(st) {
   const inp = $("#station-rename-input");
   inp.value = st.title || "";
+  editLangs = bindStationLangPair($("#station-edit-lyrics"), $("#station-edit-subs"), $("#station-edit-subs-hint"), st);
   openModal("station-rename", {
-    title: "Rename station",
+    title: "Edit station",
     cancel: "Cancel",
     go: "Save",
     onYes: async () => {
       const nextTitle = inp.value.trim();
       if (!nextTitle) return;
+      const langs = stationLangPayload(editLangs);
       try {
-        const { data } = await api("/api/stations/" + encodeURIComponent(st.id), { title: nextTitle }, "PATCH");
+        const { data } = await api("/api/stations/" + encodeURIComponent(st.id), {
+          title: nextTitle, language: langs.language, subtitle: langs.subtitle,
+        }, "PATCH");
         if (S.activeStation && S.activeStation.id === st.id) S.activeStation = data.station;
-        toast("Station renamed.");
+        toast("Station saved.");
         loadStations();
         render();
-      } catch { toast("Couldn't rename station."); }
+      } catch { toast("Couldn't save station."); }
     },
   });
   setTimeout(() => { inp.focus(); inp.select(); }, 30);
@@ -2617,6 +2875,7 @@ function init() {
     };
   }
   if ($("#station-form")) $("#station-form").onsubmit = e => { e.preventDefault(); createStation(); };
+  createLangs = bindStationLangPair($("#station-lyrics"), $("#station-subs"), $("#station-subs-hint"));
   if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
     $("#station-chars").textContent = $("#station-desc").value.length + " / 500";
   });
@@ -2663,7 +2922,7 @@ function init() {
   document.addEventListener("keydown", e => {
     if (sheet.open) {
       if (e.key === "Escape") { e.preventDefault(); modalConfirmed = false; sheet.close(); return; }
-      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, .invite-new button, a.signout");
+      const typing = e.target.closest && e.target.closest("input, textarea, .tickets button, #ticket-new, .invite-new button, a.signout, .lang-drop");
       // Enter confirms, unless the keyboard or a TV remote is on another control (a chip, Keep it): then it presses that.
       const ctl = e.target.closest && e.target.closest("button, a, select, summary, [role=button]");
       let keyed = false;

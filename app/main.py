@@ -92,7 +92,9 @@ def track_json(t: dict | None, source: str = "fresh") -> dict | None:
             "node": node_label(t["node"]), "composer": node_text(t["composer"]), "gen_seconds": t["gen_seconds"], "hue": t["hue"],
             "rating": t["rating"], "plays": t["plays"], "created": t["created"], "source": source,
         "station_id": t.get("station_id"), "is_single": bool(t.get("is_single")),
-            "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac"}
+            "cover": cover_url(t), "mp3": f"/media/{t['id']}.mp3", "flac": f"/media/{t['id']}.flac",
+            "subtitles": t.get("subtitles") or "", "language": t.get("language") or None,
+            "subtitle_language": t.get("subtitle_language") or None}
 
 
 def cover_url(t: dict) -> str:
@@ -124,7 +126,7 @@ def state(request: Request):
     if st.active_station_id and not active_sub:
         # Keep the listener tuned: a missing lookup must not drop playback back onto Vibe.
         active_sub = {"id": st.active_station_id, "user": user, "title": "Station",
-                      "description": "", "created": 0, "track_count": 0}
+                      "description": "", "language": None, "subtitle": None, "created": 0, "track_count": 0}
     return {
         "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
         "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
@@ -377,10 +379,14 @@ def vibe_play(b: VibePlay | None, request: Request):
 class StationCreate(BaseModel):
     description: str
     title: str | None = None
+    language: str | None = None
+    subtitle: str | None = None
 
 
 class StationRename(BaseModel):
-    title: str
+    title: str | None = None
+    language: str | None = None
+    subtitle: str | None = None
 
 
 class StationPlay(BaseModel):
@@ -398,7 +404,7 @@ def list_stations(request: Request):
 def create_station(b: StationCreate, request: Request):
     user = user_of(request)
     try:
-        row = db.create_sub_station(user, b.description, b.title)
+        row = db.create_sub_station(user, b.description, b.title, b.language, b.subtitle)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "station": row}
@@ -407,8 +413,16 @@ def create_station(b: StationCreate, request: Request):
 @app.patch("/api/stations/{sid}")
 def rename_station(sid: str, b: StationRename, request: Request):
     user = user_of(request)
+    fields = b.model_fields_set
+    if "title" not in fields and "language" not in fields and "subtitle" not in fields:
+        raise HTTPException(400, "Nothing to update")
     try:
-        row = db.rename_sub_station(user, sid, b.title)
+        row = db.update_sub_station(
+            user, sid,
+            title=b.title if "title" in fields else None,
+            language=b.language if "language" in fields else ...,
+            subtitle=b.subtitle if "subtitle" in fields else ...,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
     if not row:
@@ -878,7 +892,9 @@ def job_public(j: dict) -> dict:
         "title": j.get("title") or "", "node": node_label(j.get("node") or ""), "stage": j.get("stage") or "",
         "elapsed": round(time.time() - j.get("started", time.time())),
         "genre": j.get("genre") or "", "mood": j.get("mood") or "", "prompt": j.get("prompt") or "",
-        "lyrics": j.get("lyrics") or "", "vocals": vocals, "bpm": j.get("bpm") or None,
+        "lyrics": j.get("lyrics") or "", "subtitles": j.get("subtitles") or "",
+        "language": j.get("language") or None, "subtitle_language": j.get("subtitle_language") or None,
+        "vocals": vocals, "bpm": j.get("bpm") or None,
         "key": j.get("key") or "", "seed": j.get("seed"), "composer": node_text(j.get("composer") or ""),
         "wishes": {
             "genres": list(w.get("genres") or []), "mood": w.get("mood") or "",
@@ -969,6 +985,9 @@ def tags(tid: str, request: Request, format: str = "mp3"):
     tags["prompt"] = display_prompt(tags.get("prompt") or "")
     if isinstance(tags.get("composer"), str):
         tags["composer"] = node_text(tags["composer"])
+    tags["subtitles"] = t.get("subtitles") or ""
+    tags["language"] = t.get("language") or None
+    tags["subtitle_language"] = t.get("subtitle_language") or None
     return tags
 
 
@@ -1440,7 +1459,8 @@ SPA_PATHS = ("/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "
 
 
 def _public_station(sid: str) -> dict | None:
-    return db.one("SELECT id, user, title, description, created FROM sub_stations WHERE id=?", sid)
+    return db._station_row(db.one(
+        "SELECT id, user, title, description, language, subtitle, created FROM sub_stations WHERE id=?", sid))
 
 
 def _public_station_tracks(st: dict) -> list[dict]:
@@ -1487,6 +1507,8 @@ def _public_station_page(st: dict):
         tracks.append({
             "id": t["id"], "title": t["title"], "genre": t.get("genre") or "", "mood": t.get("mood") or "",
             "seconds": t.get("seconds") or 0, "lyrics": t.get("lyrics") or "",
+            "subtitles": t.get("subtitles") or "", "language": t.get("language") or None,
+            "subtitle_language": t.get("subtitle_language") or None,
             "mp3": f"{base}/media/{t['id']}.mp3", "cover": f"{base}/media/{t['id']}.png",
         })
     blob = _json.dumps({"id": st["id"], "title": st["title"], "tracks": tracks}, ensure_ascii=False).replace("<", "\\u003c")
@@ -1537,9 +1559,13 @@ def public_station_data(station_id: str):
     items = [{
         "id": t["id"], "title": t["title"], "genre": t.get("genre") or "", "mood": t.get("mood") or "",
         "seconds": t.get("seconds") or 0, "lyrics": t.get("lyrics") or "",
+        "subtitles": t.get("subtitles") or "", "language": t.get("language") or None,
+        "subtitle_language": t.get("subtitle_language") or None,
         "mp3": f"{base}/media/{t['id']}.mp3", "cover": f"{base}/media/{t['id']}.png",
     } for t in _public_station_tracks(st)]
-    return JSONResponse({"id": st["id"], "title": st["title"], "description": st["description"], "tracks": items},
+    return JSONResponse({"id": st["id"], "title": st["title"], "description": st["description"],
+                         "language": st.get("language") or None, "subtitle": st.get("subtitle") or None,
+                         "tracks": items},
                         headers={"Cache-Control": "no-store"})
 
 

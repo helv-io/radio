@@ -1356,6 +1356,29 @@ def fallback(s: dict, n: int, *, user: str | None = None, rng: random.Random | N
     return out
 
 
+def language_write_name(code: str | None) -> str:
+    return db.LANG_WRITE.get(code or "", "")
+
+
+def station_language_lines(station: dict) -> list[str]:
+    """Extra brief lines when a station pins Lyrics to a language. Empty when language is unset."""
+    lang = (station.get("language") or "").strip().lower()
+    name = language_write_name(lang)
+    if not name:
+        return []
+    lines = [
+        f"Lyrics language: write EVERY song title and ALL sung lyrics in {name}. "
+        "Do not write the title or the lyrics in any other language.",
+        "Keep the required bracketed [Section] markers (for example [Verse 1], [Pre-Chorus], [Chorus], "
+        "[Bridge], [Outro]) in English, each on its own line, with exactly one blank line between sections.",
+    ]
+    if lang == "zh":
+        lines.append("Write titles in Simplified Chinese characters. Do not force English Title Case on Chinese titles.")
+    elif lang != "en":
+        lines.append(f"Write titles in {name}, in natural title style for that language.")
+    return lines
+
+
 def sub_station_messages(station: dict, n: int, *, recent_titles: list[str] | None = None) -> list[dict]:
     """Compose n songs strictly for an immutable text-only sub-station (never uses main Vibe preferences)."""
     desc = " ".join((station.get("description") or "").split())[:500]
@@ -1366,6 +1389,7 @@ def sub_station_messages(station: dict, n: int, *, recent_titles: list[str] | No
     ]
     if recent_titles:
         lines.append("Recent titles on this station (do NOT reuse or echo these): " + "; ".join(recent_titles[:15]) + ".")
+    lines.extend(station_language_lines(station))
     lines.append(
         f"\nPlan the next {n} distinct songs for this station. Stay 100% faithful to the station brief, "
         "while varying tempo, arrangement, hooks, and lyrics across tracks."
@@ -1374,6 +1398,80 @@ def sub_station_messages(station: dict, n: int, *, recent_titles: list[str] | No
         {"role": "system", "content": system_prompt()},
         {"role": "user", "content": "\n".join(lines)},
     ]
+
+
+def subtitle_messages(lyrics: str, source: str | None, target: str) -> list[dict]:
+    """A dedicated translation brief: line-by-line subtitles aligned 1-to-1 with the lyrics."""
+    src = language_write_name(source) or "the lyrics language"
+    dst = language_write_name(target) or target
+    user = (
+        f"Translate these song lyrics from {src} into {dst}, line by line.\n"
+        "Keep every line in the same order. Keep every blank line. Keep every bracketed [Section] tag "
+        "exactly as written, on its own line. Translate only the sung lines. Do not add, drop, merge or split lines.\n"
+        "Reply with JSON only: {\"subtitles\": str} where subtitles is the translated lyrics with the same line breaks.\n\n"
+        f"Lyrics:\n{lyrics}"
+    )
+    return [
+        {"role": "system", "content": "You translate song lyrics line by line. Reply with JSON only."},
+        {"role": "user", "content": user},
+    ]
+
+
+def _lyric_lines(text: str) -> list[str]:
+    return (text or "").replace("\r\n", "\n").replace("\\n", "\n").split("\n")
+
+
+def align_subtitles(lyrics: str, translated) -> str:
+    """Force a translation onto the lyrics' exact line structure. Never raises; returns '' if unusable."""
+    try:
+        src = _lyric_lines(lyrics)
+        if isinstance(translated, dict):
+            translated = translated.get("subtitles") or translated.get("lyrics") or translated.get("translation") or ""
+        if isinstance(translated, (list, tuple)):
+            translated = "\n".join(str(x) for x in translated)
+        raw = lyrics_text(translated) if not isinstance(translated, str) else translated
+        raw = (raw or "").replace("\r\n", "\n").replace("\\n", "\n")
+        dst = raw.split("\n")
+        if not any(ln.strip() for ln in dst):
+            return ""
+        # Same line count: keep tags from the source, take sung lines from the translation.
+        if len(dst) == len(src):
+            out = []
+            for a, b in zip(src, dst):
+                if not a.strip():
+                    out.append("")
+                elif is_tag(a):
+                    out.append(a)
+                else:
+                    out.append(b.strip() or a)
+            return "\n".join(out)
+        # Otherwise walk sung lines in order and rebuild the source structure.
+        sung = [ln.strip() for ln in dst if ln.strip() and not is_tag(ln)]
+        i = 0
+        out = []
+        for a in src:
+            if not a.strip():
+                out.append("")
+            elif is_tag(a):
+                out.append(a)
+            else:
+                out.append(sung[i] if i < len(sung) else a)
+                i += 1
+        if not any(ln.strip() and not is_tag(ln) for ln in out):
+            return ""
+        return "\n".join(out)
+    except Exception:
+        log.warning("subtitle alignment failed", exc_info=True)
+        return ""
+
+
+def parse_subtitles(content: str, lyrics: str) -> str:
+    """Read a translation reply and align it to the lyrics. Never raises."""
+    try:
+        data = loads_lenient(content)
+    except Exception:
+        data = content
+    return align_subtitles(lyrics, data)
 
 
 def sub_station_fallback(station: dict, n: int) -> list[dict]:
