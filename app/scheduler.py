@@ -152,12 +152,24 @@ class Cluster:
         st = self.stations.get(user)
         if not st:
             st = self.stations[user] = Station(user)
-            # tracks generated but never played survive a restart as the start of the queue
-            for r in db.q("""SELECT id FROM tracks WHERE user=? AND plays=0 AND rating>=0
-                             AND is_single=0 AND station_id IS NULL
-                             ORDER BY created DESC LIMIT 2""", user)[::-1]:
-                st.upcoming.append(r["id"])
+            saved = db.active_station_id(user)
+            if saved and db.sub_station(user, saved):
+                # Stay on the named station across a restart or reconnect. Never seed Vibe tracks here.
+                st.active_station_id = saved
+            else:
+                if saved:
+                    db.set_active_station_id(user, None)
+                # tracks generated but never played survive a restart as the start of the queue
+                for r in db.q("""SELECT id FROM tracks WHERE user=? AND plays=0 AND rating>=0
+                                 AND is_single=0 AND station_id IS NULL
+                                 ORDER BY created DESC LIMIT 2""", user)[::-1]:
+                    st.upcoming.append(r["id"])
         return st
+
+    def tune(self, st: Station, sid: str | None):
+        """Set the listener's live station (None = main Vibe) and remember it across restarts."""
+        st.active_station_id = sid
+        db.set_active_station_id(st.user, sid)
 
     def retune(self, st: Station):
         """Taste changed (genre, vocals, steer, dislike): drop what was planned for the old taste."""
@@ -169,8 +181,9 @@ class Cluster:
 
     def play_vibe(self, st: Station):
         """Play from Vibe: clear old queue, hold playback cleanly (no decoy), craft a fresh song."""
-        st.active_station_id = None
+        self.tune(st, None)
         st.wait_fresh = True
+        st.peeked = None
         st.current = None
         st.playing = True
         st.last_seen = time.time()
@@ -179,9 +192,10 @@ class Cluster:
     def play_sub_station(self, st: Station, sid: str, *, fresh: bool = False):
         """Switch playback to a predictable, immutable sub-station."""
         switched = st.active_station_id != sid
-        st.active_station_id = sid
+        self.tune(st, sid)
         st.playing = True
         st.last_seen = time.time()
+        st.peeked = None
         if switched or fresh:
             st.epoch += 1
             st.prompts.clear()
@@ -249,7 +263,12 @@ class Cluster:
                         st = self.station(meta["user"])
                         spec = meta["spec"]
                         guard_lyrics(spec)
-                        spec["epoch"] = st.epoch
+                        # Queue the orphan only when it belongs to whatever the listener is tuned to now.
+                        # A Vibe song finished across a restart must not land on a named station, and vice versa.
+                        if spec.get("is_single") or spec.get("station_id") != st.active_station_id:
+                            spec["epoch"] = -1
+                        else:
+                            spec["epoch"] = st.epoch
                         res = rec["result"]
                         raw, cover, lrc = await self.collect(node, spec, res)
                         cover = await self.paint(spec) if (tuning.get("art") and not cover) else cover
@@ -616,7 +635,8 @@ class Cluster:
                     sp["messages_user"] = sub["description"]
                 st.prompts.extend(specs[1:])
                 return specs[0]
-            st.active_station_id = None
+            # The named station is gone from the lookup, but playback must not silently fall back to Vibe.
+            raise RuntimeError("That station is unavailable right now.")
         s = db.user_settings(st.user)
         specs = []
         sem = await self.semantic(st.user, s) if comp else None
@@ -920,7 +940,8 @@ class Cluster:
               t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
               t["seed"], t["hue"], t["created"], spec.get("station_id"), int(bool(spec.get("is_single"))))
         node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
-        if spec["epoch"] == st.epoch:
+        if (spec["epoch"] == st.epoch and not spec.get("is_single")
+                and spec.get("station_id") == st.active_station_id):
             st.upcoming.append(tid)
         log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen%s%s%s)", tid, title, st.user, node.name,
                  t["seconds"] or 0, t["gen_seconds"] or 0, ", synced" if lrc_text else "",
@@ -1014,7 +1035,12 @@ class Cluster:
         else:
             lib = db.q("""SELECT * FROM tracks WHERE user=? AND station_id IS NULL AND is_single=0 AND rating>=0
                           ORDER BY rating DESC, plays ASC, created DESC LIMIT 40""", st.user)
-        return [t for t in lib if t["id"] not in recent] or [t for t in lib if t["id"] != st.current]
+        unused = [t for t in lib if t["id"] not in recent]
+        if unused:
+            return unused
+        others = [t for t in lib if t["id"] != st.current]
+        # A station with one playable song (or every song just heard) repeats rather than stalling or leaving.
+        return others or lib
 
     def _held_replay(self, st: Station) -> dict | None:
         """The replay a peek picked ahead of time, while it is still one /api/next could pick now."""

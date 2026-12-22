@@ -36,6 +36,40 @@ function setHue(h) {
 }
 
 // ---------- playback ----------
+function onActiveStation(t) {
+  // The server is the source of truth until the UI knows which station is tuned.
+  if (!S.activeStation) return true;
+  return !!(t && t.station_id === S.activeStation.id);
+}
+
+async function stayOnStation() {
+  if (!S.activeStation) return false;
+  const sid = S.activeStation.id;
+  try {
+    const { status, data } = await api("/api/stations/" + encodeURIComponent(sid) + "/play", {});
+    S.activeStation = data.station || S.activeStation;
+    if (status === 202 || data.waiting) {
+      S.waiting = true;
+      S.waitFresh = true;
+      render();
+      clearTimeout(next.t);
+      next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+      return true;
+    }
+    if (data.track && onActiveStation(data.track)) {
+      S.waiting = false;
+      S.waitFresh = false;
+      load(data.track);
+      return true;
+    }
+  } catch (e) { /* keep waiting on this station rather than jumping to Vibe */ }
+  S.waiting = true;
+  render();
+  clearTimeout(next.t);
+  next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+  return true;
+}
+
 async function next(reason) {
   if (S.track && reason === "skip") api("/api/skip", { track_id: S.track.id, position: audio.currentTime }).catch(() => {});
   const { status, data } = await api("/api/next", {});
@@ -45,6 +79,10 @@ async function next(reason) {
     render();
     clearTimeout(next.t);
     next.t = setTimeout(() => S.waiting && S.started && next(), 4000);
+    return;
+  }
+  if (!onActiveStation(data)) {
+    await stayOnStation();
     return;
   }
   S.waiting = false;
@@ -217,7 +255,8 @@ function maybePreload() {
 
 async function peekNext() {
   const { data } = await api("/api/peek");
-  return data && data.id && (!S.track || data.id !== S.track.id) ? data : null;
+  if (!(data && data.id && (!S.track || data.id !== S.track.id))) return null;
+  return onActiveStation(data) ? data : null;
 }
 
 async function recheckPreload(gen, cur) {
@@ -2308,6 +2347,7 @@ async function playSubStation(st) {
       S.waiting = false;
       S.waitFresh = false;
       navigate("lyrics");
+      resetPreload();
       load(data.track);
     }
     renderStations();

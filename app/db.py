@@ -144,6 +144,9 @@ def conn() -> sqlite3.Connection:
             _conn.execute("ALTER TABLE tracks ADD COLUMN station_id TEXT DEFAULT NULL")
         if "is_single" not in cols:
             _conn.execute("ALTER TABLE tracks ADD COLUMN is_single INTEGER NOT NULL DEFAULT 0")
+        ucols = {r["name"] for r in _conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "active_station_id" not in ucols:
+            _conn.execute("ALTER TABLE users ADD COLUMN active_station_id TEXT DEFAULT NULL")
         _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS tracks_user_filename ON tracks(user, filename) WHERE filename <> ''")
         _conn.execute("CREATE INDEX IF NOT EXISTS tracks_station ON tracks(user, station_id, is_single, created)")
     return _conn
@@ -343,6 +346,17 @@ def create_sub_station(user: str, description: str, title: str | None = None) ->
     ex("INSERT INTO sub_stations(id, user, title, description, created) VALUES(?,?,?,?,?)",
        sid, user, t, desc, time.time())
     return sub_station(user, sid)  # type: ignore[return-value]
+
+
+def active_station_id(user: str) -> str | None:
+    u = one("SELECT active_station_id FROM users WHERE name=?", user)
+    sid = (u or {}).get("active_station_id")
+    return sid or None
+
+
+def set_active_station_id(user: str, sid: str | None) -> None:
+    ensure_user(user)
+    ex("UPDATE users SET active_station_id=? WHERE name=?", sid, user)
 
 
 def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None:

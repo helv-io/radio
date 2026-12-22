@@ -562,14 +562,19 @@ html[data-ui=tv] .tv-rail{display:flex;flex-direction:column;gap:6px;min-height:
 .tv-brand b{font-family:"Fraunces",serif;font-size:26px;font-weight:600;letter-spacing:-.01em}
 .tv-brand small{font-size:15px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tv-item{display:flex;align-items:center;justify-content:flex-start;gap:14px;width:100%;border:0;background:transparent;color:var(--muted);border-radius:18px;
-  padding:12px 16px;font-size:20px;font-weight:600;text-align:left;transition:background .15s,color .15s,transform .15s}
+  padding:12px 16px;font-size:20px;font-weight:600;text-align:left;transition:background .15s,color .15s,transform .15s,width .28s cubic-bezier(.2,.8,.2,1),gap .28s cubic-bezier(.2,.8,.2,1)}
 .tv-item svg{width:26px;height:26px;flex:none;fill:currentColor}
 .tv-item span{display:flex;flex-direction:column;line-height:1.2;min-width:0;overflow:hidden;white-space:nowrap;transition:opacity .2s ease}
 .tv-item em{font-style:normal;font-weight:500;font-size:15px;color:var(--muted)}
 .tv-item[aria-current=page]{color:var(--ink);background:var(--surface);box-shadow:var(--sel-shadow)}
-/* Collapse only hides labels. Logo, icons, padding, gaps and item heights stay put so nothing shifts. */
+/* Collapse hides labels and shrinks each item to a pill around its icon. Logo, icons, left padding and item
+   heights stay put so nothing shifts: the icon keeps the same (x, y) while the pill grows rightward on expand. */
 html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-brand span,
 html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item span{opacity:0;pointer-events:none}
+html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item{
+  width:58px;gap:0;overflow:hidden}
+html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item span{
+  width:0;min-width:0;overflow:hidden}
 html[data-ui=tv] .tv-rail:focus-within,html[data-ui=tv] .tv-rail:hover{overflow:visible}
 .tv-rail-end{margin-top:auto;display:flex;flex-direction:column;gap:4px}
 html[data-ui=tv] .player{position:static;height:100%;min-height:0;padding:24px 24px 20px;gap:16px;overflow:hidden}
