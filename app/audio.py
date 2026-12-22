@@ -1,6 +1,7 @@
 """Turn a raw ACE FLAC into a finished, fully tagged FLAC + MP3 pair with cover art."""
 from __future__ import annotations
 
+import array
 import colorsys
 import io
 import json
@@ -9,6 +10,7 @@ import pathlib
 import random
 import re
 import subprocess
+import threading
 import time
 
 from mutagen.flac import FLAC, Picture
@@ -89,6 +91,76 @@ def lrc_path(user: str, tid: str, filename: str | None = None) -> pathlib.Path:
     return settings.data / "tracks" / safe(user) / f"{stem}.lrc"
 
 
+PEAKS_N = 96
+_peaks_locks: dict[str, threading.Lock] = {}
+_peaks_guard = threading.Lock()
+
+
+def peaks_path(user: str, tid: str, filename: str | None = None) -> pathlib.Path:
+    """Compact waveform sidecar: a JSON array of peak amplitudes, one per slice of the song."""
+    stem = _resolve_stem(tid, filename)
+    return settings.data / "tracks" / safe(user) / f"{stem}.peaks.json"
+
+
+def waveform_peaks(src: pathlib.Path, n: int = PEAKS_N) -> list[float]:
+    """Peak envelope of an audio file, n values in 0..1. Decoded once with ffmpeg, never in the player."""
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(src), "-ac", "1", "-ar", "8000", "-f", "f32le", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    samples = array.array("f")
+    samples.frombytes(raw[: len(raw) - (len(raw) % 4)])
+    if not samples:
+        return [0.0] * n
+    bucket = max(1, len(samples) // n)
+    peaks: list[float] = []
+    for i in range(n):
+        chunk = samples[i * bucket:(i + 1) * bucket] or samples[-1:]
+        peaks.append(min(1.0, max(abs(x) for x in chunk)))
+    top = max(peaks) or 1.0
+    return [round(p / top, 4) for p in peaks]
+
+
+def write_peaks(user: str, tid: str, filename: str | None, src: pathlib.Path) -> list[float]:
+    peaks = waveform_peaks(src)
+    path = peaks_path(user, tid, filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".peaks.tmp")
+    tmp.write_text(json.dumps(peaks), encoding="utf-8")
+    tmp.replace(path)
+    return peaks
+
+
+def ensure_peaks(user: str, tid: str, filename: str | None = None) -> list[float]:
+    """Return cached peaks, computing them from the FLAC the first time an older song is asked for."""
+    path = peaks_path(user, tid, filename)
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list) and data:
+                return [float(x) for x in data]
+        except (OSError, ValueError, TypeError):
+            pass
+    key = f"{user}/{tid}"
+    with _peaks_guard:
+        lock = _peaks_locks.setdefault(key, threading.Lock())
+    with lock:
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, list) and data:
+                    return [float(x) for x in data]
+            except (OSError, ValueError, TypeError):
+                pass
+        flac = track_paths(user, tid, filename)["flac"]
+        if not flac.is_file():
+            return []
+        try:
+            return write_peaks(user, tid, filename, flac)
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            return []
+
+
 _LRC_STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:\.\d{1,3})?)\]")
 _LRC_OFFSET = re.compile(r"^\[offset:([+-]?\d+)\]\s*$", re.I)
 
@@ -155,6 +227,10 @@ def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str |
         side.write_text(synced, encoding="utf-8")
     tag(p, t, cover, synced)
     verify(p, t, synced)
+    try:
+        write_peaks(t["user"], t["id"], stem, p["flac"])
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        pass   # waveform is decorative; a missing sidecar is filled in on first play
     return p
 
 
