@@ -146,9 +146,6 @@ Every song gets its own painted cover, made locally, no cloud:
 3. The orchestrator upscales it to 1000 px and embeds it in the FLAC and MP3 (front cover) with `COVER_PROMPT` /
    `COVER_ENGINE` tags, writes `{id}.png`, and records the idea, prompt, seed, engine and worker under `art` in the
    track's prompt JSON. Cover URLs carry the file's mtime (`/media/{id}~{mtime}.png`), so a repainted cover is never stale.
-4. A compact waveform (96 peak values) is written beside the song as `{stem}.peaks.json`. The player draws it over the
-   lower part of the cover: translucent bars so the artwork stays readable, coral for the played slice. Peaks are
-   computed once with ffmpeg on the server; the browser never decodes the audio for this overlay.
 
 Art is best effort: no worker, an error, or `RADIO_ART=0` on the orchestrator means the procedural gradient cover.
 
