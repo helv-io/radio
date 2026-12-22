@@ -122,7 +122,9 @@ def state(request: Request):
     lib = db.one("SELECT COUNT(*) n FROM tracks WHERE user=? AND is_single=0 AND station_id IS NULL", user)["n"]
     active_sub = db.sub_station(user, st.active_station_id) if st.active_station_id else None
     if st.active_station_id and not active_sub:
-        st.active_station_id = None
+        # Keep the listener tuned: a missing lookup must not drop playback back onto Vibe.
+        active_sub = {"id": st.active_station_id, "user": user, "title": "Station",
+                      "description": "", "created": 0, "track_count": 0}
     return {
         "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
         "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
@@ -457,8 +459,9 @@ def exit_station(request: Request):
     c = cl()
     st = c.station(user)
     if st.active_station_id is not None:
-        st.active_station_id = None
+        c.tune(st, None)
         st.wait_fresh = False
+        st.peeked = None
         st.epoch += 1
         st.prompts.clear()
         st.upcoming.clear()
@@ -484,8 +487,9 @@ def delete_station(sid: str, request: Request, mode: str = Query(...)):
         db.ex("UPDATE tracks SET station_id=NULL WHERE user=? AND station_id=? AND is_single=0", user, sid)
     db.ex("DELETE FROM sub_stations WHERE user=? AND id=?", user, sid)
     if st.active_station_id == sid:
-        st.active_station_id = None
+        cl().tune(st, None)
         st.wait_fresh = False
+        st.peeked = None
         st.epoch += 1
         st.prompts.clear()
         st.upcoming.clear()
