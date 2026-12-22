@@ -45,7 +45,8 @@ centred fade.
 TVs get a 10-foot layout driven by the remote: a menu rail (Now Playing, Stations, Vibe, Library, Theme,
 Desktop view, Log out), the player, and the open panel side by side, with large type, safe-area margins and one clear focus ring.
 The rail collapses to icons when it is not focused, and the player card keeps its width; the lyrics/content card
-takes the freed space. Focusing or hovering any menu item expands the whole rail. Song details stay on desktop and
+takes the freed space. Focusing or hovering any menu item expands the whole rail. The Radio logo and every rail
+icon stay at the same position in both collapsed and expanded states. Song details stay on desktop and
 mobile and are omitted on TV.
 
 - **Who gets it**: decided before first paint in `index.html`. A saved choice wins (`localStorage` `radio-ui` =

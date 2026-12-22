@@ -52,13 +52,14 @@ svg{width:22px;height:22px;fill:currentColor}
 @keyframes pulse{50%{opacity:.35}}
 
 .player{background:var(--surface);border-radius:32px;box-shadow:var(--shadow);padding:var(--s6);display:flex;flex-direction:column;gap:var(--s5);position:sticky;top:20px}
+.now-head{min-width:0}
 .art-wrap{position:relative;aspect-ratio:1;width:100%;max-width:min(100%,46vh);margin:0 auto;border-radius:24px;overflow:hidden;background:var(--soft)}
 .art{width:100%;height:100%;object-fit:cover;display:block;transition:transform 8s ease}
 body.playing .art{transform:scale(1.04)}
-.now h1{font-family:"Fraunces",serif;font-weight:600;font-size:36px;line-height:1.12;letter-spacing:-.02em;margin:0}
+.now-head h1{font-family:"Fraunces",serif;font-weight:600;font-size:36px;line-height:1.12;letter-spacing:-.02em;margin:0}
 .artist{margin:6px 0 0;font-weight:600;color:var(--ink);opacity:.8}
 .artist:empty{display:none}
-.meta{margin:6px 0 0;color:var(--muted);font-size:14px}
+.meta{margin:0;color:var(--muted);font-size:14px}
 .bar{position:relative;height:40px;border-radius:8px;background:transparent;margin:18px 0 6px;cursor:pointer;touch-action:none}
 .bar::before{content:"";position:absolute;inset:-8px 0}
 .bar canvas{display:block;width:100%;height:100%}
@@ -156,7 +157,7 @@ pre{background:var(--soft);border-radius:14px;padding:14px;font-size:12px;overfl
   :root{--page-x:24px;--page-t:16px;--page-b:32px;--pane-gap:16px}
   .app{grid-template-columns:1fr;gap:var(--pane-gap);padding:calc(var(--page-t) + var(--safe-t)) var(--page-x) calc(var(--page-b) + var(--safe-b))}
   .player{padding:var(--s5);border-radius:28px}
-  .now h1{font-size:28px}
+  .now-head h1{font-size:28px}
   .side{padding:var(--s2) var(--s5) var(--s5);border-radius:28px}
   .tabs{margin:6px -8px 16px}
   .row{grid-template-columns:1fr 1fr}
@@ -555,29 +556,28 @@ html[data-ui=tv] .app{max-width:none;width:var(--tvw,1280px);height:var(--tvh,72
   transition:grid-template-columns .28s cubic-bezier(.2,.8,.2,1)}
 html[data-ui=tv] .top{display:none}
 html[data-ui=tv] .tv-rail{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0;overflow:hidden}
-.tv-brand{display:flex;align-items:center;gap:12px;padding:6px 8px 22px;min-width:0}
+.tv-brand{display:flex;align-items:center;justify-content:flex-start;gap:12px;padding:6px 8px 22px;min-width:0}
 .tv-brand img{border-radius:11px;flex:none}
-.tv-brand span{display:flex;flex-direction:column;min-width:0;line-height:1.2;overflow:hidden;transition:opacity .2s ease,transform .28s cubic-bezier(.2,.8,.2,1)}
+.tv-brand span{display:flex;flex-direction:column;min-width:0;line-height:1.2;overflow:hidden;transition:opacity .2s ease}
 .tv-brand b{font-family:"Fraunces",serif;font-size:26px;font-weight:600;letter-spacing:-.01em}
 .tv-brand small{font-size:15px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tv-item{display:flex;align-items:center;gap:14px;width:100%;border:0;background:transparent;color:var(--muted);border-radius:18px;
-  padding:12px 16px;font-size:20px;font-weight:600;text-align:left;transition:background .15s,color .15s,transform .15s,padding .28s cubic-bezier(.2,.8,.2,1),gap .28s cubic-bezier(.2,.8,.2,1)}
+.tv-item{display:flex;align-items:center;justify-content:flex-start;gap:14px;width:100%;border:0;background:transparent;color:var(--muted);border-radius:18px;
+  padding:12px 16px;font-size:20px;font-weight:600;text-align:left;transition:background .15s,color .15s,transform .15s}
 .tv-item svg{width:26px;height:26px;flex:none;fill:currentColor}
-.tv-item span{display:flex;flex-direction:column;line-height:1.2;min-width:0;overflow:hidden;white-space:nowrap;transition:opacity .2s ease,transform .28s cubic-bezier(.2,.8,.2,1)}
+.tv-item span{display:flex;flex-direction:column;line-height:1.2;min-width:0;overflow:hidden;white-space:nowrap;transition:opacity .2s ease}
 .tv-item em{font-style:normal;font-weight:500;font-size:15px;color:var(--muted)}
 .tv-item[aria-current=page]{color:var(--ink);background:var(--surface);box-shadow:var(--sel-shadow)}
-html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-brand{justify-content:center;padding-left:0;padding-right:0;gap:0}
+/* Collapse only hides labels. Logo, icons, padding, gaps and item heights stay put so nothing shifts. */
 html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-brand span,
-html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item span{opacity:0;transform:translateX(-8px);max-width:0;pointer-events:none}
-html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item{justify-content:center;padding-left:12px;padding-right:12px;gap:0}
+html[data-ui=tv]:not([data-rail=open]):not(:has(.tv-rail:hover)):not(:has(.tv-rail:focus-within)) .tv-item span{opacity:0;pointer-events:none}
 html[data-ui=tv] .tv-rail:focus-within,html[data-ui=tv] .tv-rail:hover{overflow:visible}
 .tv-rail-end{margin-top:auto;display:flex;flex-direction:column;gap:4px}
 html[data-ui=tv] .player{position:static;height:100%;min-height:0;padding:24px 24px 20px;gap:16px;overflow:hidden}
 /* Centred with auto margins, which (unlike justify-content:center) never clip the top when space runs short. */
-html[data-ui=tv] .player>.art-wrap{margin-top:auto}
+html[data-ui=tv] .player>.now-head{margin-top:auto;flex:none}
 html[data-ui=tv] .player>.now{margin-bottom:auto}
 html[data-ui=tv] .art-wrap{flex:0 1 auto;height:232px;width:auto;max-width:100%;min-height:132px;aspect-ratio:1;align-self:center;margin-left:auto;margin-right:auto}
-html[data-ui=tv] .now h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+html[data-ui=tv] .now-head h1{font-size:30px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 html[data-ui=tv] .artist{font-size:18px}
 html[data-ui=tv] .meta{font-size:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 html[data-ui=tv] .bar{height:44px;margin:12px 0 6px;border-radius:10px}
@@ -684,11 +684,11 @@ html[data-ui=tv] .song-meta .h-tag{font-size:15px;line-height:22px;padding:2px 1
 /* Player title on one line (desktop and TV): shrink to fit, then a gentle marquee; phones keep wrapping. */
 /* One line: the box is exactly one line tall with overflow hidden, which cut descenders (g, y, p). Pad the bottom
    so they paint fully, and pull the next line up by the same amount so nothing moves. */
-.now h1.one-line{white-space:nowrap;overflow:hidden;display:block;-webkit-line-clamp:unset;height:auto;padding-bottom:.25em;margin-bottom:-.25em}
-.now h1.one-line .t-in{display:inline-block;white-space:nowrap;font-size:calc(1em * var(--t-scale,1))}
-.now h1.is-ellipsis .t-in{display:block;overflow:hidden;text-overflow:ellipsis}
-.now h1.is-marquee{text-align:left;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
-@media (prefers-reduced-motion:reduce){.now h1 .t-in{animation:none!important;transform:none!important}}
+.now-head h1.one-line{white-space:nowrap;overflow:hidden;display:block;-webkit-line-clamp:unset;height:auto;padding-bottom:.25em;margin-bottom:-.25em}
+.now-head h1.one-line .t-in{display:inline-block;white-space:nowrap;font-size:calc(1em * var(--t-scale,1))}
+.now-head h1.is-ellipsis .t-in{display:block;overflow:hidden;text-overflow:ellipsis}
+.now-head h1.is-marquee{text-align:left;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+@media (prefers-reduced-motion:reduce){.now-head h1 .t-in{animation:none!important;transform:none!important}}
 
 /* TV lyrics: no "Show the prompt", and lines are plain text, not controls. */
 html[data-ui=tv] #p-lyrics details.prompt{display:none}
@@ -772,7 +772,7 @@ details.song-details>summary{font-size:13px;color:var(--muted)}
 
 /* Desktop: the whole app fits the window height, so the page itself never scrolls. Both cards may grow to the space
    under the header and no further; long lists and panels scroll inside the side card. When the player content is
-   taller than that space (station banner, two-line title), only the album art gives up height, and it stays square.
+   taller than that space (two-line title above the cover), only the album art gives up height, and it stays square.
    Short content keeps its natural card height, so tall (QHD) windows look exactly as before. */
 @media (min-width:901px){
   html:not([data-ui=tv]),html:not([data-ui=tv]) body{height:100%;overflow:hidden}
@@ -830,8 +830,8 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
 #brand-name{min-width:0}
 .brand.tuned #brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top .who{margin-left:auto}
-/* TV: the rail brand names the tuned station; long names wrap onto more lines. Station actions (Share, Exit) are not shown on TV. */
-html[data-ui=tv] .tv-brand b{display:block;overflow-wrap:anywhere}
+/* TV: the rail brand names the tuned station on one line, so collapsing the rail never changes its height. Station actions (Share, Exit) are not shown on TV. */
+html[data-ui=tv] .tv-brand b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html[data-ui=tv] .tv-brand > span:not(.station-banner){flex:1 1 0}
 html[data-ui=tv] .tv-brand .station-banner{display:none!important}
 /* Narrow phones: while a station is tuned, the header controls tighten a little so the station name fits beside Share and Exit. */
@@ -849,10 +849,11 @@ html[data-ui=tv] .tv-brand .station-banner{display:none!important}
    Apple size classes and Material compact-height both treat this as a different layout from portrait. */
 @media (max-height:500px) and (min-width:600px){
   html:not([data-ui=tv]){--page-t:8px;--page-b:12px;--pane-gap:12px}
-  html:not([data-ui=tv]) .player{display:grid;grid-template-columns:minmax(120px,34%) minmax(0,1fr);gap:12px 20px;align-items:center;padding:12px 16px}
-  html:not([data-ui=tv]) .art-wrap{grid-row:1/-1;max-width:100%;max-height:calc(100dvh - 72px);width:auto;height:auto;justify-self:center}
-  html:not([data-ui=tv]) .now{min-width:0}
-  html:not([data-ui=tv]) .now h1{font-size:22px}
+  html:not([data-ui=tv]) .player{display:grid;grid-template-columns:minmax(120px,34%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:12px 20px;align-items:center;padding:12px 16px}
+  html:not([data-ui=tv]) .now-head{grid-column:1/-1;min-width:0}
+  html:not([data-ui=tv]) .art-wrap{grid-column:1;grid-row:2;max-width:100%;max-height:calc(100dvh - 120px);width:auto;height:auto;justify-self:center}
+  html:not([data-ui=tv]) .now{grid-column:2;grid-row:2;min-width:0}
+  html:not([data-ui=tv]) .now-head h1{font-size:22px}
   html:not([data-ui=tv]) .bar{height:34px;margin:10px 0 6px}
   html:not([data-ui=tv]) .transport{margin-top:4px}
   html:not([data-ui=tv]) .play{width:56px;height:56px}
