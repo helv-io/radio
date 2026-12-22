@@ -88,7 +88,6 @@ function load(t, opt) {
   mediaSession(t);
   cacheTrack(t);
   loadSongDetails(t);
-  loadWave(t);
   if (S.tab === "lyrics") loadLyrics();
 }
 
@@ -298,65 +297,10 @@ function progress() {
   $("#bar").style.setProperty("--p", d ? (c / d) * 100 + "%" : "0%");
   $("#t-cur").textContent = fmt(c);
   $("#t-dur").textContent = fmt(d);
-  drawWave();
   if ("mediaSession" in navigator && d && isFinite(d)) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch {}
   }
 }
-
-// Album-art waveform: peaks come from the server (a small JSON sidecar). Drawing is a canvas paint, never an
-// AudioContext decode, so playback is untouched. Played bars take the coral accent; the rest stay translucent.
-const WAVE = { id: null, peaks: null };
-async function loadWave(t) {
-  WAVE.id = t && t.id; WAVE.peaks = null; drawWave();
-  if (!t) return;
-  try {
-    const { data } = await api("/api/tracks/" + t.id + "/peaks");
-    if (WAVE.id === t.id) { WAVE.peaks = data.peaks || []; drawWave(); }
-  } catch { /* overlay stays empty; the seek bar still shows progress */ }
-}
-function drawWave() {
-  const c = $("#wave");
-  if (!c) return;
-  const wrap = c.parentElement;
-  const w = Math.max(1, wrap.clientWidth), h = Math.max(1, Math.round(wrap.clientHeight * (document.documentElement.dataset.ui === "tv" ? 0.38 : 0.34)));
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
-    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-    c.style.width = w + "px"; c.style.height = h + "px";
-  }
-  const ctx = c.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const peaks = WAVE.peaks;
-  if (!peaks || !peaks.length || !S.track) return;
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, "rgba(20,12,8,0)");
-  g.addColorStop(0.45, "rgba(20,12,8,.28)");
-  g.addColorStop(1, "rgba(20,12,8,.5)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  const n = peaks.length, gap = Math.max(1, w / n * 0.28), bw = Math.max(1.5, (w - gap * (n + 1)) / n);
-  const dur = audio.duration || S.track.seconds || 0, pos = dur ? (audio.currentTime || 0) / dur : 0;
-  const playedUntil = pos * n;
-  for (let i = 0; i < n; i++) {
-    const amp = Math.max(0.08, Math.min(1, peaks[i] || 0));
-    const bh = Math.max(3, amp * (h - 10));
-    const x = gap + i * (bw + gap), y = h - 6 - bh;
-    const played = i + 0.5 <= playedUntil;
-    ctx.fillStyle = played ? "rgba(232,115,90,.92)" : "rgba(255,250,245,.62)";
-    const r = Math.min(2, bw / 2);
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, r); else ctx.rect(x, y, bw, bh);
-    ctx.fill();
-  }
-}
-(() => {
-  const wrap = document.querySelector(".art-wrap");
-  if (!wrap) return;
-  if (window.ResizeObserver) new ResizeObserver(() => drawWave()).observe(wrap);
-  window.addEventListener("resize", () => drawWave());
-})();
 
 function seek(e) {
   const r = $("#bar").getBoundingClientRect();
@@ -1603,7 +1547,6 @@ function render() {
     setTitle(S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
-    WAVE.id = null; WAVE.peaks = null; drawWave();
     const meta = $("#meta"); meta.classList.remove("song-meta");
     const waitCopy = S.waitFresh
       ? "Hang tight. Takes about a minute, then plays automatically."
