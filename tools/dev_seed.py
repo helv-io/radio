@@ -20,6 +20,6 @@ for title, genre, mood, hue, cap, lyr, rating in songs:
          "instrumental": inst, "prompt": prompt, "node": "cpu", "composer": "Maestro Gpu", "seconds": 33.0,
          "gen_seconds": 41.2, "bpm": 96, "keyscale": "D major", "seed": 42, "hue": hue, "created": time.time()}
     audio.finish(raw, t)
-    db.ex("INSERT INTO tracks(id,user,title,genre,mood,caption,lyrics,instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,rating) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-          tid, user, title, genre, mood, cap, lyr, int(inst), prompt, "cpu", t["composer"], 33.0, 41.2, 96, "D major", 42, hue, t["created"], rating)
+    db.ex("INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,rating) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          tid, user, title, t["filename"], genre, mood, cap, lyr, int(inst), prompt, "cpu", t["composer"], 33.0, 41.2, 96, "D major", 42, hue, t["created"], rating)
     print("seeded", tid, title)
