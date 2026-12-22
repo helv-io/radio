@@ -620,6 +620,7 @@ class Cluster:
                         content = await self.ask_maestro(msgs, batch)
                         specs, _ = maestro.parse(content, neutral)
                         specs = await self.dedupe_titles(st.user, specs, comp)
+                        specs = await self.attach_station_language(specs, sub, comp)
                         log.info("Maestro composed %d sub-station songs (%s) for %s on %s in %.0fs",
                                  len(specs), sub["title"], st.user, comp.name, time.time() - t0)
                     except Exception as e:
@@ -631,6 +632,10 @@ class Cluster:
                     sp["epoch"] = epoch
                     sp["station_id"] = sub["id"]
                     sp["is_single"] = 0
+                    if sub.get("language"):
+                        sp["language"] = sub["language"]
+                    if sub.get("subtitle"):
+                        sp["subtitle_language"] = sub["subtitle"]
                     sp["composer"] = "fallback" if sp.get("fallback") else composer_credit(comp.label if comp else "?")
                     sp["messages_user"] = sub["description"]
                 st.prompts.extend(specs[1:])
@@ -664,6 +669,31 @@ class Cluster:
             sp["messages_user"] = maestro.taste_brief(st.user, s, semantic=sem)
         st.prompts.extend(specs[1:])
         return specs[0]
+
+    async def attach_station_language(self, specs: list[dict], station: dict, comp: Worker | None = None) -> list[dict]:
+        """Stamp language metadata and, when Subtitles are set, translate each song line by line.
+        Translation failures never drop the song: subtitles stay empty and generation continues."""
+        lang = station.get("language") or None
+        sub = station.get("subtitle") or None
+        for sp in specs:
+            if lang:
+                sp["language"] = lang
+            if sub:
+                sp["subtitle_language"] = sub
+            lyrics = sp.get("lyrics") or ""
+            if not sub or sp.get("instrumental") or not lyrics.strip():
+                continue
+            if lang and sub == lang:
+                sp["subtitles"] = lyrics
+                continue
+            try:
+                content = await self.ask_maestro(maestro.subtitle_messages(lyrics, lang, sub), 1)
+                aligned = maestro.parse_subtitles(content, lyrics)
+                if aligned:
+                    sp["subtitles"] = aligned
+            except Exception as e:
+                log.warning("subtitle translation failed for '%s': %s", sp.get("title") or "", e)
+        return specs
 
     async def fresh_title(self, comp: Worker, sp: dict, taken_stems: set[str],
                           recent_titles: list[str] | None = None, banned_stems: list[str] | None = None) -> str | None:
@@ -769,6 +799,8 @@ class Cluster:
             job.update(title=spec["title"], stage="generating", started=time.time(),
                        genre=spec.get("genre") or "", mood=spec.get("mood") or "",
                        prompt=spec.get("caption") or "", lyrics=spec.get("lyrics") or "",
+                       subtitles=spec.get("subtitles") or "", language=spec.get("language"),
+                       subtitle_language=spec.get("subtitle_language"),
                        vocals=not bool(spec.get("instrumental")), seed=seed,
                        composer=spec.get("composer") or "", bpm=None, key="")
             tid = await self.render_song(st, lease, spec, seed, job)
@@ -907,6 +939,8 @@ class Cluster:
         prompt = {
             "title": spec["title"], "genre": spec["genre"], "mood": spec["mood"],
             "caption": spec["caption"], "lyrics": spec["lyrics"], "instrumental": spec["instrumental"],
+            "subtitles": spec.get("subtitles") or "", "language": spec.get("language") or None,
+            "subtitle_language": spec.get("subtitle_language") or None,
             "composer": spec["composer"], "listener_brief": spec.get("messages_user", ""),
             "ace": {"engine": "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
                     "plan": plan, "ace_title": res.get("title"), "gen_seconds": res.get("gen_seconds")},
@@ -922,6 +956,8 @@ class Cluster:
         t = {
             "id": tid, "user": st.user, "artist": st.user, "title": title, "filename": filename, "genre": spec["genre"],
             "mood": spec["mood"], "caption": spec["caption"], "lyrics": spec["lyrics"],
+            "subtitles": spec.get("subtitles") or "", "language": spec.get("language") or None,
+            "subtitle_language": spec.get("subtitle_language") or None,
             "instrumental": spec["instrumental"], "prompt": "",
             "node": node.name, "composer": spec["composer"], "seconds": res.get("seconds"),
             "gen_seconds": res.get("gen_seconds"), "bpm": plan.get("bpm"), "keyscale": plan.get("keyscale"),
@@ -933,10 +969,11 @@ class Cluster:
             prompt["pipeline"] = pipeline
         t["prompt"] = json.dumps(prompt, ensure_ascii=False, indent=1)
         await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"), lrc_text)
-        db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,instrumental,prompt,node,composer,
-                 seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-              tid, st.user, title, filename, t["genre"], t["mood"], t["caption"], t["lyrics"], int(t["instrumental"]),
+        db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,subtitles,language,subtitle_language,
+                 instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              tid, st.user, title, filename, t["genre"], t["mood"], t["caption"], t["lyrics"],
+              t.get("subtitles") or "", t.get("language"), t.get("subtitle_language"), int(t["instrumental"]),
               t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
               t["seed"], t["hue"], t["created"], spec.get("station_id"), int(bool(spec.get("is_single"))))
         node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}

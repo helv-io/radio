@@ -58,7 +58,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.33.2">
+<link rel="stylesheet" href="/static/app.css?v=0.34.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -226,7 +226,18 @@
         <span id="station-chars" class="char-count">0 / 500</span>
         <button type="submit" class="primary-btn small">Create</button>
       </div>
-      <p class="field-note">Locked once created. You can rename the title anytime. Doesn't affect your Vibe.</p>
+      <div class="lang-pair" id="station-lang-pair">
+        <div class="lang-field">
+          <span class="lang-label" id="station-lyrics-label">Lyrics</span>
+          <div class="lang-drop" id="station-lyrics" data-lang-drop="lyrics"></div>
+        </div>
+        <div class="lang-field">
+          <span class="lang-label" id="station-subs-label">Subtitles</span>
+          <div class="lang-drop" id="station-subs" data-lang-drop="subtitles"></div>
+          <p class="lang-hint" id="station-subs-hint">Choose Lyrics first to add Subtitles.</p>
+        </div>
+      </div>
+      <p class="field-note">Locked once created. You can edit the title, Lyrics, and Subtitles anytime. Doesn't affect your Vibe.</p>
     </form>
     <ul id="stations-list" class="station-list"></ul>
     <p id="stations-empty" class="empty" hidden>No sub-stations yet.</p>
@@ -385,6 +396,17 @@
     </div>
     <div id="sheet-station-rename" hidden>
       <div class="field"><input id="station-rename-input" maxlength="60" autocomplete="off" aria-label="Station title"></div>
+      <div class="lang-pair" id="station-edit-lang-pair">
+        <div class="lang-field">
+          <span class="lang-label" id="station-edit-lyrics-label">Lyrics</span>
+          <div class="lang-drop" id="station-edit-lyrics" data-lang-drop="lyrics"></div>
+        </div>
+        <div class="lang-field">
+          <span class="lang-label" id="station-edit-subs-label">Subtitles</span>
+          <div class="lang-drop" id="station-edit-subs" data-lang-drop="subtitles"></div>
+          <p class="lang-hint" id="station-edit-subs-hint">Choose Lyrics first to add Subtitles.</p>
+        </div>
+      </div>
     </div>
     <div id="sheet-share" hidden><p class="share-copy">Anyone with this link can listen to this one song. Nothing else on your station opens with it.</p><div class="field"><input id="share-url" readonly aria-label="Share link"></div></div>
     </div>
@@ -394,8 +416,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.33.2" defer></script>
-<script src="/static/tv.js?v=0.33.2" defer></script>
+<script src="/static/app.js?v=0.34.0" defer></script>
+<script src="/static/tv.js?v=0.34.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

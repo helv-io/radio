@@ -39,17 +39,47 @@
     return lines.sort(function (a, b) { return a.t - b.t; });
   }
 
-  function plainLyrics(box, lyrics) {
+  function subtitleMap(lyrics, subtitles) {
+    if (!subtitles || !String(subtitles).trim()) return null;
+    var src = String(lyrics || "").split("\n"), dst = String(subtitles || "").split("\n"), map = [];
+    for (var i = 0; i < src.length; i++) map.push((dst[i] || "").trim());
+    return map;
+  }
+  function subtitleForLine(lyrics, subtitles, text) {
+    var map = subtitleMap(lyrics, subtitles);
+    if (!map) return "";
+    var want = String(text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    var src = String(lyrics || "").split("\n");
+    for (var i = 0; i < src.length; i++) {
+      var line = src[i].trim();
+      if (!line || /^\[.+\]$/.test(line)) continue;
+      if (line.replace(/\s+/g, " ").trim().toLowerCase() === want) return map[i] && !/^\[.+\]$/.test(map[i]) ? map[i] : "";
+    }
+    return "";
+  }
+  function addSub(parent, text) {
+    if (!text) return;
+    var s = document.createElement("span"); s.className = "lyric-sub"; s.textContent = text; parent.append(s);
+  }
+
+  function plainLyrics(box, lyrics, subtitles) {
     var ly = document.createElement("div"); ly.className = "lyrics-text";
+    var map = subtitleMap(lyrics, subtitles);
+    if (map) ly.className += " has-subs";
+    var idx = 0, raw = String(lyrics || "").split("\n");
     lyrics.split(/\n\s*\n/).forEach(function (block) {
       var p = document.createElement("p");
       block.split("\n").forEach(function (line) {
+        while (idx < raw.length && raw[idx] !== line && raw[idx].trim() === "") idx++;
         var m = line.match(/^\[(.+?)\]$/);
         var s = document.createElement(m ? "small" : "span");
         s.textContent = m ? m[1].split(" - ")[0] : line;
         p.append(s);
+        if (map && !m) addSub(p, map[idx] && !/^\[.+\]$/.test(map[idx]) ? map[idx] : "");
+        idx++;
       });
       ly.append(p);
+      while (idx < raw.length && raw[idx].trim() === "") idx++;
     });
     box.append(ly);
   }
@@ -195,10 +225,17 @@
       lines = parseLrc(lrc);
       if (lines.length) {
         var ly = document.createElement("div"); ly.className = "lyrics-sync";
+        if (d.subtitles) ly.className += " has-subs";
         ly.setAttribute("aria-live", "off");
         lines.forEach(function (line) {
           var p = document.createElement("p");
-          p.textContent = line.text; p.tabIndex = 0; p.setAttribute("role", "button");
+          var sub = subtitleForLine(d.lyrics, d.subtitles, line.text);
+          if (sub) {
+            p.className = "has-sub";
+            var main = document.createElement("span"); main.className = "lyric-line"; main.textContent = line.text;
+            p.append(main); addSub(p, sub);
+          } else p.textContent = line.text;
+          p.tabIndex = 0; p.setAttribute("role", "button");
           var jump = function () { audio.currentTime = Math.max(0, line.t - 1); if (audio.paused) audio.play().catch(function () {}); };
           p.onclick = jump;
           p.onkeydown = function (e) { if (e.key === "Enter" || e.code === "Space") { e.preventDefault(); jump(); } };
@@ -206,7 +243,7 @@
         });
         box.append(ly);
         mountDrum(ly);
-      } else if (d.lyrics && !d.instrumental) plainLyrics(box, d.lyrics);
+      } else if (d.lyrics && !d.instrumental) plainLyrics(box, d.lyrics, d.subtitles);
       if (box.childNodes.length || d.caption) { $("words").hidden = false; share.classList.add("two"); }
     }
     fetch(d.lrc, { credentials: "omit", cache: "no-cache" }).then(function (r) { return r.ok ? r.text() : ""; })

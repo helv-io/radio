@@ -39,4 +39,5 @@ h1,h2{font-family:"Fraunces",serif;font-weight:600;margin:0}
 .empty{color:var(--muted);text-align:center;margin:12px 0}
 .words #lyrics p{margin:0 0 16px;display:flex;flex-direction:column}
 .words #lyrics small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.words #lyrics .lyric-sub{display:block;margin:1px 0 8px;font-size:13.5px;font-style:italic;font-weight:450;color:var(--muted);line-height:1.35}
 .foot{text-align:center;color:var(--muted);font-size:13px;margin:0}

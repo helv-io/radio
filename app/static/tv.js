@@ -266,6 +266,15 @@
   function onKey(e) {
     if (!remote() || e.altKey || e.ctrlKey || e.metaKey) return;
     var k = keyName(e), cur = current(), handled = false;
+    var drop = document.querySelector(".lang-drop.open");
+    if (drop) {
+      if (k === "Escape" || k === "Back" || k === "GoBack" || k === "BrowserBack") { if (drop._close) drop._close(); handled = true; }
+      else if (k === "ArrowDown" || k === "ArrowUp") { if (drop._move) drop._move(k === "ArrowDown" ? "down" : "up"); handled = true; }
+      else if (k === "Enter") { if (drop._choose) drop._choose(); handled = true; }
+      else if (k === "ArrowLeft" || k === "ArrowRight") { handled = true; }
+      if (handled) { e.preventDefault(); e.stopPropagation(); }
+      return;
+    }
     var dir = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[k];
     if (dir) {
       if (editing && cur === editing) {

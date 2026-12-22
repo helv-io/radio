@@ -20,17 +20,28 @@
     box.innerHTML = "";
     const text = (t.lyrics || "").trim();
     if (!text) { const p = document.createElement("p"); p.className = "empty"; p.textContent = "Instrumental, no lyrics."; box.append(p); return; }
+    const src = (t.lyrics || "").split("\n");
+    const dst = (t.subtitles || "").split("\n");
+    const hasSubs = !!(t.subtitles || "").trim();
+    let idx = 0;
     for (const block of text.split(/\n\s*\n/)) {
       const lines = block.split("\n").map(l => l.trim()).filter(Boolean);
       if (!lines.length) continue;
       const p = document.createElement("p");
       for (const l of lines) {
+        while (idx < src.length && src[idx].trim() !== l && src[idx].trim() === "") idx++;
         const m = l.match(/^\[(.+)\]$/);
         const el = document.createElement(m ? "small" : "span");
         el.textContent = m ? m[1] : l;
         p.append(el);
+        if (hasSubs && !m && dst[idx] && !/^\[.+\]$/.test(dst[idx].trim())) {
+          const sub = document.createElement("span"); sub.className = "lyric-sub"; sub.textContent = dst[idx].trim();
+          p.append(sub);
+        }
+        idx++;
       }
       box.append(p);
+      while (idx < src.length && src[idx].trim() === "") idx++;
     }
   }
 
