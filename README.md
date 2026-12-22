@@ -6,6 +6,8 @@ Like, dislike, skip, pick a mood or blend a few genres, or just say what you fee
 
 ![Player](docs/screenshot-desktop.png)
 
+The player seek bar is a smooth filled waveform: the played portion is coral, the rest is the muted track colour, and a dark playhead marks the current position. Peaks are computed on the server and cached beside each song, so the browser never decodes audio just to draw the bar. Album art stays clean.
+
 ## How it works
 
 | Piece | Where | What it does |
@@ -40,8 +42,11 @@ centred fade.
 
 ## TV experience
 
-TVs get a 10-foot layout driven by the remote: a menu rail (Tune, Lyrics, Library, History, Settings, Theme,
-Desktop view), the player, and the open panel side by side, with large type, safe-area margins and one clear focus ring.
+TVs get a 10-foot layout driven by the remote: a menu rail (Now Playing, Stations, Vibe, Library, Theme,
+Desktop view, Log out), the player, and the open panel side by side, with large type, safe-area margins and one clear focus ring.
+The rail collapses to icons when it is not focused, and the player card keeps its width; the lyrics/content card
+takes the freed space. Focusing or hovering any menu item expands the whole rail. Song details stay on desktop and
+mobile and are omitted on TV.
 
 - **Who gets it**: decided before first paint in `index.html`. A saved choice wins (`localStorage` `radio-ui` =
   `tv` | `desktop`; `?ui=tv`, `?ui=desktop` or `?ui=auto` sets or clears it). Otherwise TVs are detected: the Radio TV

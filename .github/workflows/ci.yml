@@ -45,6 +45,8 @@ jobs:
         run: python tools/station_share_test.py
       - name: Next-song peek test (preload hint without playing or counting)
         run: python tools/preload_test.py
+      - name: Waveform peaks test (sidecar cache, API, on-demand fill)
+        run: python tools/waveform_test.py
       - name: JavaScript syntax
         run: node --check app/static/app.js && node --check app/static/tv.js && node --check app/static/dev.js && node --check app/static/tune.js && node --check app/static/sw.js && node --check app/static/share.js && node --check app/static/ticket.js && node --check app/static/invite.js && node --check app/static/login.js && node --check app/static/station.js
 

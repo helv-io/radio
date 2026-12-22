@@ -553,6 +553,7 @@ def _drop_single(user: str, t: dict, st) -> bool:
     Returns True when the single was the song currently playing (playback is then stopped)."""
     paths = list(audio.track_paths(user, t["id"], t.get("filename")).values())
     paths.append(audio.lrc_path(user, t["id"], t.get("filename")))
+    paths.append(audio.peaks_path(user, t["id"], t.get("filename")))
     was_current = st.current == t["id"]
     db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
@@ -567,6 +568,7 @@ def _drop_single(user: str, t: dict, st) -> bool:
     for o in others:
         used.update(audio.track_paths(user, o["id"], o.get("filename")).values())
         used.add(audio.lrc_path(user, o["id"], o.get("filename")))
+        used.add(audio.peaks_path(user, o["id"], o.get("filename")))
     for path in paths:
         if path not in used:
             path.unlink(missing_ok=True)
@@ -887,6 +889,7 @@ def _purge_track(user: str, t: dict, st) -> None:
     for p in audio.track_paths(user, t["id"], t.get("filename")).values():
         p.unlink(missing_ok=True)
     audio.lrc_path(user, t["id"], t.get("filename")).unlink(missing_ok=True)
+    audio.peaks_path(user, t["id"], t.get("filename")).unlink(missing_ok=True)
     db.ex("DELETE FROM events WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM plays WHERE user=? AND track_id=?", user, t["id"])
     db.ex("DELETE FROM tracks WHERE id=? AND user=?", t["id"], user)
@@ -924,6 +927,15 @@ def unshare_track(tid: str, request: Request):
     user = user_of(request)
     t = owned(user, tid)
     return {"ok": True, "revoked": share.revoke_song(user, t["id"])}
+
+
+@app.get("/api/tracks/{tid}/peaks")
+def track_peaks(tid: str, request: Request):
+    """Waveform peaks for the seek bar. Cached beside the song; computed once if missing."""
+    user = user_of(request)
+    t = readable(user, tid)
+    peaks = audio.ensure_peaks(t["user"], t["id"], t.get("filename"))
+    return {"id": t["id"], "peaks": peaks}
 
 
 @app.get("/api/tracks/{tid}/lyrics.lrc")
