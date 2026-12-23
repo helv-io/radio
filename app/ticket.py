@@ -134,6 +134,21 @@ FORM = """<section class="card ticket" id="ticket" aria-labelledby="ticket-title
   <form id="ticket-form" class="ticket-form">
     <label for="ticket-prompt" class="sr">Your song idea</label>
     <textarea id="ticket-prompt" maxlength="300" rows="3" required placeholder="A slow sunny Sunday, coffee, and a little bossa nova"></textarea>
+    <div class="seg ticket-voice" role="group" aria-label="Song voice">
+      <button type="button" data-ticket-vocals="1" aria-pressed="true">Vocals</button>
+      <button type="button" data-ticket-vocals="0" aria-pressed="false">Instrumental</button>
+    </div>
+    <div class="lang-pair" id="ticket-lang-pair">
+      <div class="lang-field">
+        <span class="lang-label" id="ticket-lyrics-label">Lyrics</span>
+        <div class="lang-drop" id="ticket-lyrics" data-lang-drop="lyrics"></div>
+      </div>
+      <div class="lang-field">
+        <span class="lang-label" id="ticket-subs-label">Subtitles</span>
+        <div class="lang-drop" id="ticket-subs" data-lang-drop="subtitles"></div>
+        <p class="lang-hint" id="ticket-subs-hint">Choose Lyrics first to add Subtitles.</p>
+      </div>
+    </div>
     <div class="ticket-row"><span class="hint" id="ticket-count">300 left</span>
       <button type="submit" class="go" id="ticket-go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.6a4 4 0 1 1-2-3.46V4a1 1 0 0 1 1-1z"/><path d="M13 4.2c2.6.4 4.6 1.9 5.6 4.3.3.7-.5 1.3-1.1.8-1.1-.9-2.6-1.4-4.5-1.5z"/></svg>Make my song</button></div>
   </form>
@@ -218,6 +233,9 @@ def ticket_state(token: str):
 
 class Ask(BaseModel):
     prompt: str
+    vocals: bool | None = None
+    language: str | None = None
+    subtitle_language: str | None = None
 
 
 @router.post("/t/{token}/go")
@@ -228,11 +246,17 @@ def ticket_go(token: str, b: Ask):
     prompt = " ".join((b.prompt or "").split())[:PROMPT_MAX]
     if len(prompt) < 3:
         raise HTTPException(400, "Tell us a little more about the song you'd like.")
+    language = subtitle_language = None
+    if b.vocals is not False:
+        try:
+            language, subtitle_language = db.station_langs(b.language, b.subtitle_language)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if not claim(token, prompt):
         raise HTTPException(409, "This ticket has already been used.")
     c = scheduler.cluster
     if not c:
         db.ex("UPDATE share_links SET uses_left=1 WHERE token=?", token)
         raise HTTPException(503, "The studio isn't ready. Try again in a minute.")
-    c.guest_ask(token, prompt)
+    c.guest_ask(token, prompt, b.vocals, language, subtitle_language)
     return {"status": "making"}
