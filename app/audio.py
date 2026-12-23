@@ -6,12 +6,15 @@ import colorsys
 import io
 import json
 import math
+import os
 import pathlib
 import random
 import re
+import shutil
 import subprocess
 import threading
 import time
+import uuid
 
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (APIC, COMM, ID3, SYLT, TALB, TBPM, TCON, TDRC, TENC, TIT2, TKEY, TPE1, TPE2, TPUB, TXXX,
@@ -78,9 +81,29 @@ def _resolve_stem(tid: str, filename: str | None = None) -> str:
     return tid
 
 
-def track_paths(user: str, tid: str, filename: str | None = None) -> dict[str, pathlib.Path]:
-    d = settings.data / "tracks" / safe(user)
+STAGING_DIRNAME = ".staging"
+COMMIT_KEYS = ("flac", "mp3", "cover", "lrc", "peaks")
+_commit_lock = threading.Lock()
+
+
+def tracks_root() -> pathlib.Path:
+    return settings.data / "tracks"
+
+
+def staging_root() -> pathlib.Path:
+    return tracks_root() / STAGING_DIRNAME
+
+
+def new_staging_dir() -> pathlib.Path:
+    d = staging_root() / uuid.uuid4().hex
     d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def track_paths(user: str, tid: str, filename: str | None = None, *, mkdir: bool = True) -> dict[str, pathlib.Path]:
+    d = tracks_root() / safe(user)
+    if mkdir:
+        d.mkdir(parents=True, exist_ok=True)
     stem = _resolve_stem(tid, filename)
     return {"flac": d / f"{stem}.flac", "mp3": d / f"{stem}.mp3", "cover": d / f"{stem}.png"}
 
@@ -136,11 +159,12 @@ def waveform_peaks(src: pathlib.Path, n: int = PEAKS_N) -> list[float]:
     return [round(0.12 + 0.88 * ((p - lo) / (hi - lo)), 4) for p in smoothed]
 
 
-def write_peaks(user: str, tid: str, filename: str | None, src: pathlib.Path) -> list[float]:
+def write_peaks(user: str, tid: str, filename: str | None, src: pathlib.Path,
+                dest: pathlib.Path | None = None) -> list[float]:
     peaks = waveform_peaks(src)
-    path = peaks_path(user, tid, filename)
+    path = dest or peaks_path(user, tid, filename)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".peaks.tmp")
+    tmp = path.with_name(path.name + ".tmp") if dest is not None else path.with_suffix(".peaks.tmp")
     tmp.write_text(json.dumps(peaks), encoding="utf-8")
     tmp.replace(path)
     return peaks
@@ -216,37 +240,161 @@ def readable_prompt(t: dict) -> str:
     return "\n".join(parts)
 
 
-def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str | None = None) -> dict[str, pathlib.Path]:
-    """Write FLAC (re-muxed) + MP3, embed every tag, verify, return paths.
+def staged_paths(stage_dir: pathlib.Path, stem: str) -> dict[str, pathlib.Path]:
+    return {
+        "flac": stage_dir / f"{stem}.flac",
+        "mp3": stage_dir / f"{stem}.mp3",
+        "cover": stage_dir / f"{stem}.png",
+        "lrc": stage_dir / f"{stem}.lrc",
+        "peaks": stage_dir / f"{stem}.peaks.json",
+        "raw": stage_dir / f"{stem}.raw.flac",
+    }
 
-    `lrc_text` is the worker's line-level LRC. Vocal tracks with it get a sidecar and synced tags.
-    Instrumentals, and vocals the worker did not time, are left unsynced.
-    """
+
+def dest_paths(user: str, tid: str, filename: str, *, mkdir: bool = False) -> dict[str, pathlib.Path]:
+    p = track_paths(user, tid, filename, mkdir=mkdir)
+    p["lrc"] = lrc_path(user, tid, filename)
+    p["peaks"] = peaks_path(user, tid, filename)
+    return p
+
+
+def discard_paths(paths: dict[str, pathlib.Path] | None) -> None:
+    if not paths:
+        return
+    for path in paths.values():
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def discard_track(user: str, tid: str, filename: str | None = None) -> None:
+    """Remove every on-disk file for one track stem, including leftovers from a failed commit."""
+    discard_paths(dest_paths(user, tid, filename or tid, mkdir=False))
+    raw = dest_paths(user, tid, filename or tid, mkdir=False)["flac"].with_suffix(".raw.flac")
+    raw.unlink(missing_ok=True)
+
+
+def discard_staging(stage_dir: pathlib.Path | None) -> None:
+    if stage_dir and stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    root = staging_root()
+    try:
+        if root.is_dir() and not any(root.iterdir()):
+            root.rmdir()
+    except OSError:
+        pass
+
+
+def _is_generation_leftover(name: str) -> bool:
+    return (name.endswith(".raw.flac") or name.endswith(".peaks.tmp") or name.endswith(".peaks.json.tmp")
+            or ".art-tmp." in name or name.endswith(".staging"))
+
+
+def sweep_generation_leftovers() -> int:
+    """Drop staging dirs and crash leftovers under the tracks directory. Safe to run on startup and shutdown."""
+    root = tracks_root()
+    removed = 0
+    staging = staging_root()
+    if staging.is_dir():
+        shutil.rmtree(staging, ignore_errors=True)
+        removed += 1
+    if not root.is_dir():
+        return removed
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = pathlib.Path(dirpath)
+        if here.name == STAGING_DIRNAME or STAGING_DIRNAME in here.parts:
+            continue
+        for d in list(dirnames):
+            if d == STAGING_DIRNAME or d.startswith(".staging"):
+                shutil.rmtree(here / d, ignore_errors=True)
+                dirnames.remove(d)
+                removed += 1
+        for name in filenames:
+            if _is_generation_leftover(name):
+                try:
+                    (here / name).unlink(missing_ok=True)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def _write_finished(raw_flac: bytes, t: dict, cover: bytes | None, lrc_text: str | None,
+                    stage_dir: pathlib.Path) -> tuple[dict[str, pathlib.Path], bytes, str | None]:
+    """Encode, tag and verify one song entirely inside `stage_dir`. Nothing is written to the library yet."""
     stem = (t.get("filename") or "").strip() or filenames.track_stem(t["title"])
     t["filename"] = stem
-    p = track_paths(t["user"], t["id"], stem)
-    tmp = p["flac"].with_suffix(".raw.flac")
-    tmp.write_bytes(raw_flac)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-map_metadata", "-1",
+    p = staged_paths(stage_dir, stem)
+    p["raw"].write_bytes(raw_flac)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p["raw"]), "-map_metadata", "-1",
                     "-c:a", "flac", "-compression_level", "8", str(p["flac"])], check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-map_metadata", "-1",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p["raw"]), "-map_metadata", "-1",
                     "-c:a", "libmp3lame", "-b:a", settings.mp3_bitrate, str(p["mp3"])], check=True)
-    tmp.unlink(missing_ok=True)
+    p["raw"].unlink(missing_ok=True)
     if not cover:   # no AI art (worker without it, or it failed): the procedural gradient
         cover = cover_png(t["hue"], int(t["seed"] or 0) ^ hash(t["id"]) & 0xFFFF)
     p["cover"].write_bytes(cover)
     synced = lrc_text if lrc_text and str(lrc_text).strip() and not t.get("instrumental") else None
     if synced:
-        side = lrc_path(t["user"], t["id"], stem)
-        side.parent.mkdir(parents=True, exist_ok=True)
-        side.write_text(synced, encoding="utf-8")
+        p["lrc"].write_text(synced, encoding="utf-8")
     tag(p, t, cover, synced)
     verify(p, t, synced)
     try:
-        write_peaks(t["user"], t["id"], stem, p["flac"])
+        write_peaks(t["user"], t["id"], stem, p["flac"], dest=p["peaks"])
     except (subprocess.CalledProcessError, OSError, ValueError):
-        pass   # waveform is decorative; a missing sidecar is filled in on first play
-    return p
+        p["peaks"].unlink(missing_ok=True)
+    return p, cover, synced
+
+
+def commit_staged(staged: dict[str, pathlib.Path], dest: dict[str, pathlib.Path]) -> list[pathlib.Path]:
+    """Atomically move staged files into the library. Returns the destination paths that were written."""
+    moved: list[pathlib.Path] = []
+    dest["flac"].parent.mkdir(parents=True, exist_ok=True)
+    for key in COMMIT_KEYS:
+        src = staged.get(key)
+        if not src or not src.exists():
+            continue
+        target = dest[key]
+        if target.exists():
+            raise RuntimeError(f"track file already exists: {target.name}")
+        os.replace(src, target)
+        moved.append(target)
+    return moved
+
+
+def finish(raw_flac: bytes, t: dict, cover: bytes | None = None, lrc_text: str | None = None,
+           gate=None) -> dict[str, pathlib.Path]:
+    """Write FLAC (re-muxed) + MP3, embed every tag, verify, return paths.
+
+    Encoding, tagging and verification happen in a staging directory on the same filesystem as the
+    library. `gate`, if given, is called before staging and again immediately before the atomic move;
+    if it raises, nothing is left on disk. `lrc_text` is the worker's line-level LRC. Vocal tracks
+    with it get a sidecar and synced tags. Instrumentals, and vocals the worker did not time, are
+    left unsynced.
+    """
+    if gate:
+        gate()
+    stem = (t.get("filename") or "").strip() or filenames.track_stem(t["title"])
+    t["filename"] = stem
+    stage_dir = new_staging_dir()
+    moved: list[pathlib.Path] = []
+    try:
+        staged, _cover, _synced = _write_finished(raw_flac, t, cover, lrc_text, stage_dir)
+        if gate:
+            gate()
+        dest = dest_paths(t["user"], t["id"], stem, mkdir=True)
+        with _commit_lock:
+            if gate:
+                gate()
+            moved = commit_staged(staged, dest)
+        return track_paths(t["user"], t["id"], stem, mkdir=False)
+    except Exception:
+        for path in moved:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        discard_staging(stage_dir)
 
 
 def tag(p: dict[str, pathlib.Path], t: dict, cover: bytes, lrc_text: str | None = None) -> None:
@@ -349,7 +497,7 @@ def verify(p: dict[str, pathlib.Path], t: dict, lrc_text: str | None = None) -> 
     assert m.getall("USLT"), "MP3 lyrics missing"
     if not lrc_text:
         return
-    side = lrc_path(t["user"], t["id"], t.get("filename"))
+    side = p.get("lrc") or lrc_path(t["user"], t["id"], t.get("filename"))
     assert side.is_file() and side.read_text(encoding="utf-8") == lrc_text, "LRC sidecar missing"
     assert (f.get("LYRICS") or [""])[0] == lrc_text, "FLAC LYRICS is not the LRC"
     assert (f.get("UNSYNCEDLYRICS") or [""])[0] == (t.get("lyrics") or ""), "FLAC unsynced lyrics changed"

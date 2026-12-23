@@ -212,6 +212,10 @@ def purge_user(name: str) -> int:
     return len(tids)
 
 
+def user_exists(name: str) -> bool:
+    return bool(one("SELECT 1 AS ok FROM users WHERE name=?", name))
+
+
 def ensure_user(name: str, display: str | None = None) -> dict:
     u = one("SELECT * FROM users WHERE name=?", name)
     if not u:

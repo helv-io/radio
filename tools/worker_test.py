@@ -169,6 +169,7 @@ async def handler(req: httpx.Request) -> httpx.Response:
 
 
 def seed_taste(user):
+    db.ensure_user(user)
     now = time.time()
     rows = [("t-a", "Lo-fi", "Cozy", 1, 3), ("t-b", "Chillhop", "Chill", 1, 1), ("t-c", "Metal", "Hype", -1, 0)]
     for tid, g, m, rating, plays in rows:
