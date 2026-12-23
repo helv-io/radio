@@ -1,6 +1,10 @@
 """Cover-art border guard and full-bleed art prompts."""
 import io
+import pathlib
 import random
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from PIL import Image, ImageDraw
 
