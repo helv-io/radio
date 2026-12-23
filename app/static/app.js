@@ -2270,7 +2270,13 @@ function mountLangDrop(host, opts) {
   host.append(btn, list);
   let value = opts.value || "";
   let hi = 0;
-  const choices = () => LANGS.map(x => x.id === "" ? { ...x, name: emptyLabel } : x);
+  const excluded = () => {
+    const skip = typeof opts.exclude === "function" ? opts.exclude() : opts.exclude;
+    return skip || "";
+  };
+  const choices = () => LANGS
+    .filter(x => !x.id || x.id !== excluded())
+    .map(x => x.id === "" ? { ...x, name: emptyLabel } : x);
 
   function paintBtn() {
     btn.innerHTML = "";
@@ -2300,6 +2306,30 @@ function mountLangDrop(host, opts) {
       list.append(li);
     });
   }
+  function clipBox() {
+    let top = 0, bottom = window.innerHeight || 0;
+    let el = host.parentElement;
+    while (el) {
+      const st = getComputedStyle(el);
+      const oy = st.overflowY || st.overflow;
+      if (oy === "auto" || oy === "scroll" || oy === "hidden" || oy === "clip") {
+        const r = el.getBoundingClientRect();
+        top = Math.max(top, r.top);
+        bottom = Math.min(bottom, r.bottom);
+      }
+      el = el.parentElement;
+    }
+    return { top, bottom };
+  }
+  function placeList() {
+    host.classList.remove("drop-up");
+    const btnRect = btn.getBoundingClientRect();
+    const box = clipBox();
+    const below = box.bottom - btnRect.bottom;
+    const above = btnRect.top - box.top;
+    const need = Math.min(Math.max(list.scrollHeight || 0, 160), 320);
+    if (below < need && above > below) host.classList.add("drop-up");
+  }
   function open() {
     if (btn.disabled) return;
     closeLangDrops(host);
@@ -2308,17 +2338,21 @@ function mountLangDrop(host, opts) {
     btn.setAttribute("aria-expanded", "true");
     hi = Math.max(0, choices().findIndex(x => (x.id || "") === (value || "")));
     paintList();
+    placeList();
     const cur = list.querySelector('[aria-selected=true]') || list.querySelector(".lang-opt");
     if (cur) try { cur.focus({ preventScroll: true }); } catch (e) { cur.focus(); }
   }
   function close(focusBtn) {
     host.classList.remove("open");
+    host.classList.remove("drop-up");
     list.hidden = true;
     btn.setAttribute("aria-expanded", "false");
     if (focusBtn) btn.focus();
   }
   function choose(id) {
-    value = id || "";
+    const next = id || "";
+    if (next && next === excluded()) return;
+    value = next;
     paintBtn();
     close(true);
     if (opts.onChange) opts.onChange(value);
@@ -2355,7 +2389,17 @@ function mountLangDrop(host, opts) {
   };
   host._open = open;
   host.getValue = () => value || "";
-  host.setValue = v => { value = v || ""; paintBtn(); if (host.classList.contains("open")) paintList(); };
+  host.setValue = v => {
+    const next = v || "";
+    value = next && next === excluded() ? "" : next;
+    paintBtn();
+    if (host.classList.contains("open")) paintList();
+  };
+  host.refresh = () => {
+    if (value && value === excluded()) value = "";
+    paintBtn();
+    if (host.classList.contains("open")) paintList();
+  };
   host.setDisabled = d => { opts.disabled = !!d; btn.disabled = !!d; if (d) close(false); paintBtn(); };
   paintBtn();
   return host;
@@ -2376,6 +2420,7 @@ function bindStationLangPair(lyricsHost, subsHost, hintEl, initial) {
     emptyLabel: "None",
     ariaLabel: "Subtitles",
     value: (initial && initial.subtitle) || "",
+    exclude: () => lyrics.getValue(),
   });
   function sync() {
     const lang = lyrics.getValue();
@@ -2384,9 +2429,11 @@ function bindStationLangPair(lyricsHost, subsHost, hintEl, initial) {
       subs.setDisabled(true);
       if (hintEl) hintEl.hidden = false;
     } else {
+      if (subs.getValue() === lang) subs.setValue("");
       subs.setDisabled(false);
       if (hintEl) hintEl.hidden = true;
     }
+    if (subs.refresh) subs.refresh();
   }
   lyrics._sync = sync;
   sync();
@@ -2572,6 +2619,7 @@ async function createStation() {
   if (description.length > 500) { toast("Keep descriptions under 500 characters."); return; }
   const langs = stationLangPayload(createLangs);
   if (langs.subtitle && !langs.language) { toast("Choose Lyrics before adding Subtitles."); return; }
+  if (langs.subtitle && langs.subtitle === langs.language) { toast("Subtitles language must differ from Lyrics language."); return; }
   try {
     await api("/api/stations", { description, title: title || undefined, language: langs.language, subtitle: langs.subtitle });
     descEl.value = "";
@@ -2642,6 +2690,10 @@ function openRenameStation(st) {
       const nextTitle = inp.value.trim();
       if (!nextTitle) return;
       const langs = stationLangPayload(editLangs);
+      if (langs.subtitle && langs.subtitle === langs.language) {
+        toast("Subtitles language must differ from Lyrics language.");
+        return;
+      }
       try {
         const { data } = await api("/api/stations/" + encodeURIComponent(st.id), {
           title: nextTitle, language: langs.language, subtitle: langs.subtitle,
