@@ -40,9 +40,9 @@ svg{width:22px;height:22px;fill:currentColor}
 .brand{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em}
 .brand img{border-radius:9px}
 .brand span{flex:1}
-.theme-btn{width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;transition:background .2s,color .2s}
+.theme-btn{width:44px;height:44px;border-radius:50%;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;transition:background .2s,color .2s}
 .theme-btn:hover{background:var(--soft);color:var(--ink)}
-.theme-btn svg{width:20px;height:20px}
+.theme-btn svg{width:20px;height:20px;fill:currentColor}
 .card{background:var(--surface);border-radius:32px;box-shadow:var(--shadow);padding:24px}
 .player{display:flex;flex-direction:column;gap:18px}
 .art-wrap{aspect-ratio:1;width:100%;border-radius:24px;overflow:hidden;background:var(--soft)}

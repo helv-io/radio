@@ -1558,6 +1558,18 @@ def _public_station_page(st: dict):
     </button>
     <button id="next" type="button" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.8 5H18v14h-2.2zM6 5.5 14.5 12 6 18.5z"/></svg></button>
   </div>
+  <button type="button" id="next-m" class="next-m" aria-label="Next">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.8 5H18v14h-2.2zM6 5.5 14.5 12 6 18.5z"/></svg>
+  </button>
+  <div class="more-wrap">
+    <button id="more" class="more-btn" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+    </button>
+    <div id="more-menu" class="more-menu" role="menu" hidden>
+      <button type="button" role="menuitem" class="more-item" data-more="prev">Previous</button>
+      <button type="button" role="menuitem" class="more-item" data-more="shuffle">Shuffle</button>
+    </div>
+  </div>
   <audio id="audio" preload="metadata"></audio>
 </section>
 <section class="card words" id="words" hidden><div id="lyrics"></div></section>
@@ -1566,12 +1578,25 @@ def _public_station_page(st: dict):
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f7efe6">
 <title>{_html.escape(st["title"])} · helv.io Radio</title>
+<script>
+(function () {{
+  var pref = "system";
+  try {{ pref = localStorage.getItem("radio-theme") || "system"; }} catch (e) {{}}
+  if (pref !== "light" && pref !== "dark") pref = "system";
+  var dark = pref === "dark" || (pref === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themePref = pref;
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#1d1613" : "#f7efe6";
+}})();
+</script>
 <link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/stations/-/station.css">
 <script src="/stations/-/station.js" defer></script>
 </head><body><main class="wrap">
-<header class="brand"><img src="/static/icons/radio-icon.svg" alt="" width="30" height="30"><span>helv.io Radio</span></header>
+<header class="brand"><img src="/static/icons/radio-icon.svg" alt="" width="30" height="30"><span>helv.io Radio</span>
+<button type="button" id="theme" class="theme-btn" aria-label="Theme: system. Change theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/></svg></button></header>
 <section class="card station"><h1>{_html.escape(st["title"])}</h1><p class="desc">{_html.escape(st["description"])}</p></section>
 {body_player}
 <p class="foot">A shared station. Plays the songs already made for it.</p>

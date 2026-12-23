@@ -788,10 +788,30 @@ function applyTheme(pref) {
   document.documentElement.dataset.themePref = pref;
   document.querySelector('meta[name="theme-color"]').content = dark ? THEME_COLORS.dark : THEME_COLORS.light;
   $$("[data-theme-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themePick === pref)));
+  const cycle = $("#theme-cycle");
+  const icons = {
+    system: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/></svg>',
+    light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M11 2.5h2v3h-2zM11 18.5h2v3h-2zM2.5 11h3v2h-3zM18.5 11h3v2h-3zM4.6 6l1.4-1.4 2.1 2.1-1.4 1.4zM15.9 17.3l1.4-1.4 2.1 2.1-1.4 1.4zM4.6 18l2.1-2.1 1.4 1.4L6 19.4zM15.9 6.7 18 4.6l1.4 1.4-2.1 2.1z"/></svg>',
+    dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 14.6A8.5 8.5 0 0 1 9.4 3.7a.75.75 0 0 0-1-.9 9.75 9.75 0 1 0 12.8 12.8.75.75 0 0 0-.9-1z"/></svg>'
+  };
+  if (cycle) {
+    cycle.innerHTML = icons[pref];
+    cycle.setAttribute("aria-label", "Theme: " + pref + ". Change theme");
+  }
 }
 $$("[data-theme-pick]").forEach(b => b.onclick = () => {
   try { localStorage.setItem("radio-theme", b.dataset.themePick); } catch (e) {}
   applyTheme(b.dataset.themePick);
 });
+(() => {
+  const cycle = $("#theme-cycle");
+  if (!cycle) return;
+  cycle.onclick = () => {
+    const order = ["system", "light", "dark"];
+    const next = order[(order.indexOf(document.documentElement.dataset.themePref || "system") + 1) % 3];
+    try { localStorage.setItem("radio-theme", next); } catch (e) {}
+    applyTheme(next);
+  };
+})();
 darkQuery.addEventListener("change", () => { if (document.documentElement.dataset.themePref === "system") applyTheme("system"); });
 applyTheme(document.documentElement.dataset.themePref || "system");

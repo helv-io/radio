@@ -3,9 +3,37 @@
   const stop = e => { e.preventDefault(); };
   ["gesturestart", "gesturechange", "gestureend"].forEach(ev => document.addEventListener(ev, stop, { passive: false }));
   document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  const COLORS = { light: "#f7efe6", dark: "#1d1613" };
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const ICONS = {
+    system: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/></svg>',
+    light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M11 2.5h2v3h-2zM11 18.5h2v3h-2zM2.5 11h3v2h-3zM18.5 11h3v2h-3zM4.6 6l1.4-1.4 2.1 2.1-1.4 1.4zM15.9 17.3l1.4-1.4 2.1 2.1-1.4 1.4zM4.6 18l2.1-2.1 1.4 1.4L6 19.4zM15.9 6.7 18 4.6l1.4 1.4-2.1 2.1z"/></svg>',
+    dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 14.6A8.5 8.5 0 0 1 9.4 3.7a.75.75 0 0 0-1-.9 9.75 9.75 0 1 0 12.8 12.8.75.75 0 0 0-.9-1z"/></svg>'
+  };
+  function pref() { let p = "system"; try { p = localStorage.getItem("radio-theme") || "system"; } catch (e) {} return ["light", "dark", "system"].includes(p) ? p : "system"; }
+  function applyTheme(p) {
+    const isDark = p === "dark" || (p === "system" && dark.matches);
+    const root = document.documentElement;
+    root.dataset.theme = isDark ? "dark" : "light";
+    root.dataset.themePref = p;
+    const m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = isDark ? COLORS.dark : COLORS.light;
+    const b = document.getElementById("theme");
+    if (b) { b.innerHTML = ICONS[p]; b.setAttribute("aria-label", "Theme: " + p + ". Change theme"); }
+  }
+  applyTheme(pref());
+  dark.addEventListener("change", () => applyTheme(document.documentElement.dataset.themePref || "system"));
+  const themeBtn = document.getElementById("theme");
+  if (themeBtn) themeBtn.onclick = () => {
+    const order = ["system", "light", "dark"];
+    const next = order[(order.indexOf(document.documentElement.dataset.themePref || "system") + 1) % 3];
+    try { localStorage.setItem("radio-theme", next); } catch (e) {}
+    applyTheme(next);
+  };
   const data = JSON.parse(document.getElementById("station-data").textContent);
   const audio = document.getElementById("audio");
   const $ = s => document.querySelector(s);
+  if (!audio || !$("#play")) return;
   const tracks = data.tracks || [];
   let order = tracks.map((_, i) => i);
   let pos = -1;
@@ -123,6 +151,27 @@
   };
   $("#prev").onclick = () => { if (pos < 0) return playAt(0); if (audio.currentTime > 3) { audio.currentTime = 0; return; } playAt(pos - 1); };
   $("#next").onclick = () => playAt(pos < 0 ? 0 : pos + 1);
+  if ($("#next-m")) $("#next-m").onclick = () => $("#next").click();
+  const more = $("#more"), menu = $("#more-menu");
+  function setMenu(open) {
+    if (!more || !menu) return;
+    menu.hidden = !open;
+    more.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (more && menu) {
+    more.onclick = e => { e.stopPropagation(); setMenu(menu.hidden); };
+    menu.addEventListener("click", e => {
+      const item = e.target.closest("[data-more]");
+      if (!item) return;
+      if (item.dataset.more === "prev") $("#prev").click();
+      if (item.dataset.more === "shuffle") $("#shuffle").click();
+      setMenu(false);
+    });
+    document.addEventListener("click", e => {
+      if (!menu.hidden && !(e.target.closest && e.target.closest(".more-wrap"))) setMenu(false);
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") setMenu(false); });
+  }
   $("#shuffle").onclick = () => {
     shuffle = !shuffle;
     $("#shuffle").setAttribute("aria-pressed", String(shuffle));
