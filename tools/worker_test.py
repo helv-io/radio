@@ -155,7 +155,9 @@ async def handler(req: httpx.Request) -> httpx.Response:
         if path == "/align":
             ev("align_start")
             S["render_slot_at_align"] = cl.registry.by_name("gpu").inflight.get("render_audio", 0)
+            S["align_body"] = body
             assert base64.b64decode(body["audio_b64"]) == FLAC and body["lyrics"] == LYRICS
+            assert "language" in body and body["language"] is None, body
             return httpx.Response(200, json={"text": "[ti:Kitchen Light]\n[00:00.40] kitchen light at dawn\n[00:01.20] slow coffee on\n",
                                              "aligner": "fake", "coverage": 1.0, "seconds": 0.2, "node": "cpu"})
         if path == "/embed":

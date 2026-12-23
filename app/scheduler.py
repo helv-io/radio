@@ -866,6 +866,50 @@ class Cluster:
         finally:
             lease.release()
 
+    @staticmethod
+    def known_language(value) -> str | None:
+        """ISO-639-1 lyrics language, or None when unset or unknown."""
+        try:
+            return db.norm_lang(value)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def align_language(spec: dict, user: str | None = None) -> str | None:
+        """Lyrics language for POST /align.
+
+        Prefer the spec (fresh songs and adopted orphan jobs carry it), then the filed
+        track row, then the named station. Unset or unknown values become None so older
+        workers can ignore the field and newer ones can auto-detect."""
+        code = Cluster.known_language(spec.get("language"))
+        if code:
+            return code
+        tid = spec.get("id") or spec.get("track_id")
+        row = db.track(tid) if tid else None
+        station_id = spec.get("station_id")
+        if row:
+            code = Cluster.known_language(row.get("language"))
+            if code:
+                return code
+            station_id = station_id or row.get("station_id")
+            user = user or row.get("user")
+        who = user or spec.get("user")
+        if station_id and who:
+            st = db.sub_station(who, station_id)
+            if st:
+                return Cluster.known_language(st.get("language"))
+        return None
+
+    @staticmethod
+    def align_body(spec: dict, raw: bytes, user: str) -> dict:
+        """The JSON body of POST /align. language is an ISO-639-1 code, or None when unset.
+        Older workers ignore unknown JSON fields, so adding language stays compatible."""
+        return {
+            "lyrics": spec["lyrics"], "title": spec.get("title") or "", "artist": user, "format": "flac",
+            "audio_b64": base64.b64encode(raw).decode(),
+            "language": Cluster.align_language(spec, user),
+        }
+
     async def align(self, spec: dict, raw: bytes, user: str, with_worker: bool = False):
         """Synced LRC from an align_lyrics worker (POST /align with the FLAC). Never fails the song."""
         text, who = None, None
@@ -875,9 +919,7 @@ class Cluster:
         if w:
             lease = Lease(w, "align_lyrics", "aligning")
             try:
-                r = await self.post(w, "/align", timeout=900, json={
-                    "lyrics": spec["lyrics"], "title": spec.get("title") or "", "artist": user, "format": "flac",
-                    "audio_b64": base64.b64encode(raw).decode()})
+                r = await self.post(w, "/align", timeout=900, json=self.align_body(spec, raw, user))
                 if r.status_code == 404:
                     w.caps.discard("align_lyrics")
                 else:

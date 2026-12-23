@@ -35,7 +35,7 @@ The player seek bar is a smooth filled waveform: the played portion is coral, th
 
 ## Station Lyrics and Subtitles
 
-Each named station can pin **Lyrics** to a language (English, Portuguese, Spanish, Italian, or Chinese) and, once Lyrics is set, add **Subtitles** in another language. Both are optional. When neither is set, the station behaves as before. When Lyrics is set, Maestro writes the title and lyrics in that language. When Subtitles is set, each lyric line gets a matching translation underneath, in a quieter italic so the two languages read as a pair.
+Each named station can pin **Lyrics** to a language (English, Portuguese, Spanish, Italian, or Chinese) and, once Lyrics is set, add **Subtitles** in another language. Both are optional. When neither is set, the station behaves as before. When Lyrics is set, Maestro writes the title and lyrics in that language, and lyrics alignment (`POST /align`) receives that ISO-639-1 code so synced LRC timestamps follow the sung language. When Subtitles is set, each lyric line gets a matching translation underneath, in a quieter italic so the two languages read as a pair.
 
 ## Synced lyrics
 
@@ -123,7 +123,7 @@ One song (`Cluster.render_song`):
 2. **render_audio** (async `/generate` job, `align: false`) and **render_art** (`/art`) are dispatched **at the same
    time**, so the cover is painted on the CPU worker while ACE renders on the GPU worker.
 3. The audio is fetched and the **render worker is released** at once, so the next song starts rendering.
-4. **align_lyrics** (`/align` with the FLAC) runs on an align worker; then the track is tagged and filed. The track's
+4. **align_lyrics** (`/align` with the FLAC and the track's lyrics language when one is set) runs on an align worker; then the track is tagged and filed. The track's
    prompt JSON records `pipeline`: which worker did each stage, `audio_seconds`, `art_seconds`, `align_seconds` and
    `wall_seconds` (render dispatch to tagging).
 
