@@ -58,7 +58,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.34.4">
+<link rel="stylesheet" href="/static/app.css?v=0.34.5">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -258,6 +258,17 @@
         <span id="single-chars" class="char-count">0 / 500</span>
         <button type="submit" id="single-submit" class="primary-btn small">Make single</button>
       </div>
+      <div class="lang-pair" id="single-lang-pair">
+        <div class="lang-field">
+          <span class="lang-label" id="single-lyrics-label">Lyrics</span>
+          <div class="lang-drop" id="single-lyrics" data-lang-drop="lyrics"></div>
+        </div>
+        <div class="lang-field">
+          <span class="lang-label" id="single-subs-label">Subtitles</span>
+          <div class="lang-drop" id="single-subs" data-lang-drop="subtitles"></div>
+          <p class="lang-hint" id="single-subs-hint">Choose Lyrics first to add Subtitles.</p>
+        </div>
+      </div>
     </form>
     <div id="singles-making" class="singles-making" hidden></div>
     <button type="button" id="singles-clear" class="pill singles-clear" hidden>Clear all</button>
@@ -416,8 +427,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.34.4" defer></script>
-<script src="/static/tv.js?v=0.34.4" defer></script>
+<script src="/static/app.js?v=0.34.5" defer></script>
+<script src="/static/tv.js?v=0.34.5" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

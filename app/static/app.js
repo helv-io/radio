@@ -2440,12 +2440,28 @@ function bindStationLangPair(lyricsHost, subsHost, hintEl, initial) {
   return { lyrics, subs, sync };
 }
 
-let createLangs = null, editLangs = null;
+let createLangs = null, editLangs = null, singleLangs = null;
 
 function stationLangPayload(pair) {
   const language = pair && pair.lyrics ? pair.lyrics.getValue() : "";
   const subtitle = pair && pair.subs ? pair.subs.getValue() : "";
   return { language: language || null, subtitle: language && subtitle ? subtitle : null };
+}
+
+function setLangPairEnabled(pair, on, hintEl) {
+  if (!pair) return;
+  if (!on) {
+    if (pair.lyrics) { pair.lyrics.setValue(""); pair.lyrics.setDisabled(true); }
+    if (pair.subs) { pair.subs.setValue(""); pair.subs.setDisabled(true); }
+    if (hintEl) hintEl.hidden = false;
+    return;
+  }
+  if (pair.lyrics) pair.lyrics.setDisabled(false);
+  if (pair.sync) pair.sync();
+}
+
+function syncSingleLangs() {
+  setLangPairEnabled(singleLangs, !!S.singleVocals, $("#single-subs-hint"));
 }
 
 function stationLangBadges(st) {
@@ -2879,10 +2895,18 @@ async function createSingle() {
   const prompt = (el.value || "").trim();
   if (!prompt) { toast("Describe the song you want."); el.focus(); return; }
   if (prompt.length > 500) { toast("Keep descriptions under 500 characters."); return; }
+  const langs = S.singleVocals ? stationLangPayload(singleLangs) : { language: null, subtitle: null };
+  if (langs.subtitle && !langs.language) { toast("Choose Lyrics before adding Subtitles."); return; }
+  if (langs.subtitle && langs.subtitle === langs.language) { toast("Subtitles language must differ from Lyrics language."); return; }
   try {
-    await api("/api/singles", { prompt, vocals: S.singleVocals });
+    await api("/api/singles", {
+      prompt, vocals: S.singleVocals,
+      language: langs.language, subtitle_language: langs.subtitle,
+    });
     el.value = "";
     $("#single-chars").textContent = "0 / 500";
+    if (singleLangs) { singleLangs.lyrics.setValue(""); singleLangs.subs.setValue(""); }
+    syncSingleLangs();
     toast("Crafting your single. Takes about a minute.");
     loadSingles();
   } catch {
@@ -2939,12 +2963,15 @@ function init() {
   });
   if ($("#singles-clear")) $("#singles-clear").onclick = clearSingles;
   if ($("#single-form")) $("#single-form").onsubmit = e => { e.preventDefault(); createSingle(); };
+  singleLangs = bindStationLangPair($("#single-lyrics"), $("#single-subs"), $("#single-subs-hint"));
+  syncSingleLangs();
   if ($("#single-prompt")) $("#single-prompt").addEventListener("input", () => {
     $("#single-chars").textContent = $("#single-prompt").value.length + " / 500";
   });
   $$("[data-single-vocals]").forEach(b => b.onclick = () => {
     S.singleVocals = b.dataset.singleVocals === "1";
     $$("[data-single-vocals]").forEach(x => x.setAttribute("aria-pressed", String((x.dataset.singleVocals === "1") === S.singleVocals)));
+    syncSingleLangs();
   });
   $("#ticket-new").onclick = () => newTicket();
   for (const b of $$(".invite-new button")) b.onclick = () => newInvite(Number(b.dataset.days));
