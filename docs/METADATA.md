@@ -16,7 +16,7 @@ Line-level [LRC](https://en.wikipedia.org/wiki/LRC_(file_format)): each sung lin
 
 There is no official FLAC synced-lyrics standard. **`LYRICS` = the LRC text** is this project's convention.
 
-Players that have no sidecar use the plain lyric text: the database column, ID3 **USLT**, and (when the file was tagged before alignment) the unsynced Vorbis lyrics. The Lyrics tab does the same: synced lines when the sidecar parses, otherwise the plain text with no highlight.
+Players that have no sidecar use the plain lyric text: the database column, ID3 **USLT**, and (when the file was tagged before alignment) the unsynced Vorbis lyrics. The On Air tab does the same: synced lines when the sidecar parses, otherwise the plain text with no highlight.
 
 ## Standard tags
 

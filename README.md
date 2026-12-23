@@ -6,7 +6,7 @@ No cloud music API. No per-song bill. No content filter sitting between you and 
 
 ![Desktop stations](docs/screenshots/desktop-stations.png)
 
-![Now playing with dual-language karaoke](docs/screenshots/desktop-now-playing.png)
+![On Air with dual-language karaoke](docs/screenshots/desktop-now-playing.png)
 
 ![Create station with Lyrics and Subtitles](docs/screenshots/create-station-languages.png)
 
