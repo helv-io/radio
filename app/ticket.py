@@ -27,7 +27,7 @@ GUEST = "guest"
 KIND = "genpass"
 TICKET_HOURS = 72
 TICKET_OG = "ticket-share-image"   # deploy marker: ticket share previews, and toasts always on top (popover top layer)
-PROMPT_MAX = 300
+PROMPT_MAX = 500
 OPEN_CAP = 12          # live tickets one listener can have at once
 STATIC = Path(__file__).parent / "static"
 ASSETS = {"ticket.js": (STATIC / "ticket.js", "text/javascript; charset=utf-8"),
@@ -133,7 +133,7 @@ FORM = """<section class="card ticket" id="ticket" aria-labelledby="ticket-title
   <p class="lead">Someone gave you a ticket for one free song. Tell us what you'd like to hear: a mood, a moment, a story, a style. We'll write it and record it for you.</p>
   <form id="ticket-form" class="ticket-form">
     <label for="ticket-prompt" class="sr">Your song idea</label>
-    <textarea id="ticket-prompt" maxlength="300" rows="3" required placeholder="A slow sunny Sunday, coffee, and a little bossa nova"></textarea>
+    <textarea id="ticket-prompt" maxlength="500" rows="3" required placeholder="A slow sunny Sunday, coffee, and a little bossa nova"></textarea>
     <div class="seg ticket-voice" role="group" aria-label="Song voice">
       <button type="button" data-ticket-vocals="1" aria-pressed="true">Vocals</button>
       <button type="button" data-ticket-vocals="0" aria-pressed="false">Instrumental</button>
@@ -149,7 +149,7 @@ FORM = """<section class="card ticket" id="ticket" aria-labelledby="ticket-title
         <p class="lang-hint" id="ticket-subs-hint">Choose Lyrics first to add Subtitles.</p>
       </div>
     </div>
-    <div class="ticket-row"><span class="hint" id="ticket-count">300 left</span>
+    <div class="ticket-row"><span class="hint" id="ticket-count">500 left</span>
       <button type="submit" class="go" id="ticket-go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.6a4 4 0 1 1-2-3.46V4a1 1 0 0 1 1-1z"/><path d="M13 4.2c2.6.4 4.6 1.9 5.6 4.3.3.7-.5 1.3-1.1.8-1.1-.9-2.6-1.4-4.5-1.5z"/></svg>Make my song</button></div>
   </form>
   <p class="fine">One song per ticket. This link stops working __EXPIRES__.</p>

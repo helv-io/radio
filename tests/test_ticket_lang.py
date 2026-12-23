@@ -81,6 +81,8 @@ def test_ticket_page_has_lyrics_and_subtitles_pickers(client):
     assert "Subtitles language must differ from Lyrics language." in js
     assert 'id="ticket-lang-pair"' in html
     assert "setLangPairVisible" in js
+    assert 'maxlength="500"' in html and "500 left" in html
+    assert "(500 - t.value.length)" in js
 
 
 def test_ticket_redeem_optional_languages_omitted(client):

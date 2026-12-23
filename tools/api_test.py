@@ -588,6 +588,7 @@ with TestClient(app) as client:
     assert client.get("/api/tickets", headers={"Remote-User": "bob"}).json()["items"] == []     # only your own
     page = client.get(f"/t/{tt}", headers=anon)
     assert page.status_code == 200 and "A song, just for you" in page.text and "ticket.js" in page.text
+    assert 'maxlength="500"' in page.text and "500 left" in page.text
     assert client.get(f"/t/{tt}/state", headers=anon).json()["status"] == "open"
     assert client.get("/t/-/ticket.js", headers=anon).status_code == 200
     # social share preview: crawlers get OG/Twitter meta and the image, and never use up the ticket
