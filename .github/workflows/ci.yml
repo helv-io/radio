@@ -55,6 +55,8 @@ jobs:
         run: python tools/single_lang_test.py
       - name: Ticket Lyrics and Subtitles (redemption languages, invalid pairs, instrumental)
         run: pytest -q tests/test_ticket_lang.py
+      - name: Cover art border guard (film-gate and matte borders trimmed, full-bleed prompts)
+        run: pytest -q tests/test_art_border.py
       - name: Align language (POST /align carries the track/station lyrics language)
         run: python tools/align_lang_test.py
       - name: Atomic song generation (abort, delete, crash leftovers leave no traces)
