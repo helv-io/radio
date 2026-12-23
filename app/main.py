@@ -29,10 +29,19 @@ STATIC = Path(__file__).parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.conn()
+    audio.sweep_generation_leftovers()
     scheduler.cluster = scheduler.Cluster()
     task = asyncio.create_task(scheduler.cluster.run())
-    yield
-    task.cancel()
+    try:
+        yield
+    finally:
+        if scheduler.cluster:
+            await scheduler.cluster.shutdown()
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
 
 
 app = FastAPI(title="radio.helv.io", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -500,6 +509,7 @@ def delete_station(sid: str, request: Request, mode: str = Query(...)):
     else:
         db.ex("UPDATE tracks SET station_id=NULL WHERE user=? AND station_id=? AND is_single=0", user, sid)
     db.ex("DELETE FROM sub_stations WHERE user=? AND id=?", user, sid)
+    st.prompts = type(st.prompts)(p for p in st.prompts if p.get("station_id") != sid)
     if st.active_station_id == sid:
         cl().tune(st, None)
         st.wait_fresh = False

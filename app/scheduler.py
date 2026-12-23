@@ -63,6 +63,10 @@ class StudioBusy(Exception):
     """No render_audio worker is available() for a real recording. Planning does not use this gate."""
 
 
+class SongGone(Exception):
+    """The song's listener, station or ticket is gone, or the server is shutting down. Leave no traces."""
+
+
 def compose_body(messages: list, n: int) -> dict:
     """The JSON body of the production worker /compose call. One shape, shared with the bench."""
     return {
@@ -126,6 +130,9 @@ class Cluster:
         self.single_jobs: dict[str, dict] = {}     # job_id -> {id, user, status, prompt, vocals, queued, title, error, track_id}
         self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
         self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
+        self.shutting_down = False
+        self.health_task: asyncio.Task | None = None
+        self.commit_lock = asyncio.Lock()
 
     @property
     def nodes(self) -> list[Worker]:   # pre-capability name, used by the API
@@ -146,6 +153,48 @@ class Cluster:
             await self.call(w, "DELETE", path, timeout=10)
         except Exception:
             pass
+
+    async def drop_job_files(self, node: Worker, rec: dict):
+        """Delete every temp file a render job may have left on the worker."""
+        job = rec.get("job") or ""
+        res = rec.get("result") if isinstance(rec.get("result"), dict) else {}
+        paths: list[str] = []
+        if res.get("file"):
+            paths.append(res["file"])
+        cover = res.get("cover") if isinstance(res.get("cover"), dict) else {}
+        if cover.get("file"):
+            paths.append(cover["file"])
+        lrc = res.get("lrc") if isinstance(res.get("lrc"), dict) else {}
+        if lrc.get("file"):
+            paths.append(lrc["file"])
+        if job:
+            paths.extend((f"/files/{job}.flac", f"/files/{job}.png", f"/files/{job}.lrc"))
+        seen: set[str] = set()
+        for path in paths:
+            if path and path not in seen:
+                seen.add(path)
+                await self.drop(node, path)
+
+    def song_can_exist(self, user: str, spec: dict) -> bool:
+        """False when this in-flight song must not be saved: gone listener, station, ticket, or shutdown."""
+        if self.shutting_down:
+            return False
+        if not db.user_exists(user):
+            return False
+        sid = spec.get("station_id")
+        if sid and not spec.get("is_single") and not db.sub_station(user, sid):
+            return False
+        token = spec.get("ticket")
+        if token:
+            from . import ticket
+            row = db.one("SELECT expires FROM share_links WHERE token=? AND kind=?", token, ticket.KIND)
+            if not row or (row["expires"] or 0) <= time.time():
+                return False
+        return True
+
+    def require_song(self, user: str, spec: dict) -> None:
+        if not self.song_can_exist(user, spec):
+            raise SongGone("song can no longer exist")
 
     # ---------- stations ----------
     def station(self, user: str) -> Station:
@@ -255,30 +304,44 @@ class Cluster:
                 return
             for rec in r.json().get("jobs", []):
                 meta = rec.get("meta") or {}
-                if rec.get("job") in self.watching or not meta.get("user") or not meta.get("spec"):
+                if rec.get("job") in self.watching:
                     continue
-                if rec.get("status") == "done":
-                    self.watching.add(rec["job"])
-                    try:
-                        st = self.station(meta["user"])
-                        spec = meta["spec"]
-                        guard_lyrics(spec)
-                        # Queue the orphan only when it belongs to whatever the listener is tuned to now.
-                        # A Vibe song finished across a restart must not land on a named station, and vice versa.
-                        if spec.get("is_single") or spec.get("station_id") != st.active_station_id:
-                            spec["epoch"] = -1
-                        else:
-                            spec["epoch"] = st.epoch
-                        res = rec["result"]
-                        raw, cover, lrc = await self.collect(node, spec, res)
-                        cover = await self.paint(spec) if (tuning.get("art") and not cover) else cover
-                        lrc = lrc or await self.align(spec, raw, st.user)
-                        await self.finish(st, spec, res, raw, node, cover, lrc)
-                        log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
-                    finally:
-                        self.watching.discard(rec["job"])
-                elif rec.get("status") in ("error", "busy"):
-                    await self.drop(node, f"/files/{rec['job']}.flac")
+                if rec.get("status") in ("error", "busy"):
+                    await self.drop_job_files(node, rec)
+                    continue
+                if rec.get("status") != "done":
+                    continue
+                if not meta.get("user") or not meta.get("spec"):
+                    await self.drop_job_files(node, rec)
+                    continue
+                spec = meta["spec"]
+                if not self.song_can_exist(meta["user"], spec):
+                    await self.drop_job_files(node, rec)
+                    log.info("dropped orphaned job %s from %s: target no longer exists", rec["job"][:8], node.name)
+                    continue
+                self.watching.add(rec["job"])
+                try:
+                    st = self.station(meta["user"])
+                    guard_lyrics(spec)
+                    # Queue the orphan only when it belongs to whatever the listener is tuned to now.
+                    # A Vibe song finished across a restart must not land on a named station, and vice versa.
+                    if spec.get("is_single") or spec.get("station_id") != st.active_station_id:
+                        spec["epoch"] = -1
+                    else:
+                        spec["epoch"] = st.epoch
+                    res = rec["result"]
+                    raw, cover, lrc = await self.collect(node, spec, res)
+                    self.require_song(st.user, spec)
+                    cover = await self.paint(spec) if (tuning.get("art") and not cover) else cover
+                    self.require_song(st.user, spec)
+                    lrc = lrc or await self.align(spec, raw, st.user)
+                    await self.finish(st, spec, res, raw, node, cover, lrc)
+                    log.info("adopted orphaned job %s from %s", rec["job"][:8], node.name)
+                except SongGone:
+                    await self.drop_job_files(node, rec)
+                    log.info("dropped orphaned job %s from %s: target no longer exists", rec["job"][:8], node.name)
+                finally:
+                    self.watching.discard(rec["job"])
         except Exception as e:
             log.warning("adopt on %s: %s", node.name, e)
 
@@ -310,7 +373,7 @@ class Cluster:
 
     # ---------- the loop ----------
     async def run(self):
-        asyncio.create_task(self.poll_health())
+        self.health_task = asyncio.create_task(self.poll_health())
         while True:
             try:
                 self.node_free.clear()
@@ -322,6 +385,20 @@ class Cluster:
             except asyncio.TimeoutError:
                 pass
 
+    async def shutdown(self):
+        """Stop generation, drop in-flight work, and sweep staging leftovers. Safe to call more than once."""
+        self.shutting_down = True
+        pending = [t for t in [self.health_task, *self.tasks] if t and not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            await self.client.aclose()
+        except Exception:
+            pass
+        audio.sweep_generation_leftovers()
+
     def schedule(self):
         online = self.pool_online()
         for st in self.stations.values():   # say why nothing new is coming; clear it once the pool is back
@@ -332,7 +409,9 @@ class Cluster:
         if not online:
             return
         want = [st for st in self.stations.values()
-                if st.active() and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
+                if st.active() and db.user_exists(st.user)
+                and (not st.active_station_id or db.sub_station(st.user, st.active_station_id))
+                and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
         want.sort(key=lambda s: (s.ahead(), s.last_seen))
         for st in want:
             node = self.pick_node()
@@ -417,11 +496,15 @@ class Cluster:
             spec["messages_user"] = job["prompt"]
             spec.setdefault("composer", composer_credit(comp.label if comp else node.label))
             job["title"] = spec.get("title") or ""
+            self.require_song(user, spec)
             tid = await self.render_song(st, lease, spec, tuning.pick_seed())
             if tid is None:
                 raise RuntimeError("The studio got busy. Try again in a minute.")
             job.update(status="done", track_id=tid)
             log.info("single %s '%s' filed for %s", tid, spec["title"], user)
+        except SongGone:
+            log.info("dropped single for %s: target no longer exists", user)
+            job.update(status="failed", error="That song can no longer be saved.")
         except Exception as e:
             log.warning("single render for %s on %s failed: %s", user, node.name, e)
             job.update(status="failed", error=str(e)[:200] if isinstance(e, RuntimeError) else
@@ -461,13 +544,19 @@ class Cluster:
                 raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
             spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
             spec["epoch"] = -1   # filed in guest's library, never queued on a station
+            spec["ticket"] = token
             spec.setdefault("composer", composer_credit(comp.label if comp else node.label))
+            self.require_song(user, spec)
             tid = await self.render_song(st, lease, spec, tuning.pick_seed())
             if tid is None:
                 raise RuntimeError("The studio got busy. Try again in a minute.")
             db.ex("UPDATE share_links SET track_id=? WHERE token=? AND kind='genpass'", tid, token)
             job.update(status="done", track_id=tid)
             log.info("ticket song %s filed for guest", tid)
+        except SongGone:
+            log.info("dropped ticket song: target no longer exists")
+            job.update(status="failed", error="That song can no longer be saved.")
+            db.ex("UPDATE share_links SET uses_left=1 WHERE token=? AND kind='genpass' AND track_id IS NULL", token)
         except Exception as e:
             log.warning("ticket render on %s failed: %s", node.name, e)
             job.update(status="failed", error=str(e)[:200] if isinstance(e, RuntimeError) else
@@ -534,11 +623,14 @@ class Cluster:
 
     async def collect(self, node: Worker, spec: dict, res: dict) -> tuple[bytes, dict | None, str | None]:
         """Fetch a finished render (and any cover/LRC a pre-capability worker bundled), then clean the worker."""
-        raw = (await self.get(node, res["file"])).content
-        cover = await self.fetch_cover(node, res)
-        lrc = await self.fetch_lrc(node, spec, res)
-        await self.drop(node, res["file"])
-        return raw, cover, lrc
+        try:
+            raw = (await self.get(node, res["file"])).content
+            cover = await self.fetch_cover(node, res)
+            lrc = await self.fetch_lrc(node, spec, res)
+            return raw, cover, lrc
+        finally:
+            if res.get("file"):
+                await self.drop(node, res["file"])
 
     async def render_song(self, st: Station, lease: Lease, spec: dict, seed: int, job: dict | None = None) -> str | None:
         """Record one planned song: audio on the leased render_audio worker and the cover on a render_art worker at
@@ -546,10 +638,14 @@ class Cluster:
         Returns the track id, or None if the render worker answered busy (409; the spec is not consumed)."""
         node = lease.worker
         guard_lyrics(spec)
+        self.require_song(st.user, spec)
         t0 = time.time()
         art_w = self.registry.route("render_art") if tuning.get("art") else None
         bundle = bool(tuning.get("art") and node.legacy and (art_w is None or art_w is node))
         art_task = asyncio.create_task(self.paint(spec, art_w)) if (art_w and not bundle) else None
+        job_id = None
+        worker_clean = False
+        res: dict = {}
         try:
             node.phase = "generating"
             r = await self.post(node, "/generate", json=self.render_body(st.user, spec, seed, node, bundle), timeout=30)
@@ -565,8 +661,12 @@ class Cluster:
             try:
                 res = await self.wait_job(node, job_id)
                 raw, cover, lrc = await self.collect(node, spec, res)
+                worker_clean = True
             finally:
                 self.watching.discard(job_id)
+                if not worker_clean:
+                    await self.drop_job_files(node, {"job": job_id, "result": res})
+            self.require_song(st.user, spec)
             audio_done = time.time()
             node.jobs += 1
             node.fails = 0
@@ -576,11 +676,13 @@ class Cluster:
                 job["stage"] = "finishing"
             if art_task:
                 cover = await art_task or cover
+            self.require_song(st.user, spec)
             t_align = time.time()
             if not lrc:
                 lrc, aligner = await self.align(spec, raw, st.user, with_worker=True)
             else:
                 aligner = node.name
+            self.require_song(st.user, spec)
             pipeline = {
                 "render_audio": node.name, "render_art": (cover or {}).get("node") or (node.name if cover else None),
                 "align_lyrics": aligner if lrc else None,
@@ -592,6 +694,8 @@ class Cluster:
         except BaseException:
             if art_task and not art_task.done():
                 art_task.cancel()
+            if job_id and not worker_clean:
+                await self.drop_job_files(node, {"job": job_id, "result": res})
             raise
 
     async def spec_for(self, st: Station, node: Worker | None = None) -> dict:
@@ -795,6 +899,7 @@ class Cluster:
             }
             job["vocals"] = bool(s.get("vocals", True))
             spec = await self.spec_for(st)
+            self.require_song(st.user, spec)
             seed = tuning.pick_seed()
             job.update(title=spec["title"], stage="generating", started=time.time(),
                        genre=spec.get("genre") or "", mood=spec.get("mood") or "",
@@ -813,6 +918,8 @@ class Cluster:
             if spec:
                 st.prompts.appendleft(spec)
             log.info("%s busy (%s); rerouting", node.name, e)
+        except SongGone:
+            log.info("dropped in-flight song for %s: target no longer exists", st.user)
         except Exception as e:
             log.exception("job on %s failed", node.name)
             st.error = f"{node.label}: {str(e)[:200]}"
@@ -845,6 +952,7 @@ class Cluster:
             return None
         prompt = art.prompt(spec, spec.get("art", ""))
         lease = Lease(w, "render_art", "painting")
+        path = None
         try:
             r = await self.post(w, "/art", json=self.art_body(prompt), timeout=900)
             if r.status_code == 404:   # it stopped providing render_art; the next health poll re-learns its set
@@ -852,10 +960,10 @@ class Cluster:
                 return None
             r.raise_for_status()
             res = r.json()
+            path = res.get("file")
             got = await self.get(w, res["file"], timeout=60)
             got.raise_for_status()
             png = await asyncio.to_thread(art.normalize, got.content)
-            await self.drop(w, res["file"])
             return {**res, "png": png, "node": w.name}
         except asyncio.CancelledError:
             raise
@@ -864,6 +972,8 @@ class Cluster:
             w.cool("render_art", 60)
             return None
         finally:
+            if path:
+                await self.drop(w, path)
             lease.release()
 
     @staticmethod
@@ -973,6 +1083,7 @@ class Cluster:
 
     async def finish(self, st: Station, spec: dict, res: dict, raw: bytes, node: Worker, cover: dict | None = None,
                      lrc_text: str | None = None, pipeline: dict | None = None, t0: float | None = None):
+        self.require_song(st.user, spec)
         guard_lyrics(spec)
         if lrc_text:
             lrc_text = lyricfix.normalize_lrc(lrc_text, spec.get("lyrics") or "")
@@ -1010,19 +1121,45 @@ class Cluster:
             pipeline["wall_seconds"] = round(time.time() - t0, 1) if t0 else None
             prompt["pipeline"] = pipeline
         t["prompt"] = json.dumps(prompt, ensure_ascii=False, indent=1)
-        await asyncio.to_thread(audio.finish, raw, t, (cover or {}).get("png"), lrc_text)
-        db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,subtitles,language,subtitle_language,
-                 instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
-                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-              tid, st.user, title, filename, t["genre"], t["mood"], t["caption"], t["lyrics"],
-              t.get("subtitles") or "", t.get("language"), t.get("subtitle_language"), int(t["instrumental"]),
-              t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
-              t["seed"], t["hue"], t["created"], spec.get("station_id"), int(bool(spec.get("is_single"))))
-        node.last_job = {"title": title, "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
+        row_written = False
+        try:
+            async with self.commit_lock:
+                self.require_song(st.user, spec)
+                title, filename = filenames.disambiguate_title(raw_title, db.taken_filenames(st.user))
+                t["title"], t["filename"] = title, filename
+                prompt["title"] = title
+                t["prompt"] = json.dumps(prompt, ensure_ascii=False, indent=1)
+                worker = asyncio.ensure_future(asyncio.to_thread(
+                    audio.finish, raw, t, (cover or {}).get("png"), lrc_text,
+                    lambda: self.require_song(st.user, spec)))
+                try:
+                    await worker
+                except asyncio.CancelledError:
+                    try:
+                        await asyncio.shield(worker)
+                    except Exception:
+                        pass
+                    raise
+                self.require_song(st.user, spec)
+                db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,subtitles,language,subtitle_language,
+                         instrumental,prompt,node,composer,seconds,gen_seconds,bpm,keyscale,seed,hue,created,station_id,is_single)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      tid, st.user, t["title"], t["filename"], t["genre"], t["mood"], t["caption"], t["lyrics"],
+                      t.get("subtitles") or "", t.get("language"), t.get("subtitle_language"), int(t["instrumental"]),
+                      t["prompt"], node.name, t["composer"], t["seconds"], t["gen_seconds"], t["bpm"], t["keyscale"],
+                      t["seed"], t["hue"], t["created"], spec.get("station_id"), int(bool(spec.get("is_single"))))
+                row_written = True
+                self.require_song(st.user, spec)
+        except BaseException:
+            if row_written:
+                db.ex("DELETE FROM tracks WHERE id=?", tid)
+            audio.discard_track(st.user, tid, t.get("filename"))
+            raise
+        node.last_job = {"title": t["title"], "seconds": t["seconds"], "gen_seconds": t["gen_seconds"], "at": time.time()}
         if (spec["epoch"] == st.epoch and not spec.get("is_single")
                 and spec.get("station_id") == st.active_station_id):
             st.upcoming.append(tid)
-        log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen%s%s%s)", tid, title, st.user, node.name,
+        log.info("track %s '%s' for %s on %s (%.0fs audio, %.0fs gen%s%s%s)", tid, t["title"], st.user, node.name,
                  t["seconds"] or 0, t["gen_seconds"] or 0, ", synced" if lrc_text else "",
                  f", art on {cover.get('node')}" if cover and cover.get("node") else "",
                  f", wall {pipeline['wall_seconds']}s" if pipeline and pipeline.get("wall_seconds") else "")
@@ -1078,12 +1215,15 @@ class Cluster:
                 spec["composer"] = composer_credit(node.label)
             rec["title"] = spec.get("title") or ""
             seed = tuning.pick_seed()
+            self.require_song(user, spec)
             tid = await self.render_song(st, lease, spec, seed)
             if tid is None:
                 rec["status"], rec["error"] = "error", "That studio is busy. Nothing was saved."
                 return
             rec["track_id"] = tid
             rec["status"] = "done"
+        except SongGone:
+            rec["status"], rec["error"] = "error", "That song can no longer be saved."
         except Exception as e:
             log.exception("bench render on %s", node.name)
             rec["status"], rec["error"] = "error", str(e)[:200]
