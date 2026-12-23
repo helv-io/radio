@@ -1724,6 +1724,7 @@ function render() {
     $("#art").src = t.cover; $("#art").alt = "Cover art for " + t.title;
     setTitle(t.title);
     $("#artist").textContent = t.artist;
+    setMobileNow(t.title, t.artist);
     paintSongMeta($("#meta"), t, { player: true });
     $("#like").setAttribute("aria-pressed", t.rating === 1);
     $("#dislike").setAttribute("aria-pressed", t.rating === -1);
@@ -1741,6 +1742,7 @@ function render() {
     setTitle(S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
+    setMobileNow("", "");
     const meta = $("#meta"); meta.classList.remove("song-meta");
     const waitCopy = S.waitFresh
       ? "Hang tight. Takes about a minute, then plays automatically."
@@ -3348,3 +3350,35 @@ function fitTitle() {
   new MutationObserver(() => fitTitle()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui"] });
   titleMQ.addEventListener?.("change", () => fitTitle());
 })();
+
+/* Mobile station header: the now-playing title (and artist, only when there is comfortable room)
+   sits in the otherwise empty left side of the tune / theme row. Desktop and TV never show it. */
+function setMobileNow(title, artist) {
+  const box = $("#who-now");
+  if (!box) return;
+  const tEl = $("#who-now-title"), aEl = $("#who-now-artist");
+  title = String(title || "").trim();
+  artist = String(artist || "").trim();
+  if (tEl.textContent !== title) tEl.textContent = title;
+  if (aEl.textContent !== artist) aEl.textContent = artist;
+  box.hidden = !title;
+  box.title = title && artist ? title + " \u00b7 " + artist : title;
+  fitMobileNow();
+}
+function fitMobileNow() {
+  const box = $("#who-now");
+  if (!box || box.hidden) return;
+  const tEl = $("#who-now-title"), aEl = $("#who-now-artist");
+  // Show the artist only if both lines fit in full; otherwise the title gets the row to itself.
+  aEl.hidden = false;
+  const titleFits = tEl.scrollWidth <= tEl.clientWidth + 1;
+  const artistFits = !!aEl.textContent && aEl.scrollWidth <= aEl.clientWidth + 1;
+  aEl.hidden = !(titleFits && artistFits);
+}
+window.addEventListener("resize", fitMobileNow);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMobileNow);
+if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", fitMobileNow);
+if (window.ResizeObserver) {
+  const whoNow = $("#who-now");
+  if (whoNow) new ResizeObserver(fitMobileNow).observe(whoNow);
+}
