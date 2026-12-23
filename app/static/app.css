@@ -928,14 +928,14 @@ html[data-ui=tv] .nav-icon{display:none!important}
       "who who who";
     align-items:center;
     column-gap:8px;
-    row-gap:8px;
+    row-gap:10px;
   }
   .top.is-tuned .station-back{grid-area:back}
   .top.is-tuned .brand{grid-area:brand;justify-content:center;min-width:0}
   .top.is-tuned .brand img{display:none}
   .top.is-tuned #brand-name{text-align:center;font-size:18px}
   .top.is-tuned #station-share{grid-area:share}
-  .top.is-tuned .who{grid-area:who;margin-left:0;justify-content:flex-end;width:100%}
+  .top.is-tuned .who{grid-area:who;margin-left:0;justify-content:flex-end;align-items:center;width:100%;min-height:44px}
   .station-actions .icon-btn-sm,.station-actions .share-btn{width:44px;height:44px}
 }
 @media (max-width:380px){.brand.tuned #brand-name{font-size:17px}}
@@ -978,10 +978,12 @@ html[data-ui=tv] .nav-icon{display:none!important}
 /* Mobile player: the share-page bar. Album art stays a 48px tile with play overlaid, lyrics fill the rest. */
 @media (max-width:900px){
   html:not([data-ui=tv]),html:not([data-ui=tv]) body{height:100%;overflow:hidden}
-  html:not([data-ui=tv]) .app{height:100dvh;display:flex;flex-direction:column;align-items:stretch;gap:8px;overflow:hidden;
+  html:not([data-ui=tv]) .app{height:100dvh;display:flex;flex-direction:column;align-items:stretch;gap:12px;overflow:hidden;
     padding:calc(8px + var(--safe-t)) 12px calc(10px + var(--safe-b))}
   html:not([data-ui=tv]) .top,html:not([data-ui=tv]) .player,html:not([data-ui=tv]) .side{width:100%;align-self:stretch}
-  html:not([data-ui=tv]) .player{flex:none;position:relative;overflow:visible;display:grid;
+  html:not([data-ui=tv]) .top{flex:none}
+  /* Reset the desktop sticky offset: position:relative + top:20px shifts the compact bar down onto the tab strip. */
+  html:not([data-ui=tv]) .player{flex:none;position:relative;top:auto;overflow:visible;display:grid;
     grid-template-columns:48px minmax(0,1fr) 44px 44px;grid-template-rows:48px;align-items:center;
     column-gap:8px;row-gap:0;padding:4px;border-radius:16px;gap:0 8px}
   html:not([data-ui=tv]) .now-head,html:not([data-ui=tv]) .meta,html:not([data-ui=tv]) .times,
@@ -995,7 +997,13 @@ html[data-ui=tv] .nav-icon{display:none!important}
   html:not([data-ui=tv]) .bar{grid-column:2;grid-row:1;height:32px;margin:0}
   html:not([data-ui=tv]) .transport{grid-column:1;grid-row:1;width:48px;height:48px;margin:0;z-index:2;gap:0}
   html:not([data-ui=tv]) .transport .icon-btn{display:none}
-  html:not([data-ui=tv]) .play{width:48px;height:48px;border-radius:10px;color:#fff;background:rgba(22,14,10,.46);box-shadow:none}
+  html:not([data-ui=tv]) .play{width:48px;height:48px;border-radius:10px;color:#fff;background:rgba(22,14,10,.28);box-shadow:none;
+    transition:transform .1s,background .18s ease}
+  html:not([data-ui=tv]) .play.is-playing{background:rgba(22,14,10,.20)}
+  html:not([data-ui=tv]) .play:focus-visible,html:not([data-ui=tv]) .play:active{background:rgba(22,14,10,.42)}
+  @media (hover:hover){
+    html:not([data-ui=tv]) .play:hover{background:rgba(22,14,10,.42)}
+  }
   html:not([data-ui=tv]) .play svg{width:20px;height:20px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
   html:not([data-ui=tv]) .skip-m{display:grid;place-items:center;grid-column:3;grid-row:1;width:44px;height:44px;
     border:0;border-radius:50%;background:transparent;color:var(--ink);padding:0}
@@ -1003,10 +1011,12 @@ html[data-ui=tv] .nav-icon{display:none!important}
   html:not([data-ui=tv]) body:not(.has-track) .skip-m{opacity:.35;pointer-events:none}
   html:not([data-ui=tv]) .more-wrap{display:block;grid-column:4;grid-row:1;position:relative;width:44px;height:44px}
   html:not([data-ui=tv]) .side{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;
-    padding:8px 12px 12px;border-radius:20px}
-  html:not([data-ui=tv]) .tabs{flex:none;flex-wrap:nowrap;overflow-x:auto;margin:0 0 8px;scrollbar-width:none}
+    padding:10px 12px 12px;border-radius:20px}
+  html:not([data-ui=tv]) .tabs{flex:none;flex-wrap:nowrap;align-items:center;overflow-x:auto;overflow-y:hidden;
+    gap:4px;padding:4px;margin:0 0 8px;scrollbar-width:none}
   html:not([data-ui=tv]) .tabs::-webkit-scrollbar{display:none}
-  html:not([data-ui=tv]) .tabs [role=tab]{flex:1 1 0;min-width:0;min-height:44px;padding:10px 4px;font-size:12px}
+  html:not([data-ui=tv]) .tabs [role=tab]{flex:1 1 0;min-width:0;min-height:44px;height:44px;
+    padding:0 4px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
   html:not([data-ui=tv]) .side > .panel:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden}
   html:not([data-ui=tv]) #p-lyrics:not([hidden]){display:flex;flex-direction:column;overflow:hidden}
   html:not([data-ui=tv]) #p-lyrics > #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
