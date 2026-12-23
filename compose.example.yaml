@@ -1,23 +1,82 @@
-# The Komodo stack on docker.helv.io uses this shape.
+# Public Docker Compose example for helv.io Radio.
+# Always pull the published images. Do not point this file at a locally built tag.
+#
+#   docker compose -f compose.example.yaml up -d
+#
+# Then open http://localhost:8000
+# For a signed-in household, put Authelia (or another OIDC proxy) in front; see docs/AUTH.md.
+
 services:
   radio:
-    container_name: radio
     image: ghcr.io/helv-io/radio:latest
-    restart: always
-    network_mode: web
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
     environment:
-      - TZ=America/New_York
-      # Capability workers, in order of preference. What each one does comes from its /health, not from here:
-      # gpu advertises compose,render_audio; the CPU worker container (Komodo stack radio-worker) align_lyrics,render_art,embed.
-      - RADIO_WORKERS=gpu=http://gpu-worker.local:8765,cpu=http://radio-worker:8765
-      - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN}
-      # - RADIO_WORKER_TOKEN_CPU=${RADIO_WORKER_TOKEN_CPU}   # only if the CPU worker has its own token
-      # - RADIO_AFFINITY=compose=gpu,render_art=cpu     # optional routing hints
+      - TZ=UTC
+      - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN:-change-me}
+
+      # --- Workers ----------------------------------------------------------------
+      # RADIO_WORKERS is a comma-separated list of name=url entries, preferred first.
+      # What each worker actually runs is discovered from its /health, not from this file.
+
+      # Single GPU worker: one machine runs compose, audio, art, align, and embed.
+      # - RADIO_WORKERS=studio=http://radio-worker:8765
+
+      # Split two-worker setup: GPU box for Maestro + ACE Music, CPU box for the rest.
+      - RADIO_WORKERS=gpu=http://radio-worker-gpu:8765,cpu=http://radio-worker-cpu:8765
+
+      # Optional routing hints (capability=worker|worker). Any healthy worker with the
+      # capability can still take the job if the preferred one is busy or offline.
+      # - RADIO_AFFINITY=compose=gpu,render_audio=gpu,render_art=cpu,align_lyrics=cpu,embed=cpu
+
+      # --- Stage toggles ----------------------------------------------------------
+      # Set a toggle to 0 to skip that stage even when a worker advertises it.
+      - RADIO_ART=1      # painted covers (render_art). 0 = gradient covers
+      - RADIO_ALIGN=1    # synced karaoke lyrics (align_lyrics). 0 = unsynced lyrics
+      - RADIO_EMBED=1    # semantic taste hints (embed). 0 = numeric taste only
+
     volumes:
-      - /docker/radio:/data
-    labels:
-      - traefik.enable=true
-      - traefik.http.routers.radio.rule=Host(`radio.helv.io`)
-      - traefik.http.routers.radio.entryPoints=websecure
-      - traefik.http.routers.radio.middlewares=authelia@docker
-      - traefik.http.services.radio.loadbalancer.server.port=8000
+      - radio-data:/data
+    depends_on:
+      - radio-worker-gpu
+      - radio-worker-cpu
+
+  # GPU worker: Maestro (compose) and ACE Music (render_audio).
+  radio-worker-gpu:
+    image: ghcr.io/helv-io/radio-worker:latest
+    restart: unless-stopped
+    environment:
+      - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN:-change-me}
+      - RADIO_NODE=gpu
+      - RADIO_WORKER_CAPABILITIES=compose,render_audio
+    # Uncomment for NVIDIA GPUs:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # CPU worker: covers, lyric alignment, and taste embeddings.
+  radio-worker-cpu:
+    image: ghcr.io/helv-io/radio-worker:latest
+    restart: unless-stopped
+    environment:
+      - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN:-change-me}
+      - RADIO_NODE=cpu
+      - RADIO_WORKER_CAPABILITIES=render_art,align_lyrics,embed
+
+  # Single-worker alternative: delete the two services above, uncomment this one,
+  # and switch RADIO_WORKERS to the single-worker line.
+  # radio-worker:
+  #   image: ghcr.io/helv-io/radio-worker:latest
+  #   restart: unless-stopped
+  #   environment:
+  #     - RADIO_WORKER_TOKEN=${RADIO_WORKER_TOKEN:-change-me}
+  #     - RADIO_NODE=studio
+  #     - RADIO_WORKER_CAPABILITIES=compose,render_audio,render_art,align_lyrics,embed
+
+volumes:
+  radio-data:

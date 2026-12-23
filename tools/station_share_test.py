@@ -84,7 +84,7 @@ with TestClient(app) as client:
     owner = TestClient(app)
     owner.cookies.set(auth.SESSION, auth.sign({"u": "ada", "exp": time.time() + 600}, "session"))
     r = owner.get(f"/stations/{sid}")
-    assert r.status_code == 200 and 'id="station-banner"' in r.text and "station-data" not in r.text
+    assert r.status_code == 200 and 'id="station-exit"' in r.text and "station-data" not in r.text
     other = TestClient(app)
     other.cookies.set(auth.SESSION, auth.sign({"u": "bob", "exp": time.time() + 600}, "session"))
     r = other.get(f"/stations/{sid}")

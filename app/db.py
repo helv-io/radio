@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS sub_stations (
   description TEXT NOT NULL,
   language TEXT DEFAULT NULL,
   subtitle TEXT DEFAULT NULL,
+  vocals INTEGER NOT NULL DEFAULT 1,
   created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sub_stations_user ON sub_stations(user, created);
@@ -160,6 +161,8 @@ def conn() -> sqlite3.Connection:
             _conn.execute("ALTER TABLE sub_stations ADD COLUMN language TEXT DEFAULT NULL")
         if "subtitle" not in scols:
             _conn.execute("ALTER TABLE sub_stations ADD COLUMN subtitle TEXT DEFAULT NULL")
+        if "vocals" not in scols:
+            _conn.execute("ALTER TABLE sub_stations ADD COLUMN vocals INTEGER NOT NULL DEFAULT 1")
         ucols = {r["name"] for r in _conn.execute("PRAGMA table_info(users)").fetchall()}
         if "active_station_id" not in ucols:
             _conn.execute("ALTER TABLE users ADD COLUMN active_station_id TEXT DEFAULT NULL")
@@ -386,11 +389,12 @@ def _station_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
         return row
     row["language"] = row.get("language") or None
     row["subtitle"] = row.get("subtitle") or None
+    row["vocals"] = bool(row["vocals"]) if row.get("vocals") is not None else True
     return row
 
 
 def sub_stations(user: str) -> list[dict[str, Any]]:
-    rows = q("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.created,
+    rows = q("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.vocals, s.created,
                        (SELECT COUNT(*) FROM tracks t
                         WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
                 FROM sub_stations s WHERE s.user=? ORDER BY s.created DESC""", user)
@@ -398,25 +402,27 @@ def sub_stations(user: str) -> list[dict[str, Any]]:
 
 
 def sub_station(user: str, sid: str) -> dict[str, Any] | None:
-    return _station_row(one("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.created,
+    return _station_row(one("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.vocals, s.created,
                          (SELECT COUNT(*) FROM tracks t
                           WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
                   FROM sub_stations s WHERE s.user=? AND s.id=?""", user, sid))
 
 
 def create_sub_station(user: str, description: str, title: str | None = None,
-                       language: str | None = None, subtitle: str | None = None) -> dict[str, Any]:
+                       language: str | None = None, subtitle: str | None = None,
+                       vocals: bool = True) -> dict[str, Any]:
     import uuid
     desc = " ".join((description or "").split())
     if not desc:
         raise ValueError("Describe the station first")
     if len(desc) > MAX_STATION_DESC:
         raise ValueError(f"Description must be {MAX_STATION_DESC} characters or fewer")
-    lang, sub = station_langs(language, subtitle)
+    want_vocals = bool(vocals)
+    lang, sub = (None, None) if not want_vocals else station_langs(language, subtitle)
     t = " ".join((title or "").split())[:MAX_STATION_TITLE] or auto_station_title(desc)
     sid = uuid.uuid4().hex[:12]
-    ex("INSERT INTO sub_stations(id, user, title, description, language, subtitle, created) VALUES(?,?,?,?,?,?,?)",
-       sid, user, t, desc, lang, sub, time.time())
+    ex("INSERT INTO sub_stations(id, user, title, description, language, subtitle, vocals, created) VALUES(?,?,?,?,?,?,?,?)",
+       sid, user, t, desc, lang, sub, int(want_vocals), time.time())
     return sub_station(user, sid)  # type: ignore[return-value]
 
 
@@ -436,10 +442,10 @@ def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None
 
 
 def update_sub_station(user: str, sid: str, *, title: str | None = None,
-                       language=..., subtitle=...) -> dict[str, Any] | None:
-    """Edit a station's title and/or Lyrics / Subtitles languages. Description stays immutable.
-    Pass language/subtitle as Ellipsis to leave them unchanged. Clearing language also clears subtitle.
-    Subtitles must use a different language from Lyrics."""
+                       language=..., subtitle=..., vocals=...) -> dict[str, Any] | None:
+    """Edit a station's title, voice, and/or Lyrics / Subtitles languages. Description stays immutable.
+    Pass language/subtitle/vocals as Ellipsis to leave them unchanged. Clearing language also clears subtitle.
+    Instrumental stations never keep Lyrics or Subtitles languages. Subtitles must use a different language from Lyrics."""
     row = sub_station(user, sid)
     if not row:
         return None
@@ -448,6 +454,7 @@ def update_sub_station(user: str, sid: str, *, title: str | None = None,
         t = " ".join((title or "").split())[:MAX_STATION_TITLE]
         if not t:
             raise ValueError("Title cannot be empty")
+    want_vocals = bool(row.get("vocals", True) if vocals is ... else vocals)
     lang = row.get("language")
     sub = row.get("subtitle")
     if language is not ...:
@@ -456,7 +463,10 @@ def update_sub_station(user: str, sid: str, *, title: str | None = None,
         sub = subtitle
     if language is not ... and not norm_lang(language):
         sub = None if subtitle is ... else subtitle
-    lang, sub = station_langs(lang, sub)
-    ex("UPDATE sub_stations SET title=?, language=?, subtitle=? WHERE user=? AND id=?",
-       t, lang, sub, user, sid)
+    if not want_vocals:
+        lang, sub = None, None
+    else:
+        lang, sub = station_langs(lang, sub)
+    ex("UPDATE sub_stations SET title=?, language=?, subtitle=?, vocals=? WHERE user=? AND id=?",
+       t, lang, sub, int(want_vocals), user, sid)
     return sub_station(user, sid)
