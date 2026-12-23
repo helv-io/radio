@@ -13,7 +13,7 @@ settings, no other track.
 - Tokens are `secrets.token_urlsafe(32)`: 256 random bits, 43 URL-safe characters, stored in `share_links`.
 - Public routes, all in `app/share.py`:
   - `GET /s/<token>`: the player page (or a plain 404 / 410 "expired" page).
-  - `GET /s/<token>/{audio.mp3,audio.flac,cover.png,lyrics.lrc,download.mp3,download.flac}`: that one track's files.
+  - `GET /s/<token>/{audio.mp3,audio.flac,cover.png,lyrics.lrc,download.mp3,download.flac,peaks}`: that one track's files.
   - `GET /s/-/{share.css,share.js,fraunces.woff2,jakarta.woff2,icon.svg,placeholder.png}`: the page's own assets
     (`/static/` holds only the public app code).
 - These routes never read `Remote-User`. The token alone picks the track, server side; the URL never carries a track id,
