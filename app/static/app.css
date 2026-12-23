@@ -1023,3 +1023,18 @@ html[data-ui=tv] .nav-icon{display:none!important}
   html:not([data-ui=tv]) #p-lyrics .lyrics-sync{flex:1 1 auto;min-height:0;height:auto}
   html:not([data-ui=tv]) #p-lyrics > #lyrics:has(> p.empty){min-height:0;flex:1}
 }
+
+/* Mobile station header: now-playing title in the blank left of the tune / theme row. */
+.who-now{display:none}
+@media (max-width:900px),(hover:none) and (pointer:coarse){
+  html:not([data-ui=tv]) .top.is-tuned .who{justify-content:flex-start;gap:6px}
+  html:not([data-ui=tv]) .top.is-tuned .who-now:not([hidden]){
+    display:flex;flex-direction:column;justify-content:center;flex:1 1 auto;min-width:0;
+    margin-right:auto;padding:0 6px 0 4px;line-height:1.2}
+  html:not([data-ui=tv]) .top.is-tuned .who > :not(.who-now){flex:none}
+  html:not([data-ui=tv]) .top.is-tuned #theme-cycle{margin-left:4px}
+  .who-now-title,.who-now-artist{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who-now-title{font-family:"Fraunces",serif;font-weight:600;font-size:17px;letter-spacing:-.01em;color:var(--ink)}
+  .who-now-artist{margin-top:1px;font-size:12.5px;font-weight:500;color:var(--muted)}
+  .who-now-artist[hidden]{display:none}
+}
