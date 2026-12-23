@@ -722,7 +722,8 @@ class Cluster:
         if st.active_station_id:
             sub = db.sub_station(st.user, st.active_station_id)
             if sub:
-                neutral = {"vocals": True, "genres": [], "mood": ""}
+                vocals = bool(sub.get("vocals", True))
+                neutral = {"vocals": vocals, "genres": [], "mood": ""}
                 recent = [r["title"] for r in db.q(
                     "SELECT title FROM tracks WHERE user=? AND station_id=? ORDER BY created DESC LIMIT 15",
                     st.user, sub["id"])]
@@ -747,9 +748,15 @@ class Cluster:
                     sp["epoch"] = epoch
                     sp["station_id"] = sub["id"]
                     sp["is_single"] = 0
-                    if sub.get("language"):
+                    if not vocals:
+                        sp["instrumental"] = True
+                        sp["lyrics"] = ""
+                        sp.pop("language", None)
+                        sp.pop("subtitle_language", None)
+                        sp.pop("subtitles", None)
+                    elif sub.get("language"):
                         sp["language"] = sub["language"]
-                    if sub.get("subtitle"):
+                    if vocals and sub.get("subtitle"):
                         sp["subtitle_language"] = sub["subtitle"]
                     sp["composer"] = "fallback" if sp.get("fallback") else composer_credit(comp.label if comp else "?")
                     sp["messages_user"] = sub["description"]
@@ -788,8 +795,9 @@ class Cluster:
     async def attach_station_language(self, specs: list[dict], station: dict, comp: Worker | None = None) -> list[dict]:
         """Stamp language metadata and, when Subtitles are set, translate each song line by line.
         Translation failures never drop the song: subtitles stay empty and generation continues."""
-        lang = station.get("language") or None
-        sub = station.get("subtitle") or None
+        instrumental_station = station.get("vocals") is False or station.get("vocals") == 0
+        lang = None if instrumental_station else (station.get("language") or None)
+        sub = None if instrumental_station else (station.get("subtitle") or None)
         for sp in specs:
             if lang:
                 sp["language"] = lang

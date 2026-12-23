@@ -26,7 +26,7 @@
   background:radial-gradient(40vmax 34vmax at 22% 18%,hsl(var(--hue) 55% 42% / .38),transparent 70%),
              radial-gradient(36vmax 30vmax at 85% 80%,hsl(calc(var(--hue) + 40) 50% 38% / .32),transparent 70%)}
 *{box-sizing:border-box}
-/* The hidden attribute must always win, even when a class sets display (e.g. .station-banner{display:flex}). */
+/* The hidden attribute must always win, even when a class sets display. */
 [hidden]{display:none!important}
 html,body{overflow-x:hidden;margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Jakarta",system-ui,sans-serif;-webkit-font-smoothing:antialiased;touch-action:pan-x pan-y}
 button,a,input,textarea,select,summary,[role=button],[role=tab],[role=slider]{touch-action:manipulation}
@@ -41,6 +41,16 @@ svg{width:22px;height:22px;fill:currentColor}
   display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:var(--pane-gap);align-items:start;justify-content:center}
 .top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .brand{display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em;min-width:0}
+.nav-icon{flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--soft);color:var(--ink);display:inline-grid;place-items:center;cursor:pointer}
+.nav-icon svg{width:20px;height:20px;fill:currentColor;stroke:none}
+.nav-icon:hover{background:var(--coral-soft);color:var(--coral-ink)}
+.nav-icon:active{transform:scale(.96)}
+.nav-icon:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.ace-credit{margin:10px 0 0;text-align:center;font-size:11px;letter-spacing:.04em;color:var(--muted)}
+.ace-credit a{color:inherit;text-decoration:none}
+.ace-credit a:hover,.ace-credit a:focus-visible{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+.station-voice{align-self:flex-start}
+.lang-pair[hidden]{display:none!important}
 #brand-name{white-space:nowrap}
 .brand img{border-radius:9px}
 .who{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:14px}
@@ -728,8 +738,8 @@ html[data-ui=tv] #song-details,html[data-ui=tv] details.song-details{display:non
 .primary-pill{background:var(--coral-soft);border-color:var(--coral);color:var(--coral-ink)}
 .primary-pill:hover{border-color:var(--coral);color:var(--coral-ink)}
 
-/* Station controls (Share, Exit) sit inline in the header right after the station name; the old banner row is gone. */
-.station-banner{display:inline-flex;align-items:center;gap:2px;flex:none;margin-left:-2px}
+/* Station Back and Share are real header controls, with a filled hit target so they read as buttons. */
+.top.is-tuned .brand{flex:1 1 auto}
 
 details.song-details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
 details.song-details>summary{font-size:13px;color:var(--muted)}
@@ -885,20 +895,35 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
 #brand-name{min-width:0}
 .brand.tuned #brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top .who{margin-left:auto}
-/* TV: the rail brand names the tuned station on one line, so collapsing the rail never changes its height. Station actions (Share, Exit) are not shown on TV. */
+/* TV: the rail brand names the tuned station on one line, so collapsing the rail never changes its height. Station actions (Back, Share) are not shown on TV. */
 html[data-ui=tv] .tv-brand b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html[data-ui=tv] .tv-brand > span:not(.station-banner){flex:1 1 0}
-html[data-ui=tv] .tv-brand .station-banner{display:none!important}
-/* Narrow phones: while a station is tuned, the header controls tighten a little so the station name fits beside Share and Exit. */
-@media (max-width:420px){
-  .top:has(#station-banner:not([hidden])){gap:8px}
-  .top:has(#station-banner:not([hidden])) .who{gap:6px}
-  .top:has(#station-banner:not([hidden])) .brand{gap:6px}
-  .top:has(#station-banner:not([hidden])) .theme button{width:31px}
-  .top:has(#station-banner:not([hidden])) .theme-gear{width:32px;height:32px}
-  .top:has(#station-banner:not([hidden])) .station-banner .icon-btn-sm{width:30px;height:30px}
+html[data-ui=tv] .tv-brand > span{flex:1 1 0}
+html[data-ui=tv] .nav-icon{display:none!important}
+
+/* Phones and tablets: Apple HIG / Material 3 navigation bar. 44x44 targets, no squeezed 30px icons. */
+@media (max-width:900px),(hover:none) and (pointer:coarse){
+  .nav-icon{width:44px;height:44px}
+  .nav-icon svg{width:22px;height:22px}
+  .top{gap:8px;min-height:44px}
+  .top.is-tuned{
+    display:grid;
+    grid-template-columns:44px minmax(0,1fr) 44px;
+    grid-template-areas:
+      "back brand share"
+      "who who who";
+    align-items:center;
+    column-gap:8px;
+    row-gap:8px;
+  }
+  .top.is-tuned .station-back{grid-area:back}
+  .top.is-tuned .brand{grid-area:brand;justify-content:center;min-width:0}
+  .top.is-tuned .brand img{display:none}
+  .top.is-tuned #brand-name{text-align:center;font-size:18px}
+  .top.is-tuned #station-share{grid-area:share}
+  .top.is-tuned .who{grid-area:who;margin-left:0;justify-content:flex-end;width:100%}
+  .station-actions .icon-btn-sm,.station-actions .share-btn{width:44px;height:44px}
 }
-@media (max-width:380px){.brand.tuned #brand-name{font-size:18px}}
+@media (max-width:380px){.brand.tuned #brand-name{font-size:17px}}
 
 /* Compact height (phone landscape, short windows): art beside the transport so the cover never fills the viewport.
    Apple size classes and Material compact-height both treat this as a different layout from portrait. */
@@ -920,6 +945,7 @@ html[data-ui=tv] .tv-brand .station-banner{display:none!important}
   .theme button{width:44px;height:44px}
   .theme-gear{width:44px;height:44px}
   .icon-btn{width:48px;height:48px}
+  .icon-btn-sm,.h-dl .remove,.h-dl .share-btn{width:44px;height:44px}
 }
 
 /* Extra-large windows: keep the two-pane scaffold, give the page a little more air (Material large / Ant 1440 board). */

@@ -28,7 +28,7 @@ _CODE_BRACKETS = re.compile(r"[{}<>]")
 _INLINE_TAG = re.compile(r"\[[^\[\]\n]{1,80}\]")
 
 # Proper nouns that must keep their capital wherever they appear in a sung line.
-NAMES = {"jackie": "Jackie", "arthur": "Arthur", "alexa": "Alexa", "siri": "Siri", "grok": "Grok", "helvio": "Helvio"}
+NAMES = {"alexa": "Alexa", "siri": "Siri", "grok": "Grok"}
 # Short all-caps words that are real acronyms or names, kept when an ALL CAPS line is turned into sentence case.
 ACRONYMS = {"DJ", "TV", "USA", "UK", "AI", "CEO", "TSO", "OK", "GPS", "LED", "LEDS", "PM", "AM", "HR", "SQL", "RAM",
             "GPU", "CPU", "NAS", "IP", "HDMI", "USB", "PC", "LA", "NYC", "VIP", "DIY", "AC", "FM", "PA", "ID"}

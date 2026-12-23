@@ -1389,7 +1389,11 @@ def sub_station_messages(station: dict, n: int, *, recent_titles: list[str] | No
     ]
     if recent_titles:
         lines.append("Recent titles on this station (do NOT reuse or echo these): " + "; ".join(recent_titles[:15]) + ".")
-    lines.extend(station_language_lines(station))
+    vocals = station.get("vocals", True)
+    if vocals is False or vocals == 0:
+        lines.append("Voice: instrumental only (no vocals, empty lyrics).")
+    else:
+        lines.extend(station_language_lines(station))
     lines.append(
         f"\nPlan the next {n} distinct songs for this station. Stay 100% faithful to the station brief, "
         "while varying tempo, arrangement, hooks, and lyrics across tracks."

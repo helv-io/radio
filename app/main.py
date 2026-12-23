@@ -135,7 +135,7 @@ def state(request: Request):
     if st.active_station_id and not active_sub:
         # Keep the listener tuned: a missing lookup must not drop playback back onto Vibe.
         active_sub = {"id": st.active_station_id, "user": user, "title": "Station",
-                      "description": "", "language": None, "subtitle": None, "created": 0, "track_count": 0}
+                      "description": "", "language": None, "subtitle": None, "vocals": True, "created": 0, "track_count": 0}
     return {
         "user": user, "display": (u or {}).get("display") or user, "settings": db.user_settings(user),
         "genres": maestro.GENRES, "moods": maestro.MOODS, "current": track_json(db.track(st.current)) if st.current else None,
@@ -390,12 +390,14 @@ class StationCreate(BaseModel):
     title: str | None = None
     language: str | None = None
     subtitle: str | None = None
+    vocals: bool | None = None
 
 
 class StationRename(BaseModel):
     title: str | None = None
     language: str | None = None
     subtitle: str | None = None
+    vocals: bool | None = None
 
 
 class StationPlay(BaseModel):
@@ -413,7 +415,10 @@ def list_stations(request: Request):
 def create_station(b: StationCreate, request: Request):
     user = user_of(request)
     try:
-        row = db.create_sub_station(user, b.description, b.title, b.language, b.subtitle)
+        vocals = True if b.vocals is None else bool(b.vocals)
+        language = None if not vocals else b.language
+        subtitle = None if not vocals else b.subtitle
+        row = db.create_sub_station(user, b.description, b.title, language, subtitle, vocals)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "station": row}
@@ -423,14 +428,17 @@ def create_station(b: StationCreate, request: Request):
 def rename_station(sid: str, b: StationRename, request: Request):
     user = user_of(request)
     fields = b.model_fields_set
-    if "title" not in fields and "language" not in fields and "subtitle" not in fields:
+    if "title" not in fields and "language" not in fields and "subtitle" not in fields and "vocals" not in fields:
         raise HTTPException(400, "Nothing to update")
     try:
+        vocals = b.vocals if "vocals" in fields else ...
+        instrumental = vocals is False
         row = db.update_sub_station(
             user, sid,
             title=b.title if "title" in fields else None,
-            language=b.language if "language" in fields else ...,
-            subtitle=b.subtitle if "subtitle" in fields else ...,
+            language=None if instrumental else (b.language if "language" in fields else ...),
+            subtitle=None if instrumental else (b.subtitle if "subtitle" in fields else ...),
+            vocals=vocals,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -1482,7 +1490,7 @@ SPA_PATHS = ("/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "
 
 def _public_station(sid: str) -> dict | None:
     return db._station_row(db.one(
-        "SELECT id, user, title, description, language, subtitle, created FROM sub_stations WHERE id=?", sid))
+        "SELECT id, user, title, description, language, subtitle, vocals, created FROM sub_stations WHERE id=?", sid))
 
 
 def _public_station_tracks(st: dict) -> list[dict]:

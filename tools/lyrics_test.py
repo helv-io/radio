@@ -24,11 +24,11 @@ assert N("[Verse 1\nI bought the GPU\n\n[Pre-Chorus\nThe cloud said\n\n[Chorus\n
     "[Verse 1]\nI bought the GPU\n\n[Pre-Chorus]\nThe cloud said\n\n[Chorus]\nOh"
 # Neon Dreams: a stray carriage return
 assert N("[Verse 2 - Driving Beat]\r\nRewind the tape") == "[Verse 2 - Driving Beat]\nRewind the tape"
-# Alexa Took Our Jobs, Arthur's Floor is Lava, Sunbeam Hold...: lowercase line starts and a lowercase name
+# Lowercase line starts are capitalized; contractions keep their apostrophes.
 assert N("[Verse 1]\nI used to wake up early, coffee in my hand\npunch the clock at nine\n\n[Verse 3]\n\"your call is important\" on rewind") == \
     "[Verse 1]\nI used to wake up early, coffee in my hand\nPunch the clock at nine\n\n[Verse 3]\n\"Your call is important\" on rewind"
-assert N("[Verse 1]\njackie set the gym up high\ni think i'll stay, i'd go, i've seen it") == \
-    "[Verse 1]\nJackie set the gym up high\nI think I'll stay, I'd go, I've seen it"
+assert N("[Verse 1]\nriver set the gym up high\ni think i'll stay, i'd go, i've seen it") == \
+    "[Verse 1]\nRiver set the gym up high\nI think I'll stay, I'd go, I've seen it"
 # invisible / control characters and zero-width spaces
 assert N("[Verse 1]\nNeon\u200b dreams\x00 in purple\ufeff haze\nLine two\nLine three") == "[Verse 1]\nNeon dreams in purple haze\nLine two\nLine three"
 # section tag case

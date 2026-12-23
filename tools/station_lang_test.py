@@ -52,6 +52,9 @@ assert "EVERY song title" in forced[1]["content"]
 assert "[Verse 1]" in forced[1]["content"] and "blank line" in forced[1]["content"]
 zh = maestro.sub_station_messages({**plain, "language": "zh"}, 1)
 assert "Simplified" in zh[1]["content"]
+inst_brief = maestro.sub_station_messages({**plain, "vocals": False, "language": "it", "subtitle": "en"}, 1)
+assert "instrumental only" in inst_brief[1]["content"]
+assert "Lyrics language" not in inst_brief[1]["content"]
 # unset vs explicit empty language: same brief
 empty = maestro.sub_station_messages({**plain, "language": None, "subtitle": None}, 2)
 assert empty[1]["content"] == base[1]["content"]
@@ -118,6 +121,25 @@ with TestClient(app) as client:
     # rename-only PATCH still works
     renamed = client.patch(f"/api/stations/{plain_st['id']}", json={"title": "Still Plain"}).json()["station"]
     assert renamed["title"] == "Still Plain" and renamed.get("language") in (None, "")
+    # Instrumental stations ignore Lyrics / Subtitles instead of storing them
+    inst = client.post("/api/stations", json={
+        "description": "Late night synthwave instrumentals",
+        "title": "Night Drive",
+        "vocals": False,
+        "language": "it",
+        "subtitle": "en",
+    }).json()["station"]
+    assert inst["vocals"] is False
+    assert inst.get("language") in (None, "") and inst.get("subtitle") in (None, "")
+    flipped = client.patch(f"/api/stations/{st['id']}", json={
+        "vocals": False, "language": "pt", "subtitle": "en",
+    }).json()["station"]
+    assert flipped["vocals"] is False
+    assert flipped.get("language") in (None, "") and flipped.get("subtitle") in (None, "")
+    restored = client.patch(f"/api/stations/{st['id']}", json={
+        "vocals": True, "language": "it", "subtitle": "en",
+    }).json()["station"]
+    assert restored["vocals"] is True and restored["language"] == "it" and restored["subtitle"] == "en"
 
     # track record returns subtitles wherever lyrics are returned
     db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,subtitles,language,subtitle_language,
@@ -159,6 +181,11 @@ async def run_attach():
         [{"title": "Plain", "lyrics": LYRICS, "instrumental": False}],
         {"language": None, "subtitle": None}, FakeComp())
     assert "subtitles" not in none[0] or not none[0].get("subtitles")
+    skipped = await cl.attach_station_language(
+        [{"title": "Night Drive", "lyrics": LYRICS, "instrumental": True}],
+        {"language": "it", "subtitle": "en", "vocals": False}, FakeComp())
+    assert skipped[0].get("language") in (None, "") and skipped[0].get("subtitle_language") in (None, "")
+    assert not skipped[0].get("subtitles")
     # worker payload stays caption + lyrics; no invented language field
     body = cl.render_body("ada", {"caption": "Warm folk song with a soft vocal, 90 BPM", "lyrics": LYRICS}, 7)
     assert "language" not in body and "vocal_language" not in body
@@ -175,4 +202,10 @@ js = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.js").read
 assert "FLAG_SVG" in js and "mountLangDrop" in js
 assert "exclude: () => lyrics.getValue()" in js
 assert "subs.getValue() === lang" in js
+assert 'id="station-lang-pair"' in html and 'id="station-edit-lang-pair"' in html
+assert "data-station-vocals" in html and "data-station-edit-vocals" in html
+assert "syncStationLangs" in js and "syncStationEditLangs" in js
+assert "setLangPairVisible" in js
+assert "S.stationVocals ? stationLangPayload(createLangs)" in js
+assert "S.stationEditVocals ? stationLangPayload(editLangs)" in js
 print("station lang ui ok")

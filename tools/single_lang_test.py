@@ -276,4 +276,7 @@ assert "subs.getValue() === lang" in js
 assert "syncSingleLangs" in js
 assert "subtitle_language: langs.subtitle" in js
 assert "S.singleVocals ? stationLangPayload(singleLangs)" in js
+assert 'id="single-lang-pair"' in html
+assert "setLangPairVisible($(\"#single-lang-pair\")" in js
+assert "pairEl.hidden = !on" in js
 print("single lang ui ok")
