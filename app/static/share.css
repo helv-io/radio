@@ -110,7 +110,13 @@ body.playing .art{transform:scale(1.04)}
   .share:has(.player) .bar span{display:none}
   .share:has(.player) #wave{display:block;width:100%;height:100%}
   .share:has(.player) .transport{grid-column:1;grid-row:1;width:48px;height:48px;z-index:2}
-  .share:has(.player) .play{width:48px;height:48px;border-radius:10px;color:#fff;background:rgba(22,14,10,.46);box-shadow:none}
+  .share:has(.player) .play{width:48px;height:48px;border-radius:10px;color:#fff;background:rgba(22,14,10,.28);box-shadow:none;
+    transition:transform .1s,background .18s ease}
+  .share:has(.player) .play.is-playing{background:rgba(22,14,10,.20)}
+  .share:has(.player) .play:focus-visible,.share:has(.player) .play:active{background:rgba(22,14,10,.42)}
+  @media (hover:hover){
+    .share:has(.player) .play:hover{background:rgba(22,14,10,.42)}
+  }
   .share:has(.player) .play svg{width:20px;height:20px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
   .share:has(.player) .more-wrap{display:block;grid-column:3;grid-row:1;position:relative;width:44px;height:44px}
   .more-btn{width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center}
