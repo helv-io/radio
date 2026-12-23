@@ -381,9 +381,17 @@
     });
     var st = document.getElementById("station"), out = document.getElementById("tv-station");
     if (st && out) out.textContent = st.textContent;
-    var name = { system: "System", light: "Light", dark: "Dark" }[root.dataset.themePref || "system"] || "System";
+    var pref = root.dataset.themePref || "system";
+    var name = { system: "System", light: "Light", dark: "Dark" }[pref] || "System";
     var tn = document.getElementById("tv-theme-name");
     if (tn) tn.textContent = name;
+    var icon = document.getElementById("tv-theme-icon");
+    var icons = {
+      system: '<path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/>',
+      light: '<circle cx="12" cy="12" r="4.5"/><path d="M11 2.5h2v3h-2zM11 18.5h2v3h-2zM2.5 11h3v2h-3zM18.5 11h3v2h-3zM4.6 6l1.4-1.4 2.1 2.1-1.4 1.4zM15.9 17.3l1.4-1.4 2.1 2.1-1.4 1.4zM4.6 18l2.1-2.1 1.4 1.4L6 19.4zM15.9 6.7 18 4.6l1.4 1.4-2.1 2.1z"/>',
+      dark: '<path d="M20.3 14.6A8.5 8.5 0 0 1 9.4 3.7a.75.75 0 0 0-1-.9 9.75 9.75 0 1 0 12.8 12.8.75.75 0 0 0-.9-1z"/>'
+    };
+    if (icon) icon.innerHTML = icons[pref] || icons.system;
   }
   function wireRail() {
     Array.prototype.forEach.call(document.querySelectorAll("[data-tv-tab]"), function (b) {

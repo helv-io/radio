@@ -236,6 +236,19 @@ h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--mu
 
 /* Theme switch: one inline segmented control, never wraps. Icons are filled shapes, so they look
    right even if an older cached stylesheet styles SVGs with fill: currentColor. */
+.theme-cycle{display:none;flex:none;width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--muted);place-items:center;padding:0}
+.theme-cycle:hover{background:var(--soft);color:var(--ink)}
+.theme-cycle svg{width:20px;height:20px;fill:currentColor;stroke:none}
+.theme-cycle:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.skip-m,.more-wrap{display:none}
+.more-btn{width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
+.more-btn:hover,.more-btn[aria-expanded=true]{background:var(--soft);color:var(--ink)}
+.more-btn svg{width:22px;height:22px;fill:currentColor}
+.more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:188px;padding:6px;border-radius:14px;
+  background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.more-item{display:block;width:100%;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;text-align:left}
+.more-item:hover,.more-item:focus-visible{background:var(--soft)}
+.more-item[aria-pressed=true]{color:var(--coral-ink);background:var(--coral-soft)}
 .theme{display:inline-flex;flex-wrap:nowrap;flex:none;background:var(--soft);border-radius:999px;padding:3px;gap:2px}
 .theme button{flex:none;width:36px;height:32px;border:0;border-radius:999px;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
 .theme button[aria-pressed=true]{background:var(--seg-on);color:var(--ink);box-shadow:var(--sel-shadow)}
@@ -871,11 +884,13 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
 
 /* Mobile Singles: the composer controls stay on one line, and a single's actions stay on one line. */
 @media (max-width:520px){
-  #single-form .create-row{flex-wrap:nowrap;gap:8px}
+  #station-form .create-row,#single-form .create-row{flex-wrap:wrap;gap:8px}
+  #station-form .create-row input{flex:1 1 100%}
+  #station-form .create-row .primary-btn{margin-left:auto}
   #single-form .create-row .seg{flex:none}
   #single-form .create-row .seg button{flex:none;padding:7px 12px;white-space:nowrap}
   #single-form .char-count{white-space:nowrap}
-  #single-form #single-submit{flex:none;white-space:nowrap;margin-left:0}
+  #single-form #single-submit{flex:none;white-space:nowrap;margin-left:auto}
   #singles-list .h-dl{flex-wrap:nowrap;gap:5px}
   #singles-list .h-dl .pill{white-space:nowrap}
   .station-tracks .h-dl{flex-wrap:nowrap}
@@ -952,4 +967,49 @@ html[data-ui=tv] .nav-icon{display:none!important}
 @media (min-width:1600px){
   html:not([data-ui=tv]){--page-x:32px;--pane-gap:32px}
   html:not([data-ui=tv]) .app{max-width:1440px}
+}
+
+/* Mobile: one cycling theme button, matching the TV rail. Desktop keeps the three-way pill. */
+@media (max-width:900px),(hover:none) and (pointer:coarse){
+  html:not([data-ui=tv]) .theme{display:none}
+  html:not([data-ui=tv]) .theme-cycle{display:grid}
+}
+
+/* Mobile player: the share-page bar. Album art stays a 48px tile with play overlaid, lyrics fill the rest. */
+@media (max-width:900px){
+  html:not([data-ui=tv]),html:not([data-ui=tv]) body{height:100%;overflow:hidden}
+  html:not([data-ui=tv]) .app{height:100dvh;display:flex;flex-direction:column;align-items:stretch;gap:8px;overflow:hidden;
+    padding:calc(8px + var(--safe-t)) 12px calc(10px + var(--safe-b))}
+  html:not([data-ui=tv]) .top,html:not([data-ui=tv]) .player,html:not([data-ui=tv]) .side{width:100%;align-self:stretch}
+  html:not([data-ui=tv]) .player{flex:none;position:relative;overflow:visible;display:grid;
+    grid-template-columns:48px minmax(0,1fr) 44px 44px;grid-template-rows:48px;align-items:center;
+    column-gap:8px;row-gap:0;padding:4px;border-radius:16px;gap:0 8px}
+  html:not([data-ui=tv]) .now-head,html:not([data-ui=tv]) .meta,html:not([data-ui=tv]) .times,
+  html:not([data-ui=tv]) .track-actions,html:not([data-ui=tv]) .status,html:not([data-ui=tv]) .ace-credit,
+  html:not([data-ui=tv]) .song-details{display:none}
+  html:not([data-ui=tv]) .art-wrap{grid-column:1;grid-row:1;width:48px;height:48px;max-width:48px;min-height:0;
+    aspect-ratio:auto;border-radius:10px;margin:0}
+  html:not([data-ui=tv]) .eq i{width:4px;height:18px;border-radius:3px}
+  html:not([data-ui=tv]) .eq{gap:3px}
+  html:not([data-ui=tv]) .now{display:contents}
+  html:not([data-ui=tv]) .bar{grid-column:2;grid-row:1;height:32px;margin:0}
+  html:not([data-ui=tv]) .transport{grid-column:1;grid-row:1;width:48px;height:48px;margin:0;z-index:2;gap:0}
+  html:not([data-ui=tv]) .transport .icon-btn{display:none}
+  html:not([data-ui=tv]) .play{width:48px;height:48px;border-radius:10px;color:#fff;background:rgba(22,14,10,.46);box-shadow:none}
+  html:not([data-ui=tv]) .play svg{width:20px;height:20px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
+  html:not([data-ui=tv]) .skip-m{display:grid;place-items:center;grid-column:3;grid-row:1;width:44px;height:44px;
+    border:0;border-radius:50%;background:transparent;color:var(--ink);padding:0}
+  html:not([data-ui=tv]) .skip-m svg{width:22px;height:22px;fill:currentColor}
+  html:not([data-ui=tv]) body:not(.has-track) .skip-m{opacity:.35;pointer-events:none}
+  html:not([data-ui=tv]) .more-wrap{display:block;grid-column:4;grid-row:1;position:relative;width:44px;height:44px}
+  html:not([data-ui=tv]) .side{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;
+    padding:8px 12px 12px;border-radius:20px}
+  html:not([data-ui=tv]) .tabs{flex:none;flex-wrap:nowrap;overflow-x:auto;margin:0 0 8px;scrollbar-width:none}
+  html:not([data-ui=tv]) .tabs::-webkit-scrollbar{display:none}
+  html:not([data-ui=tv]) .tabs [role=tab]{flex:1 1 0;min-width:0;min-height:44px;padding:10px 4px;font-size:12px}
+  html:not([data-ui=tv]) .side > .panel:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden}
+  html:not([data-ui=tv]) #p-lyrics:not([hidden]){display:flex;flex-direction:column;overflow:hidden}
+  html:not([data-ui=tv]) #p-lyrics > #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  html:not([data-ui=tv]) #p-lyrics .lyrics-sync{flex:1 1 auto;min-height:0;height:auto}
+  html:not([data-ui=tv]) #p-lyrics > #lyrics:has(> p.empty){min-height:0;flex:1}
 }

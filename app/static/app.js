@@ -1729,6 +1729,12 @@ function render() {
     $("#dislike").setAttribute("aria-pressed", t.rating === -1);
     $("#dl-mp3").href = "/api/tracks/" + t.id + "/download?format=mp3";
     $("#dl-flac").href = "/api/tracks/" + t.id + "/download?format=flac";
+    if ($("#dl-mp3-m")) $("#dl-mp3-m").href = $("#dl-mp3").href;
+    if ($("#dl-flac-m")) $("#dl-flac-m").href = $("#dl-flac").href;
+    const likeItem = document.querySelector('[data-more="like"]');
+    const dislikeItem = document.querySelector('[data-more="dislike"]');
+    if (likeItem) { likeItem.textContent = t.rating === 1 ? "Liked" : "Like"; likeItem.setAttribute("aria-pressed", String(t.rating === 1)); }
+    if (dislikeItem) { dislikeItem.textContent = t.rating === -1 ? "Disliked" : "Dislike"; dislikeItem.setAttribute("aria-pressed", String(t.rating === -1)); }
   } else {
     const det = $("#song-details"); if (det) { det.hidden = true; det.open = false; }
     WAVE.id = null; WAVE.peaks = null; drawWave();
@@ -2939,9 +2945,38 @@ function init() {
   $("#play").onclick = () => togglePlay();
   $("#prev").onclick = () => previous();
   $("#skip").onclick = () => next("skip");
+  if ($("#skip-m")) $("#skip-m").onclick = () => next("skip");
   $("#like").onclick = () => rate(1);
   $("#dislike").onclick = () => rate(-1);
   $("#share").onclick = () => shareTrack(S.track);
+  (() => {
+    const more = $("#more"), menu = $("#more-menu");
+    if (!more || !menu) return;
+    const setMenu = open => { menu.hidden = !open; more.setAttribute("aria-expanded", open ? "true" : "false"); };
+    more.onclick = e => { e.stopPropagation(); setMenu(menu.hidden); };
+    menu.addEventListener("click", e => {
+      const item = e.target.closest("[data-more], a.more-item");
+      if (!item) return;
+      const act = item.dataset.more;
+      if (act === "like") $("#like").click();
+      else if (act === "dislike") $("#dislike").click();
+      else if (act === "prev") $("#prev").click();
+      else if (act === "share") $("#share").click();
+      else if (act === "cast") $("#cast").click();
+      setMenu(false);
+    });
+    document.addEventListener("click", e => {
+      if (!menu.hidden && !(e.target.closest && e.target.closest(".more-wrap"))) setMenu(false);
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") setMenu(false); });
+    const cast = $("#cast");
+    const castItem = menu.querySelector('[data-more="cast"]');
+    if (cast && castItem) {
+      const syncCast = () => { castItem.hidden = cast.hidden; };
+      syncCast();
+      new MutationObserver(syncCast).observe(cast, { attributes: true, attributeFilter: ["hidden"] });
+    }
+  })();
   bindSeek();
   drawWave();
   $$('[data-vocals]').forEach(b => b.onclick = () => setPref({ vocals: b.dataset.vocals === "1" }));
@@ -3068,6 +3103,11 @@ init();
 
 // ---------- theme: light / dark / system (default), remembered per browser ----------
 const THEME_COLORS = { light: "#f7efe6", dark: "#1d1613" };
+const THEME_ICONS = {
+  system: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2v15a7.5 7.5 0 0 0 0-15z"/></svg>',
+  light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M11 2.5h2v3h-2zM11 18.5h2v3h-2zM2.5 11h3v2h-3zM18.5 11h3v2h-3zM4.6 6l1.4-1.4 2.1 2.1-1.4 1.4zM15.9 17.3l1.4-1.4 2.1 2.1-1.4 1.4zM4.6 18l2.1-2.1 1.4 1.4L6 19.4zM15.9 6.7 18 4.6l1.4 1.4-2.1 2.1z"/></svg>',
+  dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 14.6A8.5 8.5 0 0 1 9.4 3.7a.75.75 0 0 0-1-.9 9.75 9.75 0 1 0 12.8 12.8.75.75 0 0 0-.9-1z"/></svg>'
+};
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(pref) {
   if (!["light", "dark", "system"].includes(pref)) pref = "system";
@@ -3077,11 +3117,27 @@ function applyTheme(pref) {
   root.dataset.themePref = pref;
   document.querySelector('meta[name="theme-color"]').content = dark ? THEME_COLORS.dark : THEME_COLORS.light;
   $$("[data-theme-pick]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themePick === pref)));
+  const cycle = $("#theme-cycle");
+  if (cycle) {
+    cycle.innerHTML = THEME_ICONS[pref];
+    cycle.setAttribute("aria-label", "Theme: " + pref + ". Change theme");
+    cycle.title = { system: "Match system", light: "Light", dark: "Dark" }[pref];
+  }
 }
 $$("[data-theme-pick]").forEach(b => b.onclick = () => {
   try { localStorage.setItem("radio-theme", b.dataset.themePick); } catch (e) {}
   applyTheme(b.dataset.themePick);
 });
+(() => {
+  const cycle = $("#theme-cycle");
+  if (!cycle) return;
+  cycle.onclick = () => {
+    const order = ["system", "light", "dark"];
+    const next = order[(order.indexOf(document.documentElement.dataset.themePref || "system") + 1) % 3];
+    try { localStorage.setItem("radio-theme", next); } catch (e) {}
+    applyTheme(next);
+  };
+})();
 darkQuery.addEventListener("change", () => applyTheme(document.documentElement.dataset.themePref || "system"));
 applyTheme(document.documentElement.dataset.themePref || "system");
 // Cast and AirPlay: a button that hands the player to a Chromecast (Remote Playback API, Chrome on Android) or an

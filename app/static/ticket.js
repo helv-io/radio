@@ -24,7 +24,7 @@
   }
 
   function say(text) { var h = $("ticket-count"); h.textContent = text; h.classList.toggle("warn", !!text && !/left$/.test(text)); }
-  function count() { var t = $("ticket-prompt"); say((300 - t.value.length) + " left"); }
+  function count() { var t = $("ticket-prompt"); say((500 - t.value.length) + " left"); }
 
   var LANGS = [
     { id: "", name: "Any language", flag: "" },
