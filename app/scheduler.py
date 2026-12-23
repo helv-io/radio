@@ -127,7 +127,7 @@ class Cluster:
         self.plans: dict[str, tuple[float, str, list]] = {}   # bench dry-runs, so a later record uses the same specs
         self.renders: dict[str, dict] = {}
         self.single_queue: deque = deque()         # logged-in user one-off Singles waiting for a studio
-        self.single_jobs: dict[str, dict] = {}     # job_id -> {id, user, status, prompt, vocals, queued, title, error, track_id}
+        self.single_jobs: dict[str, dict] = {}     # job_id -> {id, user, status, prompt, vocals, language, subtitle_language, queued, title, error, track_id}
         self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
         self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
         self.shutting_down = False
@@ -447,12 +447,14 @@ class Cluster:
             t.add_done_callback(self.tasks.discard)
 
     # ---------- logged-in user Singles (isolated one-off songs; never affect Vibe preferences) ----------
-    def single_ask(self, user: str, prompt: str, vocals: bool | None = None) -> dict:
+    def single_ask(self, user: str, prompt: str, vocals: bool | None = None,
+                   language: str | None = None, subtitle_language: str | None = None) -> dict:
         now = time.time()
         self.single_jobs = {k: v for k, v in self.single_jobs.items()
                             if v["status"] in ("queued", "making") or now - v["queued"] < 3600}
         jid = uuid.uuid4().hex[:12]
         job = {"id": jid, "user": user, "status": "queued", "prompt": prompt, "vocals": vocals,
+               "language": language or None, "subtitle_language": subtitle_language or None,
                "queued": now, "title": "", "error": "", "track_id": None}
         self.single_jobs[jid] = job
         self.single_queue.append(jid)
@@ -462,11 +464,13 @@ class Cluster:
     def user_single_jobs(self, user: str) -> list[dict]:
         now = time.time()
         out = []
+        keys = ("id", "status", "prompt", "vocals", "language", "subtitle_language",
+                "title", "error", "track_id", "queued")
         for j in self.single_jobs.values():
             if j["user"] != user:
                 continue
             if j["status"] in ("queued", "making") or now - j["queued"] < 600:
-                out.append({k: j[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")})
+                out.append({k: j.get(k) for k in keys})
         out.sort(key=lambda x: x["queued"], reverse=True)
         return out
 
@@ -481,8 +485,12 @@ class Cluster:
             recent = [r["title"] for r in db.q("SELECT title FROM tracks WHERE user=? AND is_single=1 ORDER BY created DESC LIMIT 12", user)]
             specs = []
             comp = self.composer_node()
+            instrumental = job["vocals"] is False
+            lang = None if instrumental else (job.get("language") or None)
+            sub = None if instrumental else (job.get("subtitle_language") or None)
             if comp:
-                msgs = maestro.single_messages(job["prompt"], vocals=job["vocals"], recent_titles=recent)
+                msgs = maestro.single_messages(job["prompt"], vocals=job["vocals"], recent_titles=recent,
+                                               language=lang)
                 try:
                     specs, _ = maestro.parse(await self.ask_maestro(msgs, 1), neutral)
                 except Exception as e:
@@ -490,6 +498,9 @@ class Cluster:
             if not specs:
                 raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
             spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
+            if lang:
+                spec = (await self.attach_station_language(
+                    [spec], {"language": lang, "subtitle": sub}, comp))[0]
             spec["epoch"] = -1          # isolated: never queued on the live radio station
             spec["is_single"] = 1
             spec["station_id"] = None

@@ -33,9 +33,9 @@ The player seek bar is a smooth filled waveform: the played portion is coral, th
 - **Sharing**: the Share button on a song makes a public, read-only link (`/s/<token>`) to that one song.
   These routes are public in the app's own gate; see [docs/SHARING.md](docs/SHARING.md).
 
-## Station Lyrics and Subtitles
+## Station and Single Lyrics and Subtitles
 
-Each named station can pin **Lyrics** to a language (English, Portuguese, Spanish, Italian, or Chinese) and, once Lyrics is set, add **Subtitles** in another language. Both are optional. When neither is set, the station behaves as before. When Lyrics is set, Maestro writes the title and lyrics in that language, and lyrics alignment (`POST /align`) receives that ISO-639-1 code so synced LRC timestamps follow the sung language. When Subtitles is set, each lyric line gets a matching translation underneath, in a quieter italic so the two languages read as a pair.
+Each named station, and each Single, can pin **Lyrics** to a language (English, Portuguese, Spanish, Italian, or Chinese) and, once Lyrics is set, add **Subtitles** in another language. Both are optional. When neither is set, generation and lyric display stay as before. When Lyrics is set, Maestro writes the title and lyrics in that language, and lyrics alignment (`POST /align`) receives that ISO-639-1 code so synced LRC timestamps follow the sung language. When Subtitles is set, each lyric line gets a matching translation underneath, in a quieter italic so the two languages read as a pair. Instrumental Singles skip Lyrics and Subtitles.
 
 ## Synced lyrics
 

@@ -1490,7 +1490,8 @@ def sub_station_fallback(station: dict, n: int) -> list[dict]:
     } for i in range(max(1, n))]
 
 
-def single_messages(prompt: str, *, vocals: bool | None = None, recent_titles: list[str] | None = None) -> list[dict]:
+def single_messages(prompt: str, *, vocals: bool | None = None, recent_titles: list[str] | None = None,
+                    language: str | None = None) -> list[dict]:
     """Compose one specific one-off Single song (completely isolated from main Vibe preferences)."""
     req = " ".join((prompt or "").split())[:500]
     lines = [
@@ -1502,6 +1503,8 @@ def single_messages(prompt: str, *, vocals: bool | None = None, recent_titles: l
         lines.append("Voice: instrumental only (no vocals, empty lyrics).")
     if recent_titles:
         lines.append("Avoid reusing these recent titles: " + "; ".join(recent_titles[:12]) + ".")
+    if vocals is not False:
+        lines.extend(station_language_lines({"language": language}))
     lines.append("\nPlan 1 complete, vivid, high-craft song that nails this exact request.")
     return [
         {"role": "system", "content": system_prompt()},

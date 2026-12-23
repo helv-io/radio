@@ -526,6 +526,12 @@ def delete_station(sid: str, request: Request, mode: str = Query(...)):
 class SingleAsk(BaseModel):
     prompt: str
     vocals: bool | None = None
+    language: str | None = None
+    subtitle_language: str | None = None
+
+
+SINGLE_JOB_KEYS = ("id", "status", "prompt", "vocals", "language", "subtitle_language",
+                   "title", "error", "track_id", "queued")
 
 
 @app.get("/api/singles")
@@ -548,8 +554,14 @@ def create_single(b: SingleAsk, request: Request):
         raise HTTPException(400, "Describe the song you want to make")
     if len(prompt) > 500:
         raise HTTPException(400, "Description must be 500 characters or fewer")
-    job = cl().single_ask(user, prompt, b.vocals)
-    return JSONResponse({"ok": True, "job": {k: job[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")}}, status_code=202)
+    language = subtitle_language = None
+    if b.vocals is not False:
+        try:
+            language, subtitle_language = db.station_langs(b.language, b.subtitle_language)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    job = cl().single_ask(user, prompt, b.vocals, language, subtitle_language)
+    return JSONResponse({"ok": True, "job": {k: job.get(k) for k in SINGLE_JOB_KEYS}}, status_code=202)
 
 
 @app.get("/api/singles/jobs/{job_id}")
@@ -558,7 +570,7 @@ def single_job_status(job_id: str, request: Request):
     job = cl().single_jobs.get(job_id)
     if not job or job["user"] != user:
         raise HTTPException(404, "Job not found")
-    out = {k: job[k] for k in ("id", "status", "prompt", "vocals", "title", "error", "track_id", "queued")}
+    out = {k: job.get(k) for k in SINGLE_JOB_KEYS}
     if job.get("track_id"):
         t = db.track(job["track_id"])
         if t:
