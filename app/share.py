@@ -41,7 +41,7 @@ ASSETS = {
     "placeholder.png": (STATIC / "icons" / "placeholder.png", "image/png"),
 }
 MEDIA = {"audio.mp3": "mp3", "audio.flac": "flac", "cover.png": "cover",
-         "download.mp3": "mp3", "download.flac": "flac", "lyrics.lrc": "lrc"}
+         "download.mp3": "mp3", "download.flac": "flac", "lyrics.lrc": "lrc", "peaks": "peaks"}
 MIME = {"mp3": "audio/mpeg", "flac": "audio/flac", "cover": "image/png"}
 
 PUBLIC_HEADERS = {
@@ -222,7 +222,7 @@ def _missing(status: int = 404) -> HTMLResponse:
 PLAYER = """<section class="card player" aria-label="Shared song">
   <div class="art-wrap"><img class="art" id="art" src="/s/-/placeholder.png" alt=""></div>
   <div class="now"><h1 id="title"></h1><p class="meta" id="meta"></p></div>
-  <div class="bar" id="bar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+  <div class="bar" id="bar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span><canvas id="wave" aria-hidden="true"></canvas></div>
   <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
   <div class="transport">
     <button id="play" class="play" type="button" aria-label="Play">
@@ -232,6 +232,15 @@ PLAYER = """<section class="card player" aria-label="Shared song">
   </div>
   <div class="track-actions"><span class="ta-label">Download</span>
     <a class="pill" href="" id="dl-mp3" download>MP3</a><a class="pill" href="" id="dl-flac" download>FLAC</a></div>
+  <div class="more-wrap">
+    <button id="more" class="more-btn" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+    </button>
+    <div id="more-menu" class="more-menu" role="menu" hidden>
+      <a role="menuitem" class="more-item" href="" id="dl-mp3-m" download>Download MP3</a>
+      <a role="menuitem" class="more-item" href="" id="dl-flac-m" download>Download FLAC</a>
+    </div>
+  </div>
   <audio id="audio" preload="metadata"></audio>
 </section>
 <section class="card words" id="words" hidden>
@@ -268,7 +277,7 @@ def share_page(token: str, request: Request):
         "subtitle_language": t.get("subtitle_language") or None,
         "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"] or "", "hue": t["hue"],
         "audio": base + "/audio.mp3", "cover": base + "/cover.png", "lrc": base + "/lyrics.lrc",
-        "mp3": base + "/download.mp3", "flac": base + "/download.flac",
+        "mp3": base + "/download.mp3", "flac": base + "/download.flac", "peaks": base + "/peaks",
     }
     from . import auth
     pub = auth.public_url()
@@ -295,6 +304,10 @@ def share_media(token: str, name: str):
         t = resolve(token)
     except (KeyError, Gone):
         raise HTTPException(404)
+    if kind == "peaks":
+        peaks = audio.ensure_peaks(t["user"], t["id"], t.get("filename"))
+        return Response(json.dumps({"peaks": peaks}), media_type="application/json",
+                        headers=dict(PUBLIC_HEADERS, **{"Cache-Control": "no-cache"}))
     if kind == "lrc":
         p = audio.lrc_path(t["user"], t["id"], t.get("filename"))
         text = ""

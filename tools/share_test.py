@@ -19,7 +19,7 @@ from app.main import app  # noqa: E402
 
 # The Authelia bypass rule (docs/SHARING.md). Kept here so a route change that the rule doesn't cover fails CI.
 AUTHELIA = [
-    r"^/s/[A-Za-z0-9_-]{43}(/(audio\.mp3|audio\.flac|cover\.png|lyrics\.lrc|download\.mp3|download\.flac))?$",
+    r"^/s/[A-Za-z0-9_-]{43}(/(audio\.mp3|audio\.flac|cover\.png|lyrics\.lrc|download\.mp3|download\.flac|peaks))?$",
     r"^/s/-/(share\.css|share\.js|fraunces\.woff2|jakarta\.woff2|icon\.svg|placeholder\.png)$",
 ]
 
@@ -85,6 +85,10 @@ with TestClient(app) as c:
     assert c.get(f"/s/{tok}/audio.flac").content == b"flac-t-ada-1"
     assert c.get(f"/s/{tok}/cover.png").content == b"cover-t-ada-1"
     assert c.get(f"/s/{tok}/lyrics.lrc").text == "[00:01.00]la la\n"
+    peaks = c.get(f"/s/{tok}/peaks")
+    assert peaks.status_code == 200 and "peaks" in peaks.json() and "id" not in peaks.json()
+    assert "t-ada-1" not in peaks.text
+    assert bypassed(f"/s/{tok}/peaks")
     dl = c.get(f"/s/{tok}/download.mp3")
     assert dl.status_code == 200 and "attachment" in dl.headers["content-disposition"]
     assert "ada" not in dl.headers["content-disposition"]

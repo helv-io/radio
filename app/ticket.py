@@ -123,7 +123,7 @@ def song_data(t: dict, expires: float) -> dict:
             "subtitle_language": t.get("subtitle_language") or None,
             "seconds": t["seconds"], "bpm": t["bpm"], "key": t["keyscale"] or "", "hue": t["hue"],
             "audio": base + "/audio.mp3", "cover": base + "/cover.png", "lrc": base + "/lyrics.lrc",
-            "mp3": base + "/download.mp3", "flac": base + "/download.flac"}
+            "mp3": base + "/download.mp3", "flac": base + "/download.flac", "peaks": base + "/peaks"}
 
 
 # ---------- public routes (no sign-in) ----------

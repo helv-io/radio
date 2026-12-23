@@ -27,6 +27,29 @@
 
   function $(id) { return document.getElementById(id); }
   function fmt(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+  function mobileShare() { try { return matchMedia("(max-width: 900px)").matches; } catch (e) { return false; } }
+  function cssColor(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+  function fallbackPeaks(n) {
+    var out = [], i, t;
+    for (i = 0; i < n; i++) {
+      t = n === 1 ? 0 : i / (n - 1);
+      out.push(0.18 + 0.10 * Math.pow(Math.sin(t * Math.PI * 5), 2) + 0.05 * Math.pow(Math.sin(t * Math.PI * 11), 2));
+    }
+    return out;
+  }
+  function samplePeak(peaks, x, w) {
+    var n = peaks.length, t, i, f, a, b, u;
+    if (!n) return 0.2;
+    t = w <= 1 ? 0 : (x / (w - 1)) * (n - 1);
+    i = Math.floor(t); f = t - i;
+    a = peaks[Math.max(0, Math.min(n - 1, i))] || 0;
+    b = peaks[Math.max(0, Math.min(n - 1, i + 1))] || 0;
+    u = (1 - Math.cos(f * Math.PI)) / 2;
+    return a + (b - a) * u;
+  }
 
   function parseLrc(text) {
     var offset = 0, lines = [];
@@ -113,8 +136,80 @@
     $("art").src = d.cover; $("art").alt = "Cover art for " + (d.title || "this song");
     $("art").onerror = function () { this.onerror = null; this.src = "/s/-/placeholder.png"; };
     $("dl-mp3").href = d.mp3; $("dl-flac").href = d.flac;
+    if ($("dl-mp3-m")) $("dl-mp3-m").href = d.mp3;
+    if ($("dl-flac-m")) $("dl-flac-m").href = d.flac;
     audio.src = d.audio;
     if (d.seconds) $("dur").textContent = fmt(d.seconds);
+
+    var wavePeaks = null, waveCanvas = $("wave");
+    function drawWave() {
+      if (!waveCanvas || !mobileShare()) return;
+      var w = Math.max(1, bar.clientWidth), h = Math.max(1, bar.clientHeight);
+      if (!w || !h) return;
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      var bw = Math.round(w * dpr), bh = Math.round(h * dpr);
+      if (waveCanvas.width !== bw || waveCanvas.height !== bh) {
+        waveCanvas.width = bw; waveCanvas.height = bh;
+        waveCanvas.style.width = w + "px"; waveCanvas.style.height = h + "px";
+      }
+      var ctx = waveCanvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      var peaks = (wavePeaks && wavePeaks.length) ? wavePeaks : fallbackPeaks(64);
+      var mid = h / 2, amp = Math.max(3, mid - 2);
+      var dur = audio.duration || d.seconds || 0;
+      var pos = dur ? Math.min(1, Math.max(0, (audio.currentTime || 0) / dur)) : 0;
+      var px = pos * w;
+      var coral = cssColor("--coral", "#e8735a");
+      var muted = cssColor("--line", "#ecdccb");
+      var ink = cssColor("--ink", "#2d221c");
+      var trace = function () {
+        var x;
+        ctx.beginPath();
+        ctx.moveTo(0, mid);
+        for (x = 0; x <= w; x++) ctx.lineTo(x, mid - Math.max(0.08, samplePeak(peaks, x, w)) * amp);
+        for (x = w; x >= 0; x--) ctx.lineTo(x, mid + Math.max(0.08, samplePeak(peaks, x, w)) * amp);
+        ctx.closePath();
+      };
+      ctx.save();
+      ctx.beginPath(); ctx.rect(px, 0, Math.max(0, w - px), h); ctx.clip();
+      trace(); ctx.fillStyle = muted; ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, px, h); ctx.clip();
+      trace(); ctx.fillStyle = coral; ctx.fill();
+      ctx.restore();
+      var hx = Math.max(1, Math.min(w - 2, Math.round(px)));
+      ctx.fillStyle = ink;
+      ctx.fillRect(hx - 1, 1, 2.5, h - 2);
+    }
+    if (waveCanvas) {
+      if (window.ResizeObserver) new ResizeObserver(drawWave).observe(bar);
+      window.addEventListener("resize", drawWave);
+      new MutationObserver(drawWave).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      var peaksUrl = d.peaks || (d.audio ? String(d.audio).replace(/\/audio\.mp3$/, "/peaks") : "");
+      if (peaksUrl) {
+        fetch(peaksUrl, { credentials: "omit", cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (body) { if (body && body.peaks) { wavePeaks = body.peaks; drawWave(); } })
+          .catch(function () {});
+      }
+      drawWave();
+    }
+
+    var more = $("more"), menu = $("more-menu");
+    function setMenu(open) {
+      if (!more || !menu) return;
+      menu.hidden = !open;
+      more.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    if (more && menu) {
+      more.onclick = function (e) { e.stopPropagation(); setMenu(menu.hidden); };
+      menu.addEventListener("click", function () { setMenu(false); });
+      document.addEventListener("click", function (e) {
+        if (!menu.hidden && !(e.target.closest && e.target.closest(".more-wrap"))) setMenu(false);
+      });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") setMenu(false); });
+    }
 
     function paint() {
       var on = !audio.paused;
@@ -127,12 +222,13 @@
     audio.addEventListener("play", paint);
     audio.addEventListener("pause", paint);
     audio.addEventListener("ended", paint);
-    audio.addEventListener("loadedmetadata", function () { $("dur").textContent = fmt(audio.duration); });
+    audio.addEventListener("loadedmetadata", function () { $("dur").textContent = fmt(audio.duration); drawWave(); });
     audio.addEventListener("timeupdate", function () {
       var dur = audio.duration || d.seconds || 0, p = dur ? audio.currentTime / dur : 0;
       bar.style.setProperty("--p", (p * 100).toFixed(2) + "%");
       bar.setAttribute("aria-valuenow", String(Math.round(p * 100)));
       $("pos").textContent = fmt(audio.currentTime);
+      drawWave();
       tick();
     });
     function seekTo(clientX) {
