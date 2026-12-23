@@ -7,6 +7,38 @@
 .ticket-form textarea{width:100%;resize:vertical;min-height:96px;border:1.5px solid var(--line);border-radius:20px;background:var(--field);color:var(--ink);font:16px/1.45 "Jakarta",system-ui,sans-serif;padding:14px 16px;outline:0;transition:border-color .2s,box-shadow .2s}
 .ticket-form textarea::placeholder{color:var(--placeholder)}
 .ticket-form textarea:focus{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.ticket .seg{display:inline-flex;align-self:flex-start;background:var(--soft);border-radius:999px;padding:4px}
+.ticket .seg button{border:0;background:transparent;border-radius:999px;padding:7px 14px;font-size:14px;font-weight:600;color:var(--muted)}
+.ticket .seg button[aria-pressed=true]{background:var(--seg-on);color:var(--ink);box-shadow:var(--sel-shadow)}
+.lang-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lang-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.lang-label{font-size:13px;font-weight:600;color:var(--muted)}
+.lang-hint{margin:0;font-size:12px;color:var(--muted)}
+.lang-drop{position:relative}
+.lang-drop.open{z-index:50}
+.ticket:has(.lang-drop.open){overflow:visible}
+.lang-drop-btn{width:100%;display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border:1.5px solid var(--line);border-radius:16px;background:var(--field);color:var(--ink);text-align:left;transition:border-color .2s,box-shadow .2s,background .2s}
+.lang-drop-btn:hover{border-color:var(--hover-line)}
+.lang-drop-btn:focus-visible,.lang-drop.open .lang-drop-btn{outline:0;border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.lang-drop-btn:disabled{opacity:.55;cursor:not-allowed}
+.lang-drop-btn .lang-name{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600}
+.lang-drop-btn .lang-caret{width:16px;height:16px;flex:none;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+.lang-drop.open .lang-caret{transform:rotate(180deg)}
+.lang-drop-list{position:absolute;z-index:40;left:0;right:0;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--surface);border:1.5px solid var(--line);border-radius:18px;box-shadow:var(--shadow);max-height:min(52vh,320px);overflow:auto;opacity:0;transform:translateY(-6px) scale(.98);pointer-events:none;transition:opacity .18s ease,transform .18s ease}
+.lang-drop.open .lang-drop-list{opacity:1;transform:none;pointer-events:auto}
+.lang-drop.drop-up .lang-drop-list{top:auto;bottom:calc(100% + 6px)}
+.lang-drop-list[hidden]{display:none}
+.lang-opt{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:12px;background:transparent;color:var(--ink);text-align:left}
+.lang-opt:hover,.lang-opt.hi{background:var(--soft)}
+.lang-opt[aria-selected=true]{background:var(--coral-soft);color:var(--coral-ink);font-weight:700}
+.lang-opt .lang-name{flex:1 1 auto;font-size:14px}
+.lang-opt .lang-check{width:16px;height:16px;flex:none;opacity:0;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.lang-opt[aria-selected=true] .lang-check{opacity:1}
+.flag-badge{display:inline-flex;width:26px;height:18px;border-radius:5px;overflow:hidden;flex:none;box-shadow:0 0 0 1px rgba(80,50,30,.16);background:var(--soft)}
+.flag-badge svg{width:100%;height:100%;display:block}
+.flag-badge.empty{background:transparent;box-shadow:none;border:1.5px dashed var(--line);border-radius:5px}
+@media (max-width:640px){.lang-pair{grid-template-columns:1fr}.ticket .seg{display:flex;align-self:stretch}.ticket .seg button{flex:1}}
+@media (prefers-reduced-motion:reduce){.lang-drop-list,.lang-drop-btn .lang-caret{transition:none}}
 .ticket-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ticket-row .hint{font-size:13px;color:var(--muted)}
 .ticket-row .hint.warn{color:var(--coral-ink)}

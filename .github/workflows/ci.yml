@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: "26"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt pytest
       - name: Compile
         run: python -m compileall -q app tools
       - name: Smoke test (tag a generated track, read the tags back)
@@ -53,6 +53,8 @@ jobs:
         run: python tools/station_lang_test.py
       - name: Single Lyrics and Subtitles (language validation, Maestro briefs, align pass-through)
         run: python tools/single_lang_test.py
+      - name: Ticket Lyrics and Subtitles (redemption languages, invalid pairs, instrumental)
+        run: pytest -q tests/test_ticket_lang.py
       - name: Align language (POST /align carries the track/station lyrics language)
         run: python tools/align_lang_test.py
       - name: Atomic song generation (abort, delete, crash leftovers leave no traces)

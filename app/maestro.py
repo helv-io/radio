@@ -962,7 +962,8 @@ def taste_brief(user: str, s: dict, *, steer: str | None = None, now: datetime |
 
 
 def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datetime | None = None,
-             semantic: dict | None = None, rng: random.Random | None = None) -> list[dict]:
+             semantic: dict | None = None, rng: random.Random | None = None,
+             language: str | None = None) -> list[dict]:
     now = _as_local(now)
     gs = db.norm_genres(s.get("genres") if s.get("genres") is not None else s.get("genre"))
     mood = (s.get("mood") or "").strip()
@@ -987,9 +988,14 @@ def messages(user: str, s: dict, n: int, *, steer: str | None = None, now: datet
             f"Tempo: {sl['tempo_band']}. Texture: {sl['texture']}. "
             f"Title craft: {sl['title_craft']}."
         )
+    content = taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask + "\n".join(slot_lines)
+    if s.get("vocals", True):
+        extra = station_language_lines({"language": language})
+        if extra:
+            content += "\n" + "\n".join(extra)
     return [
         {"role": "system", "content": system_prompt()},
-        {"role": "user", "content": taste_brief(user, s, steer=steer, now=now, semantic=semantic) + ask + "\n".join(slot_lines)},
+        {"role": "user", "content": content},
     ]
 
 

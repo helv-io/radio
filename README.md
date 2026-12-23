@@ -18,6 +18,7 @@ No cloud music API. No per-song bill. No content filter sitting between you and 
 
 - **Stations.** Named stations with a locked brief ("late-night synthwave", "Italian indie-pop for language practice", "gentle kids' songs"). Each listener can keep several, share one with a public link, and jump back to their main Vibe.
 - **Singles.** One-off songs from a prompt. Vocals or instrumental. Same multilingual Lyrics and Subtitles pickers as Stations.
+- **Tickets.** A one-song pass for someone without an account. The redemption page has the same Vocals / Instrumental toggle and Lyrics / Subtitles pickers.
 - **Dual-language synced karaoke.** Pin Lyrics to a language, then add Subtitles in another. The active line stays centred; the translation sits underneath in a quieter italic. Alignment follows the sung language.
 - **Zero-orphan generation.** A song is written atomically. If a render is aborted, deleted, or crashes mid-way, leftover audio, art, and lyrics files are swept so the library never fills with ghosts.
 - **Living-room apps.** Android TV and LG webOS wrappers with a 10-foot remote layout. See [tv/README.md](tv/README.md).
@@ -72,7 +73,7 @@ Playback stays continuous: one song playing, the next ready, another being made.
 
 ## Stations, Singles, and languages
 
-Each Station and each Single can pin **Lyrics** to English, Portuguese, Spanish, Italian, or Chinese, and once Lyrics is set, add **Subtitles** in a different language. Both are optional. Instrumental Stations and Singles hide those pickers and never send a language.
+Each Station, each Single, and each 1-song ticket can pin **Lyrics** to English, Portuguese, Spanish, Italian, or Chinese, and once Lyrics is set, add **Subtitles** in a different language. Both are optional. Instrumental Stations, Singles, and tickets hide those pickers and never send a language.
 
 When Lyrics is set, Maestro writes the title and lyrics in that language, and alignment receives the ISO-639-1 code so timestamps follow the sung language.
 

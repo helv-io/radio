@@ -129,7 +129,7 @@ class Cluster:
         self.single_queue: deque = deque()         # logged-in user one-off Singles waiting for a studio
         self.single_jobs: dict[str, dict] = {}     # job_id -> {id, user, status, prompt, vocals, language, subtitle_language, queued, title, error, track_id}
         self.guest_queue: deque = deque()          # ticket tokens waiting for a studio nobody else needs
-        self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, queued, error, track_id}
+        self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, vocals, language, subtitle_language, queued, error, track_id}
         self.shutting_down = False
         self.health_task: asyncio.Task | None = None
         self.commit_lock = asyncio.Lock()
@@ -525,11 +525,15 @@ class Cluster:
             self.kick()
 
     # ---------- tickets (one free song for someone without an account; see ticket.py) ----------
-    def guest_ask(self, token: str, prompt: str):
+    def guest_ask(self, token: str, prompt: str, vocals: bool | None = None,
+                  language: str | None = None, subtitle_language: str | None = None):
         self.guest_jobs = {k: v for k, v in self.guest_jobs.items()
                            if v["status"] in ("queued", "making") or time.time() - v["queued"] < 86400}
-        self.guest_jobs[token] = {"status": "queued", "prompt": prompt, "queued": time.time(), "error": "",
-                                  "track_id": None}
+        instrumental = vocals is False
+        self.guest_jobs[token] = {"status": "queued", "prompt": prompt, "vocals": vocals,
+                                  "language": None if instrumental else (language or None),
+                                  "subtitle_language": None if instrumental else (subtitle_language or None),
+                                  "queued": time.time(), "error": "", "track_id": None}
         self.guest_queue.append(token)
         self.kick()
 
@@ -541,12 +545,19 @@ class Cluster:
         try:
             user = ticket.GUEST
             db.ensure_user(user, "Guest")
-            s = db.user_settings(user)
+            s = dict(db.user_settings(user))
+            if job.get("vocals") is False:
+                s["vocals"] = False
+            elif job.get("vocals") is True:
+                s["vocals"] = True
+            instrumental = job.get("vocals") is False or not s.get("vocals", True)
+            lang = None if instrumental else (job.get("language") or None)
+            sub = None if instrumental else (job.get("subtitle_language") or None)
             st = self.station(user)
             specs = []
             comp = self.composer_node()
             if comp:
-                msgs = maestro.messages(user, s, 1, steer=job["prompt"])
+                msgs = maestro.messages(user, s, 1, steer=job["prompt"], language=lang)
                 try:
                     specs, _ = maestro.parse(await self.ask_maestro(msgs, 1), s)
                 except Exception as e:
@@ -554,6 +565,14 @@ class Cluster:
             if not specs:
                 raise RuntimeError("The songwriter is resting right now. Try again in a little while.")
             spec = (await self.dedupe_titles(user, specs[:1], comp))[0]
+            if lang:
+                spec = (await self.attach_station_language(
+                    [spec], {"language": lang, "subtitle": sub, "vocals": False if instrumental else True},
+                    comp))[0]
+            elif instrumental:
+                spec.pop("language", None)
+                spec.pop("subtitle_language", None)
+                spec.pop("subtitles", None)
             spec["epoch"] = -1   # filed in guest's library, never queued on a station
             spec["ticket"] = token
             spec.setdefault("composer", composer_credit(comp.label if comp else node.label))
