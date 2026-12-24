@@ -40,12 +40,13 @@ svg{width:22px;height:22px;fill:currentColor}
 .app{position:relative;z-index:1;max-width:1340px;margin:0 auto;padding:calc(var(--page-t) + var(--safe-t)) var(--page-x) calc(var(--page-b) + var(--safe-b));
   display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:var(--pane-gap);align-items:start;justify-content:center}
 .top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.brand{display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em;min-width:0}
-.nav-icon{flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--soft);color:var(--ink);display:inline-grid;place-items:center;cursor:pointer}
-.nav-icon svg{width:20px;height:20px;fill:currentColor;stroke:none}
-.nav-icon:hover{background:var(--coral-soft);color:var(--coral-ink)}
-.nav-icon:active{transform:scale(.96)}
-.nav-icon:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.brand,.now-id{display:flex;align-items:center;gap:10px;font-family:"Fraunces",serif;font-size:20px;font-weight:600;letter-spacing:-.01em;min-width:0}
+.now-id{flex:1 1 auto}
+.now-id img{flex:none;border-radius:9px}
+.now-id-copy{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:1px}
+.now-id-title,.now-id-station{margin:0;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:default}
+.now-id-title{font-family:"Fraunces",serif;font-weight:600;font-size:20px;line-height:1.15;letter-spacing:-.01em;color:var(--ink)}
+.now-id-station{font-family:"Jakarta",system-ui,sans-serif;font-weight:500;font-size:13px;line-height:1.2;letter-spacing:0;color:var(--muted)}
 .ace-credit{margin:10px 0 0;text-align:center;font-size:11px;letter-spacing:.04em;color:var(--muted)}
 .ace-credit a{color:inherit;text-decoration:none}
 .ace-credit a:hover,.ace-credit a:focus-visible{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
@@ -53,8 +54,7 @@ svg{width:22px;height:22px;fill:currentColor}
 .lang-pair[hidden]{display:none!important}
 #brand-name{white-space:nowrap}
 .brand img{border-radius:9px}
-.who{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:14px}
-.station{color:var(--ink);font-weight:600}
+.who{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:14px;flex:none}
 .nodes{display:flex;gap:10px}
 .node{display:inline-flex;align-items:center;gap:6px;font-size:13px}
 .node::before{content:"";width:7px;height:7px;border-radius:50%;background:#b9c9a3}
@@ -257,14 +257,13 @@ h2 .hint{font:500 12px/1 "Plus Jakarta Sans",system-ui,sans-serif;color:var(--mu
 .top{flex-wrap:nowrap}
 .who{flex:none}
 @media (max-width:900px){.who{gap:10px}.theme button{width:38px;height:34px}}
-@media (max-width:520px){.who .station{display:none}}
-@media (max-width:340px){.brand{font-size:18px}}
+@media (max-width:340px){.brand,.now-id-title{font-size:18px}}
 .chip .emo{display:inline-flex;align-items:center}.chip .emo svg{width:16px;height:16px;flex:none;opacity:.9}
 .chip{display:inline-flex;align-items:center}
 
 /* Settings sits with the theme switch: a real control, same soft pill. */
-.theme-gear{flex:none;aspect-ratio:1;width:34px;height:34px;border:0;border-radius:50%;background:var(--soft);color:var(--muted);display:grid;place-items:center;padding:0}
-.theme-gear:hover{color:var(--ink)}
+.theme-gear{flex:none;aspect-ratio:1;width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
+.theme-gear:hover{background:var(--soft);color:var(--ink)}
 .theme-gear svg{width:18px;height:18px;fill:currentColor;stroke:none}
 @media (max-width:900px){.theme-gear{width:36px;height:36px}}
 
@@ -792,9 +791,6 @@ html[data-ui=tv] #song-details,html[data-ui=tv] details.song-details{display:non
 .primary-pill{background:var(--coral-soft);border-color:var(--coral);color:var(--coral-ink)}
 .primary-pill:hover{border-color:var(--coral);color:var(--coral-ink)}
 
-/* Station Back and Share are real header controls, with a filled hit target so they read as buttons. */
-.top.is-tuned .brand{flex:1 1 auto}
-
 details.song-details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
 details.song-details>summary{font-size:13px;color:var(--muted)}
 
@@ -904,9 +900,9 @@ html[data-ui=tv] .lang-hint{font-size:15px}
   html:not([data-ui=tv]) .app{height:100dvh;grid-template-rows:auto auto;align-content:start;align-items:start;overflow:hidden;
     padding-top:calc(clamp(12px,2dvh,20px) + var(--safe-t));padding-bottom:calc(clamp(16px,2.4dvh,40px) + var(--safe-b));
     row-gap:clamp(14px,2.4dvh,28px)}
-  html:not([data-ui=tv]) .player{position:static;min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 38px - var(--safe-t) - var(--safe-b));overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+  html:not([data-ui=tv]) .player{position:static;min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 48px - var(--safe-t) - var(--safe-b));overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
   html:not([data-ui=tv]) .art-wrap{flex:0 1 auto;min-height:300px;width:auto;height:auto;max-width:100%;align-self:center;aspect-ratio:1}
-  html:not([data-ui=tv]) .side{min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 38px - var(--safe-t) - var(--safe-b));display:flex;flex-direction:column;overflow:hidden}
+  html:not([data-ui=tv]) .side{min-height:0;max-height:calc(100dvh - clamp(12px,2dvh,20px) - clamp(14px,2.4dvh,28px) - clamp(16px,2.4dvh,40px) - 48px - var(--safe-t) - var(--safe-b));display:flex;flex-direction:column;overflow:hidden}
   html:not([data-ui=tv]) .side > .panel:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
 }
 
@@ -951,41 +947,25 @@ html[data-ui=tv] .icon-btn-sm.remove svg{width:23px;height:23px}
   #singles-list .h-dl .pill,.station-tracks .h-dl .pill{padding:4px 7px}
 }
 
-/* Header: the brand shows the tuned station's name (or "helv.io Radio"), on one line, never wrapping. */
+/* Top bar: now playing and the current station are the identity. Static text never looks tappable. */
 .brand{min-width:0;flex:0 1 auto}
 .brand img{flex:none}
 #brand-name{min-width:0}
-.brand.tuned #brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top .who{margin-left:auto}
-/* TV: the rail brand names the tuned station on one line, so collapsing the rail never changes its height. Station actions (Back, Share) are not shown on TV. */
 html[data-ui=tv] .tv-brand b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html[data-ui=tv] .tv-brand > span{flex:1 1 0}
-html[data-ui=tv] .nav-icon{display:none!important}
 
-/* Phones and tablets: Apple HIG / Material 3 navigation bar. 44x44 targets, no squeezed 30px icons. */
+/* Phones and tablets: one identity row on every tab. 44x44 targets, quiet controls. */
 @media (max-width:900px),(hover:none) and (pointer:coarse){
-  .nav-icon{width:44px;height:44px}
-  .nav-icon svg{width:22px;height:22px}
-  .top{gap:8px;min-height:44px}
-  .top.is-tuned{
-    display:grid;
-    grid-template-columns:44px minmax(0,1fr) 44px;
-    grid-template-areas:
-      "back brand share"
-      "who who who";
-    align-items:center;
-    column-gap:8px;
-    row-gap:10px;
-  }
-  .top.is-tuned .station-back{grid-area:back}
-  .top.is-tuned .brand{grid-area:brand;justify-content:center;min-width:0}
-  .top.is-tuned .brand img{display:none}
-  .top.is-tuned #brand-name{text-align:center;font-size:18px}
-  .top.is-tuned #station-share{grid-area:share}
-  .top.is-tuned .who{grid-area:who;margin-left:0;justify-content:flex-end;align-items:center;width:100%;min-height:44px}
+  .top{gap:8px;min-height:44px;align-items:center}
+  .now-id{gap:8px}
+  .now-id img{width:28px;height:28px}
+  .now-id-title{font-size:18px}
+  .now-id-station{font-size:12.5px}
+  .who{gap:2px}
   .station-actions .icon-btn-sm,.station-actions .share-btn{width:44px;height:44px}
 }
-@media (max-width:380px){.brand.tuned #brand-name{font-size:17px}}
+@media (max-width:380px){.now-id-title{font-size:17px}}
 
 /* Compact height (phone landscape, short windows): art beside the transport so the cover never fills the viewport.
    Apple size classes and Material compact-height both treat this as a different layout from portrait. */
@@ -1069,21 +1049,6 @@ html[data-ui=tv] .nav-icon{display:none!important}
   html:not([data-ui=tv]) #p-lyrics > #lyrics{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
   html:not([data-ui=tv]) #p-lyrics .lyrics-sync{flex:1 1 auto;min-height:0;height:auto}
   html:not([data-ui=tv]) #p-lyrics > #lyrics:has(> p.empty){min-height:0;flex:1}
-}
-
-/* Mobile station header: now-playing title in the blank left of the tune / theme row. */
-.who-now{display:none}
-@media (max-width:900px),(hover:none) and (pointer:coarse){
-  html:not([data-ui=tv]) .top.is-tuned .who{justify-content:flex-start;gap:6px}
-  html:not([data-ui=tv]) .top.is-tuned .who-now:not([hidden]){
-    display:flex;flex-direction:column;justify-content:center;flex:1 1 auto;min-width:0;
-    margin-right:auto;padding:0 6px 0 4px;line-height:1.2}
-  html:not([data-ui=tv]) .top.is-tuned .who > :not(.who-now){flex:none}
-  html:not([data-ui=tv]) .top.is-tuned #theme-cycle{margin-left:4px}
-  .who-now-title,.who-now-artist{display:block;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .who-now-title{font-family:"Fraunces",serif;font-weight:600;font-size:17px;letter-spacing:-.01em;color:var(--ink)}
-  .who-now-artist{margin-top:1px;font-size:12.5px;font-weight:500;color:var(--muted)}
-  .who-now-artist[hidden]{display:none}
 }
 
 /* /dev is a long document, not the locked player shell. Restore page scrolling on every width. */

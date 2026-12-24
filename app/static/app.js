@@ -1719,12 +1719,10 @@ function render() {
   document.body.classList.toggle("waiting", S.waiting && !t);
   $("#play").setAttribute("aria-label", playing ? "Pause" : "Play");
   $("#play").classList.toggle("is-playing", playing);
-  if (st) $("#station").textContent = first(st.display || st.user) + "'s station";
   if (t) {
     $("#art").src = t.cover; $("#art").alt = "Cover art for " + t.title;
     setTitle(t.title);
     $("#artist").textContent = t.artist;
-    setMobileNow(t.title, t.artist);
     paintSongMeta($("#meta"), t, { player: true });
     $("#like").setAttribute("aria-pressed", t.rating === 1);
     $("#dislike").setAttribute("aria-pressed", t.rating === -1);
@@ -1742,29 +1740,13 @@ function render() {
     setTitle(S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "Your own radio station");
     $("#art").src = "/static/icons/placeholder.png";
     $("#artist").textContent = "";
-    setMobileNow("", "");
     const meta = $("#meta"); meta.classList.remove("song-meta");
     const waitCopy = S.waitFresh
       ? "Hang tight. Takes about a minute, then plays automatically."
       : "Writing and recording your first song. Takes about a minute.";
     meta.replaceChildren(document.createTextNode(S.started ? waitCopy : "Original songs written and recorded for you, shaped by what you like."));
   }
-  const top = document.querySelector(".top");
-  const backBtn = $("#station-exit"), shareBtn = $("#station-share");
-  if (top && backBtn && shareBtn) {
-    const sub = S.activeStation || (st && st.active_station);
-    // Tuned into a named station: Back, station name, and Share. Otherwise "helv.io Radio".
-    const name = sub ? String(sub.title || sub.description || "").trim() : "";
-    const tuned = !!name;
-    backBtn.hidden = !tuned;
-    shareBtn.hidden = !tuned || !!(sub && sub.private);
-    top.classList.toggle("is-tuned", tuned);
-    const brand = $("#brand-name");
-    if (brand) { brand.textContent = name || "helv.io Radio"; brand.title = name || ""; }
-    brand?.parentElement.classList.toggle("tuned", tuned);
-    const tvName = document.querySelector(".tv-brand b");
-    if (tvName) tvName.textContent = name || "Radio";
-  }
+  paintTop(st, t);
   if (st) {
     const sh = $("#singles-heading");
     if (sh) sh.textContent = first(st.display || st.user) + "'s Singles";
@@ -2769,19 +2751,6 @@ async function playSubStation(st) {
   }
 }
 
-async function exitSubStation() {
-  try {
-    await api("/api/stations/exit", {});
-    resetPreload();   // what comes next is chosen from the main Vibe again
-    S.activeStation = null;
-    S.waitFresh = false;
-    render();
-    if (S.tab === "stations") renderStations();
-    toast("Back to your main Vibe.");
-    refresh();
-  } catch {}
-}
-
 function openRenameStation(st) {
   const inp = $("#station-rename-input");
   inp.value = st.title || "";
@@ -3074,14 +3043,6 @@ function init() {
   };
   $("#settings-open").onclick = () => openSettings();
   if ($("#vibe-play-btn")) $("#vibe-play-btn").onclick = () => playVibe();
-  if ($("#station-exit")) $("#station-exit").onclick = () => exitSubStation();
-  if ($("#station-share")) {
-    $("#station-share").innerHTML = ICON_SHARE;
-    $("#station-share").onclick = () => {
-      const sub = S.activeStation || (S.state && S.state.active_station);
-      if (sub) shareStation(sub, $("#station-share"));
-    };
-  }
   if ($("#station-form")) $("#station-form").onsubmit = e => { e.preventDefault(); createStation(); };
   createLangs = bindStationLangPair($("#station-lyrics"), $("#station-subs"), $("#station-subs-hint"));
   syncStationLangs();
@@ -3416,34 +3377,16 @@ function fitTitle() {
   titleMQ.addEventListener?.("change", () => fitTitle());
 })();
 
-/* Mobile station header: the now-playing title (and artist, only when there is comfortable room)
-   sits in the otherwise empty left side of the tune / theme row. Desktop and TV never show it. */
-function setMobileNow(title, artist) {
-  const box = $("#who-now");
-  if (!box) return;
-  const tEl = $("#who-now-title"), aEl = $("#who-now-artist");
-  title = String(title || "").trim();
-  artist = String(artist || "").trim();
-  if (tEl.textContent !== title) tEl.textContent = title;
-  if (aEl.textContent !== artist) aEl.textContent = artist;
-  box.hidden = !title;
-  box.title = title && artist ? title + " \u00b7 " + artist : title;
-  fitMobileNow();
-}
-function fitMobileNow() {
-  const box = $("#who-now");
-  if (!box || box.hidden) return;
-  const tEl = $("#who-now-title"), aEl = $("#who-now-artist");
-  // Show the artist only if both lines fit in full; otherwise the title gets the row to itself.
-  aEl.hidden = false;
-  const titleFits = tEl.scrollWidth <= tEl.clientWidth + 1;
-  const artistFits = !!aEl.textContent && aEl.scrollWidth <= aEl.clientWidth + 1;
-  aEl.hidden = !(titleFits && artistFits);
-}
-window.addEventListener("resize", fitMobileNow);
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMobileNow);
-if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", fitMobileNow);
-if (window.ResizeObserver) {
-  const whoNow = $("#who-now");
-  if (whoNow) new ResizeObserver(fitMobileNow).observe(whoNow);
+/* Top bar identity: now playing on the first line, the station you are on underneath.
+   Same chrome on every tab. Static text, never a control. */
+function paintTop(st, t) {
+  const sub = S.activeStation || (st && st.active_station);
+  const stationName = sub ? String(sub.title || sub.description || "").trim() || "Station" : "Your Vibe";
+  const nowTitle = t ? String(t.title || "").trim()
+    : (S.started ? (S.waitFresh ? "Crafting your song" : "Warming up the studio") : "helv.io Radio");
+  const titleEl = $("#brand-name"), stationEl = $("#station");
+  if (titleEl && titleEl.textContent !== nowTitle) titleEl.textContent = nowTitle;
+  if (stationEl && stationEl.textContent !== stationName) stationEl.textContent = stationName;
+  const tvName = document.querySelector(".tv-brand b");
+  if (tvName) tvName.textContent = sub ? stationName : "Radio";
 }
