@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Maestro's control panel · helv.io Radio</title>
+<title>LoRA Studio · helv.io Radio</title>
 <meta name="theme-color" content="#f7efe6">
 <script>
 (function () {
@@ -16,7 +16,7 @@
   document.querySelector('meta[name="theme-color"]').content = dark ? "#1d1613" : "#f7efe6";
 })();
 </script>
-<meta name="description" content="Every dial on Maestro, and a live preview of the plan it would write.">
+<meta name="description" content="Teach the radio your musical style from example songs, then play that style on your own stations.">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/static/icons/radio-icon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
@@ -50,6 +50,82 @@
     </div>
   </header>
 
+  <h1>LoRA Studio</h1>
+  <p class="bench-lead">A LoRA is a small style pack: it teaches the radio your musical style from example tracks. You upload songs, it trains for a few minutes on the GPU, then it attaches to your station so new songs can sound like that style.</p>
+  <ol class="lora-steps">
+    <li>Upload a folder of songs packed as one archive.</li>
+    <li>Wait while the studio learns the style. This usually takes a few minutes.</li>
+    <li>Play a station that has the style attached. New songs will follow it.</li>
+  </ol>
+  <p id="lora-studio-status" class="studio" role="status"></p>
+  <p id="lora-done-banner" class="lora-banner" hidden></p>
+
+  <form id="lora-form" class="bench-card">
+    <div class="group">
+      <h2><label for="lora-file">Music archive</label></h2>
+      <p class="bench-note">Pack your songs into one file ending in .zip, .tar, or .tgz. Inside, use .wav, .mp3, .flac, or .ogg. About 20 to 50 tracks works well. Lossless files are best, and 320 kbps MP3 is fine. Large albums upload in small pieces, so you can use a full CD rip.</p>
+      <div class="field lora-file"><input id="lora-file" type="file" accept=".zip,.tar,.tgz,.tar.gz,application/zip,application/x-tar,application/gzip" required></div>
+    </div>
+    <div class="group">
+      <h2><label for="lora-name">Name</label></h2>
+      <p class="bench-note">A short name you will recognize later, like Sunday records or Kitchen soul. This is only a label. It does not change the sound.</p>
+      <div class="field"><input id="lora-name" maxlength="60" autocomplete="off" required placeholder="Sunday records"></div>
+    </div>
+    <div class="group">
+      <h2><label for="lora-style">Style description</label></h2>
+      <p class="bench-note">Required. The studio uses this sentence to label your example songs while it learns. Write what the music sounds like, not a song title. Example: Warm 70s soul with live drums, a close vocal, and a slow groove.</p>
+      <div class="field"><input id="lora-style" maxlength="200" autocomplete="off" required placeholder="Warm 70s soul with live drums"></div>
+    </div>
+    <div class="group">
+      <h2>What to learn</h2>
+      <p class="bench-note">Songwriting is the usual choice: it learns the feel, lyrics style, and arrangement. Sound learns the recording tone. Both learns each. Leave this on Songwriting unless you know you want the other.</p>
+      <div class="seg" role="group" aria-label="What to learn" id="lora-target">
+        <button type="button" data-target="lm" aria-pressed="true">Songwriting</button>
+        <button type="button" data-target="dit" aria-pressed="false">Sound</button>
+        <button type="button" data-target="both" aria-pressed="false">Both</button>
+      </div>
+    </div>
+    <div class="group">
+      <h2><label for="lora-strength">Strength</label></h2>
+      <p class="bench-note">How strongly new songs should follow your examples. Lower is a subtle hint of the style. Higher is a strong match, and can sound less like a normal radio song. 1.0 is the usual starting point.</p>
+      <p id="lora-strength-read" class="range-read">1.0, usual</p>
+      <div class="range">
+        <input id="lora-strength" type="range" min="0" max="2" step="0.05" value="1" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1">
+      </div>
+      <div class="ticks" aria-hidden="true"><span>Subtle</span><span>Usual</span><span>Strong</span></div>
+    </div>
+    <div class="group">
+      <h2>Where it plays</h2>
+      <p class="bench-note">Attach means new songs on those stations will use this style. All my stations puts it on every station you already have. Selected lets you pick. New private station makes a fresh station just for this style. Personal styles stay private, so only you can open those stations.</p>
+      <div class="seg" role="group" aria-label="Where the style plays" id="lora-apply">
+        <button type="button" data-apply="all" aria-pressed="true">All my stations</button>
+        <button type="button" data-apply="selected" aria-pressed="false">Selected</button>
+        <button type="button" data-apply="new" aria-pressed="false">New private station</button>
+      </div>
+      <div id="lora-stations" class="lora-stations" hidden></div>
+    </div>
+    <div class="lora-rights-box">
+      <p class="bench-note">Only upload music you have the right to train on. Your uploaded style stays private to your own stations, and it will not appear on the public radio unless the owner marks it rights-clean.</p>
+      <label class="lora-rights"><input id="lora-rights" type="checkbox" required> I have the right to use these songs, and I understand this style stays on my own stations.</label>
+    </div>
+    <div class="lora-progress" id="lora-progress" hidden>
+      <p id="lora-progress-label">Uploading (0%)</p>
+      <div class="lora-bar" aria-hidden="true"><span id="lora-progress-fill"></span></div>
+    </div>
+    <p id="lora-form-error" class="lora-error" hidden></p>
+    <div class="bench-actions">
+      <button type="submit" id="lora-go" class="sheet-go">Teach the radio this style</button>
+    </div>
+  </form>
+
+  <section class="bench-card" id="lora-list-card">
+    <h2>Your styles</h2>
+    <p class="bench-note">Each style you train is listed here. You can attach it, detach it, or delete it. You can keep a few at a time.</p>
+    <p class="bench-note" id="lora-quota"></p>
+    <div id="lora-list"></div>
+  </section>
+
+  <div id="maestro" hidden>
   <h1>Maestro's control panel</h1>
   <p class="bench-lead">Every dial the station has, each with a plain note on what it does and what happens when you turn it up or down. A change saves the moment you make it and applies to the very next song, with no restart. The small arrow beside a dial puts it back.</p>
   <p id="studio" class="studio"></p>
@@ -159,6 +235,7 @@
   </form>
 
   <div id="out"></div>
+  </div>
 </main>
 
 <dialog id="confirm" class="sheet" aria-labelledby="confirm-title">

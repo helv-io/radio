@@ -737,7 +737,7 @@ async function run() {
   }
 }
 
-function init() {
+function initMaestro() {
   $("#bench-form").addEventListener("submit", e => { e.preventDefault(); run(); });
   $("#bench-form").addEventListener("keydown", e => {
     if (e.key !== "Enter" || !e.target.matches || !e.target.matches("[data-add]")) return;
@@ -777,7 +777,417 @@ function init() {
   boot().catch(e => { $("#studio").textContent = e.message || "The bench didn't open."; });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+async function init() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  try {
+    const studio = await api("/api/dev/loras");
+    window.LORA_STUDIO = studio;
+    if (studio.owner) {
+      const box = $("#maestro");
+      if (box) box.hidden = false;
+      initMaestro();
+      if (typeof bootTune === "function") bootTune();
+    }
+  } catch (e) {
+    const lead = document.querySelector(".bench-lead");
+    if (lead) lead.textContent = e.message || "Sign in to open LoRA Studio.";
+  }
+  wireStudio();
+}
 init();
+
+// LoRA Studio: teach the radio a style from example songs. Any signed-in listener can use this.
+const L = {
+  target: "lm", apply: "all", stations: [], owner: false, poll: null, busy: false, seenDone: {},
+};
+
+function friendlyLoraError(msg) {
+  const raw = String(msg || "").replace(/\s+/g, " ").trim();
+  const low = raw.toLowerCase();
+  if (!raw || low.includes("traceback") || low.includes("exception") || low.includes("file \"")) {
+    return "Something went wrong. Try again in a minute.";
+  }
+  if (low.includes("not an audio") || low.includes("zip") && low.includes("tar") || low.includes("archive")) {
+    if (low.includes("not") || low.includes("invalid") || low.includes("unsupported")) {
+      return "That file is not an audio archive. Use a .zip, .tar, or .tgz of songs.";
+    }
+  }
+  if (low.includes("too few") || low.includes("not enough") || low.includes("few tracks")) {
+    return "Too few tracks. Aim for about 20 to 50 songs.";
+  }
+  if (low.includes("too many track") || low.includes("too many song")) {
+    return "Too many tracks. Aim for about 20 to 50 songs.";
+  }
+  if (low.includes("no audio") || low.includes("no songs")) {
+    return "That archive has no songs the studio can read. Use .wav, .mp3, .flac, or .ogg files.";
+  }
+  return raw;
+}
+
+function showFormError(msg) {
+  const el = $("#lora-form-error");
+  if (!el) { loraToast(msg); return; }
+  if (!msg) { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false;
+  el.textContent = msg;
+  loraToast(msg);
+}
+
+function loraToast(msg) {
+  if (typeof toast === "function") toast(msg);
+}
+
+function fillBar(pct) {
+  const fill = $("#lora-progress-fill");
+  if (fill) fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+}
+
+function setProgress(label, pct, show) {
+  const box = $("#lora-progress");
+  if (!box) return;
+  box.hidden = !show;
+  const lab = $("#lora-progress-label");
+  if (lab) lab.textContent = label;
+  fillBar(pct);
+}
+
+function strengthWords(v) {
+  const n = Number(v);
+  if (n < 0.7) return "subtle";
+  if (n > 1.3) return "strong";
+  return "usual";
+}
+
+function stationTitle(id) {
+  const st = (L.stations || []).find(s => s.id === id);
+  return (st && (st.title || st.id)) || id;
+}
+
+function attachedNames(row) {
+  const ids = row.stations || [];
+  if (!ids.length) return "";
+  return ids.map(stationTitle).join(", ");
+}
+
+function paintStudioStatus(studio, items) {
+  const el = $("#lora-studio-status");
+  if (!el || !studio) return;
+  const pending = (items || []).find(r => r.status === "queued" || r.status === "running");
+  if (!studio.online) {
+    el.textContent = "The studio is offline right now. You can still manage styles that already finished.";
+    return;
+  }
+  if (pending && pending.status === "running") {
+    el.textContent = "Training, this takes a few minutes.";
+    return;
+  }
+  if (pending && pending.status === "queued") {
+    el.textContent = studio.training || studio.queued > 1
+      ? "Queued (another job is training)."
+      : "Queued. Training will start in a moment.";
+    return;
+  }
+  if (studio.training) {
+    el.textContent = "Queued (another job is training).";
+    return;
+  }
+  el.textContent = "The studio is ready. Upload songs when you want to teach it a style.";
+}
+
+function paintStations(stations) {
+  L.stations = stations || [];
+  const box = $("#lora-stations");
+  if (!box) return;
+  box.replaceChildren();
+  if (!L.stations.length) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = "You have no named stations yet. Choose New private station, or create a station first.";
+    box.append(p);
+    return;
+  }
+  for (const st of L.stations) {
+    const lab = document.createElement("label");
+    lab.className = "lora-pick";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = st.id;
+    cb.checked = true;
+    lab.append(cb, document.createTextNode(st.title || st.id));
+    box.append(lab);
+  }
+}
+
+function statusLabel(row) {
+  if (row.status === "queued") return "Queued (another job is training)";
+  if (row.status === "running") return "Training, this takes a few minutes";
+  if (row.status === "done") {
+    const names = attachedNames(row);
+    return names ? "Done, attached to " + names : "Done";
+  }
+  if (row.status === "error") return "Could not train";
+  return row.status;
+}
+
+function maybeDoneBanner(items) {
+  const banner = $("#lora-done-banner");
+  if (!banner) return;
+  for (const row of items || []) {
+    if (row.status !== "done" || L.seenDone[row.id]) continue;
+    L.seenDone[row.id] = true;
+    const names = attachedNames(row);
+    banner.hidden = false;
+    banner.textContent = names
+      ? "Done, attached to " + names + ". Play that station to hear new songs in this style."
+      : "Done. Attach this style to a station when you want to hear it.";
+    setProgress("", 0, false);
+  }
+}
+
+function paintList(data) {
+  const list = $("#lora-list");
+  const quota = $("#lora-quota");
+  if (!list) return;
+  L.owner = !!data.owner;
+  if (quota) quota.textContent = (data.quota.used || 0) + " of " + (data.quota.max || 5) + " styles used.";
+  paintStations(data.stations);
+  paintStudioStatus(data.studio, data.items);
+  maybeDoneBanner(data.items);
+  list.replaceChildren();
+  const items = data.items || [];
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "bench-note";
+    p.textContent = "No styles yet. Upload songs above to teach the radio your first one.";
+    list.append(p);
+    return;
+  }
+  for (const row of items) {
+    const card = document.createElement("article");
+    card.className = "lora-item";
+    const h = document.createElement("h3");
+    h.textContent = row.name;
+    const meta = document.createElement("p");
+    meta.className = "bench-note";
+    const bits = [statusLabel(row), "strength " + Number(row.lm_scale || row.dit_scale || 0).toFixed(2)];
+    if (row.is_personal) bits.push("private to your stations");
+    if (row.track_count) bits.push(row.track_count + " songs");
+    meta.textContent = bits.join(". ");
+    card.append(h, meta);
+    if (row.style_hint) {
+      const s = document.createElement("p");
+      s.className = "bench-note";
+      s.textContent = row.style_hint;
+      card.append(s);
+    }
+    if (row.error) {
+      const e = document.createElement("p");
+      e.className = "lora-error";
+      e.textContent = friendlyLoraError(row.error);
+      card.append(e);
+    }
+    const actions = document.createElement("div");
+    actions.className = "bench-actions";
+    if (row.status === "done") {
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "btn";
+      apply.textContent = "Attach to all my stations";
+      apply.onclick = () => applyLora(row.id, { apply: "all" });
+      const detach = document.createElement("button");
+      detach.type = "button";
+      detach.className = "btn";
+      detach.textContent = "Detach";
+      detach.onclick = () => applyLora(row.id, { detach: true });
+      actions.append(apply, detach);
+    }
+    if (L.owner && row.is_personal) {
+      const clean = document.createElement("button");
+      clean.type = "button";
+      clean.className = "btn";
+      clean.textContent = "Mark rights-clean";
+      clean.onclick = () => markClean(row.id);
+      actions.append(clean);
+    }
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn";
+    del.textContent = "Delete";
+    del.onclick = () => deleteLora(row.id, row.name);
+    actions.append(del);
+    card.append(actions);
+    list.append(card);
+  }
+  const pending = items.some(r => r.status === "queued" || r.status === "running");
+  if (pending) startPoll();
+  else stopPoll();
+}
+
+async function refreshLoras() {
+  const data = await api("/api/dev/loras");
+  paintList(data);
+  return data;
+}
+
+function startPoll() {
+  if (L.poll) return;
+  L.poll = setInterval(() => { refreshLoras().catch(() => {}); }, 3000);
+}
+
+function stopPoll() {
+  if (!L.poll) return;
+  clearInterval(L.poll);
+  L.poll = null;
+}
+
+async function applyLora(id, body) {
+  try {
+    const data = await api("/api/dev/loras/" + encodeURIComponent(id) + "/apply", body);
+    await refreshLoras();
+    if (body.detach) loraToast("Detached. Those stations will use the usual radio sound again.");
+    else {
+      const names = ((data.stations || []).map(stationTitle)).join(", ");
+      loraToast(names ? "Done, attached to " + names + "." : "Attached to your stations.");
+    }
+  } catch (e) { showFormError(friendlyLoraError(e.message)); }
+}
+
+async function markClean(id) {
+  try {
+    await api("/api/dev/loras/" + encodeURIComponent(id) + "/rights", { is_personal: false });
+    await refreshLoras();
+    loraToast("Marked rights-clean. Those stations can be made public.");
+  } catch (e) { showFormError(friendlyLoraError(e.message)); }
+}
+
+async function deleteLora(id, name) {
+  const go = typeof ask === "function" ? await ask({
+    title: "Delete this style?",
+    copy: (name || "This style") + " will be removed from your stations. New songs will stop using it.",
+    go: "Delete", cancel: "Keep it",
+  }) : confirm("Delete this style?");
+  if (!go) return;
+  try {
+    await api("/api/dev/loras/" + encodeURIComponent(id), undefined, "DELETE");
+    await refreshLoras();
+    loraToast("Deleted.");
+  } catch (e) { showFormError(friendlyLoraError(e.message)); }
+}
+
+function selectedStationIds() {
+  return $$("#lora-stations input[type=checkbox]:checked").map(cb => cb.value);
+}
+
+function archiveOk(name) {
+  return /\.(zip|tar|tgz|tar\.gz)$/i.test(name || "");
+}
+
+async function uploadArchive(file, initBody) {
+  const started = await api("/api/dev/loras/upload/init", initBody);
+  const chunk = started.chunk_size || (8 * 1024 * 1024);
+  const total = Math.max(1, Math.ceil(file.size / chunk));
+  for (let i = 0; i < total; i++) {
+    const blob = file.slice(i * chunk, Math.min(file.size, (i + 1) * chunk));
+    const r = await fetch("/api/dev/loras/upload/" + encodeURIComponent(started.upload_id) + "/chunk/" + i, {
+      method: "PUT", credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: blob,
+    });
+    if (r.status === 401) { location.reload(); throw new Error("signed out"); }
+    if (!r.ok) {
+      let msg = "Upload failed. Try the archive again.";
+      try { const d = await r.json(); msg = d.detail || d.error || msg; } catch (e) {}
+      throw new Error(friendlyLoraError(typeof msg === "string" ? msg : "Upload failed. Try the archive again."));
+    }
+    const pct = Math.round(((i + 1) / total) * 100);
+    setProgress("Uploading (" + pct + "%)", pct, true);
+  }
+  setProgress("Upload finished. Starting training.", 100, true);
+  return api("/api/dev/loras/upload/" + encodeURIComponent(started.upload_id) + "/commit", {
+    apply: L.apply,
+    station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
+    station_title: $("#lora-name").value.trim(),
+  });
+}
+
+async function onTrain(e) {
+  e.preventDefault();
+  if (L.busy) return;
+  showFormError("");
+  const file = $("#lora-file").files && $("#lora-file").files[0];
+  const name = $("#lora-name").value.trim();
+  const style = $("#lora-style").value.trim();
+  if (!file) { showFormError("Pick a .zip, .tar, or .tgz of songs first."); return; }
+  if (!archiveOk(file.name)) { showFormError("That file is not an audio archive. Use a .zip, .tar, or .tgz of songs."); return; }
+  if (!name) { showFormError("Give this style a short name."); return; }
+  if (!style) { showFormError("Add a short style description, like Warm 70s soul with live drums."); return; }
+  if (!$("#lora-rights").checked) { showFormError("Confirm you have the right to train on these songs."); return; }
+  if (L.apply === "selected" && !selectedStationIds().length) {
+    showFormError("Pick at least one station, or make a new private station.");
+    return;
+  }
+  L.busy = true;
+  $("#lora-go").disabled = true;
+  setProgress("Uploading (0%)", 0, true);
+  try {
+    const started = await uploadArchive(file, {
+      filename: file.name, size: file.size, name, style_hint: style,
+      target: L.target, strength: Number($("#lora-strength").value),
+      rights: true, apply: L.apply,
+      station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
+      station_title: name,
+    });
+    if (started && started.lora && started.lora.id) L.seenDone[started.lora.id] = false;
+    $("#lora-form").reset();
+    $("#lora-strength").value = "1";
+    $("#lora-strength-read").textContent = "1.0, usual";
+    const studio = (window.LORA_STUDIO && window.LORA_STUDIO.studio) || {};
+    setProgress(studio.training ? "Queued (another job is training)." : "Queued. Training will start in a moment.", 100, true);
+    await refreshLoras();
+    loraToast(studio.training ? "Queued (another job is training)." : "Training, this takes a few minutes.");
+  } catch (err) {
+    showFormError(friendlyLoraError(err.message) || "Could not start training. Check the archive and try again.");
+    setProgress("", 0, false);
+  } finally {
+    L.busy = false;
+    $("#lora-go").disabled = false;
+  }
+}
+
+function wireStudio() {
+  const form = $("#lora-form");
+  if (!form) return;
+  form.addEventListener("submit", onTrain);
+  $$("#lora-target [data-target]").forEach(b => {
+    b.onclick = () => {
+      L.target = b.dataset.target;
+      $$("#lora-target [data-target]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    };
+  });
+  $$("#lora-apply [data-apply]").forEach(b => {
+    b.onclick = () => {
+      L.apply = b.dataset.apply;
+      $$("#lora-apply [data-apply]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      const box = $("#lora-stations");
+      if (box) box.hidden = L.apply !== "selected";
+    };
+  });
+  const strength = $("#lora-strength");
+  if (strength) {
+    const paint = () => {
+      const v = Number(strength.value);
+      $("#lora-strength-read").textContent = v.toFixed(2) + ", " + strengthWords(v);
+      strength.setAttribute("aria-valuenow", strength.value);
+      strength.style.setProperty("--fill", ((v / 2) * 100) + "%");
+    };
+    strength.addEventListener("input", paint);
+    paint();
+  }
+  refreshLoras().catch(e => {
+    const st = $("#lora-studio-status");
+    if (st) st.textContent = friendlyLoraError(e.message) || "LoRA Studio didn't load.";
+  });
+}
 
 const THEME_COLORS = { light: "#f7efe6", dark: "#1d1613" };
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");

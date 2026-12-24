@@ -172,6 +172,8 @@ def resolve(token: str) -> dict:
     t = db.track(link["track_id"])
     if not t:
         raise KeyError(token)
+    if db.track_on_private_station(t):
+        raise KeyError(token)
     return t
 
 

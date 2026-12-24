@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import __version__, audio, auth, db, filenames, og, maestro, pair, scheduler, share, ticket, tuning
+from . import __version__, audio, auth, db, filenames, lora, og, maestro, pair, scheduler, share, ticket, tuning
 from .workers import composer_credit, credit_display
 from .config import settings
 
@@ -398,6 +398,8 @@ class StationRename(BaseModel):
     language: str | None = None
     subtitle: str | None = None
     vocals: bool | None = None
+    lora_id: str | None = None
+    private: bool | None = None
 
 
 class StationPlay(BaseModel):
@@ -428,7 +430,7 @@ def create_station(b: StationCreate, request: Request):
 def rename_station(sid: str, b: StationRename, request: Request):
     user = user_of(request)
     fields = b.model_fields_set
-    if "title" not in fields and "language" not in fields and "subtitle" not in fields and "vocals" not in fields:
+    if not fields.intersection({"title", "language", "subtitle", "vocals", "lora_id", "private"}):
         raise HTTPException(400, "Nothing to update")
     try:
         vocals = b.vocals if "vocals" in fields else ...
@@ -439,11 +441,15 @@ def rename_station(sid: str, b: StationRename, request: Request):
             language=None if instrumental else (b.language if "language" in fields else ...),
             subtitle=None if instrumental else (b.subtitle if "subtitle" in fields else ...),
             vocals=vocals,
+            lora_id=b.lora_id if "lora_id" in fields else ...,
+            private=b.private if "private" in fields else ...,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
     if not row:
         raise HTTPException(404, "Station not found")
+    if row.get("private"):
+        lora.hide_station_shares(user, [sid])
     return {"ok": True, "station": row}
 
 
@@ -968,6 +974,8 @@ def share_track(tid: str, request: Request, b: ShareAsk | None = None):
     """The caller's public read-only link for one of their songs (the same link every time it is asked)."""
     user = user_of(request)
     t = owned(user, tid)
+    if db.track_on_private_station(t):
+        raise HTTPException(403, "This station is private")
     return share.link_json(share.mint_song(user, t["id"], (b.days if b else None)))
 
 
@@ -1245,8 +1253,140 @@ class RenderAsk(BaseModel):
 
 @app.get("/dev")
 def dev_page(request: Request):
-    owner_only(request)
+    user_of(request)
     return FileResponse(BENCH_PAGE, headers={"Cache-Control": "no-cache"})
+
+
+def _own_lora(user: str, lid: str) -> dict:
+    row = db.lora(user, lid)
+    if not row:
+        raise HTTPException(404, "LoRA not found")
+    return row
+
+
+class LoraUploadInit(BaseModel):
+    filename: str
+    size: int
+    name: str
+    style_hint: str = ""
+    style: str = ""
+    target: str = "lm"
+    strength: float | None = None
+    lm_scale: float | None = None
+    dit_scale: float | None = None
+    trigger: str = ""
+    rights: bool = False
+    apply: str = "all"
+    apply_mode: str | None = None
+    station_ids: list[str] | None = None
+    station_title: str | None = None
+
+
+class LoraApply(BaseModel):
+    apply: str | None = None
+    apply_mode: str | None = None
+    station_ids: list[str] | None = None
+    station_title: str | None = None
+    all: bool | None = None
+    detach: bool | None = None
+    new_station: bool | None = None
+
+
+class LoraRights(BaseModel):
+    is_personal: bool = False
+
+
+@app.get("/api/dev/loras")
+def list_loras(request: Request):
+    user = user_of(request)
+    return {
+        "user": user,
+        "owner": user == OWNER,
+        "items": [db.lora_public(r) for r in db.loras(user)],
+        "stations": db.sub_stations(user),
+        "quota": {"used": db.lora_count(user), "max": db.MAX_LORAS},
+        "studio": lora.studio_status(),
+    }
+
+
+@app.post("/api/dev/loras/upload/init")
+async def lora_upload_init(b: LoraUploadInit, request: Request):
+    user = user_of(request)
+    return await lora.start_upload(user, b.model_dump())
+
+
+@app.put("/api/dev/loras/upload/{upload_id}/chunk/{index}")
+async def lora_upload_chunk(upload_id: str, index: int, request: Request):
+    user = user_of(request)
+    return await lora.put_chunk(user, upload_id, index, request)
+
+
+@app.post("/api/dev/loras/upload/{upload_id}/commit")
+async def lora_upload_commit(upload_id: str, request: Request, b: LoraApply | None = None):
+    user = user_of(request)
+    body = b.model_dump() if b else None
+    return await lora.commit_upload(user, upload_id, body)
+
+
+@app.get("/api/dev/loras/{lid}")
+def lora_status(lid: str, request: Request):
+    user = user_of(request)
+    return {"lora": db.lora_public(_own_lora(user, lid)), "studio": lora.studio_status()}
+
+
+@app.post("/api/dev/loras/{lid}/apply")
+def lora_apply(lid: str, b: LoraApply, request: Request):
+    user = user_of(request)
+    row = _own_lora(user, lid)
+    if b.detach:
+        n = db.detach_lora(user, lid)
+        return {"ok": True, "detached": n, "lora": db.lora_public(db.lora(user, lid))}
+    if row["status"] != "done":
+        raise HTTPException(400, "That LoRA is not ready")
+    body = b.model_dump()
+    if b.all:
+        body["apply"] = "all"
+    if b.new_station:
+        body["apply"] = "new"
+    try:
+        intent = lora._apply_intent(user, body)
+        if intent["mode"] == "none":
+            raise HTTPException(400, "Pick stations, or make a new private station")
+        if intent["mode"] == "new":
+            st = db.create_sub_station(user, row["style_hint"] or row["name"],
+                                       title=intent.get("title") or row["name"],
+                                       private=True, lora_id=lid)
+            lora.hide_station_shares(user, [st["id"]])
+            attached = [st["id"]]
+        else:
+            ids = None if intent["mode"] == "all" else intent.get("station_ids")
+            attached = db.attach_lora_to_user_stations(user, lid, ids)
+            if row.get("is_personal"):
+                lora.hide_station_shares(user, attached)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "stations": attached, "lora": db.lora_public(db.lora(user, lid))}
+
+
+@app.post("/api/dev/loras/{lid}/rights")
+def lora_rights(lid: str, b: LoraRights, request: Request):
+    """Only the station owner may mark a LoRA rights-clean so its stations can be public."""
+    owner_only(request)
+    row = db.lora_by_id(lid)
+    if not row:
+        raise HTTPException(404, "LoRA not found")
+    updated = db.set_lora_personal(lid, bool(b.is_personal))
+    return {"ok": True, "lora": db.lora_public(updated)}
+
+
+@app.delete("/api/dev/loras/{lid}")
+async def lora_delete(lid: str, request: Request):
+    user = user_of(request)
+    _own_lora(user, lid)
+    db.detach_lora(user, lid)
+    await lora.delete_remote(user, lid)
+    db.delete_lora_row(user, lid)
+    return {"ok": True}
 
 
 @app.get("/api/dev/bench")
@@ -1489,8 +1629,11 @@ SPA_PATHS = ("/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "
 
 
 def _public_station(sid: str) -> dict | None:
-    return db._station_row(db.one(
-        "SELECT id, user, title, description, language, subtitle, vocals, created FROM sub_stations WHERE id=?", sid))
+    row = db._station_row(db.one(
+        "SELECT id, user, title, description, language, subtitle, vocals, created, lora_id, private FROM sub_stations WHERE id=?", sid))
+    if not row or row.get("private"):
+        return None
+    return row
 
 
 def _public_station_tracks(st: dict) -> list[dict]:
