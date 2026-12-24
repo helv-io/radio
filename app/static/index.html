@@ -76,12 +76,15 @@
     </div>
   </nav>
   <header class="top">
-    <button type="button" id="station-exit" class="nav-icon station-back" aria-label="Back to your station" title="Back" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 5.3a1 1 0 0 1 0 1.4L9.4 12l5.3 5.3a1 1 0 1 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0z"/></svg>
-    </button>
-    <div class="brand"><img src="/static/icons/radio-icon.svg" alt="" width="32" height="32"><span id="brand-name">helv.io Radio</span></div>
-    <button type="button" id="station-share" class="nav-icon share-btn" aria-label="Share this station" title="Share" hidden></button>
-    <div class="who"><div class="who-now" id="who-now" hidden><span class="who-now-title" id="who-now-title"></span><span class="who-now-artist" id="who-now-artist"></span></div><span id="station" class="station">Your station</span><span id="nodes" class="nodes" aria-label="Studio status"></span>
+    <div class="now-id">
+      <img src="/static/icons/radio-icon.svg" alt="" width="32" height="32">
+      <div class="now-id-copy">
+        <p id="brand-name" class="now-id-title">helv.io Radio</p>
+        <p id="station" class="now-id-station">Your Vibe</p>
+      </div>
+    </div>
+    <div class="who">
+      <span id="nodes" class="nodes" aria-label="Studio status"></span>
       <button type="button" id="settings-open" class="theme-gear" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="1.7" rx=".85"/><rect x="3" y="11.15" width="18" height="1.7" rx=".85"/><rect x="3" y="16.3" width="18" height="1.7" rx=".85"/><circle cx="9" cy="6.85" r="2.35"/><circle cx="15" cy="12" r="2.35"/><circle cx="10" cy="17.15" r="2.35"/></svg></button>
       <button type="button" id="tv-open" class="theme-gear tv-toggle" aria-label="TV experience" title="TV experience"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.3 2.3a1 1 0 0 1 1.4 0L12 5.6l3.3-3.3a1 1 0 1 1 1.4 1.4L14.4 6h5.1A2.5 2.5 0 0 1 22 8.5v10a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18.5v-10A2.5 2.5 0 0 1 4.5 6h5.1L7.3 3.7a1 1 0 0 1 0-1.4zM5 8.5a.5.5 0 0 0-.5.5v9c0 .28.22.5.5.5h14a.5.5 0 0 0 .5-.5V9a.5.5 0 0 0-.5-.5z"/></svg></button>
       <button type="button" id="theme-cycle" class="theme-cycle" aria-label="Theme: system. Change theme" title="Theme">
