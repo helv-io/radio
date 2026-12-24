@@ -51,20 +51,28 @@
   </header>
 
   <h1>LoRA Studio</h1>
-  <p class="bench-lead">A LoRA is a small style pack: it teaches the radio your musical style from example tracks. You upload songs, it trains for a few minutes on the GPU, then it attaches to your station so new songs can sound like that style.</p>
+  <p class="bench-lead">A station style, also called a LoRA, is a small pack that teaches the radio how your music feels. You add example songs, the studio listens for a few minutes on the GPU, then new songs on your stations can follow that style. You do not need to pack a zip. Drop the songs themselves.</p>
   <ol class="lora-steps">
-    <li>Upload a folder of songs packed as one archive.</li>
+    <li>Add 5 to 60 songs. Each song must be at least 20 seconds long, and no longer than 10 minutes.</li>
     <li>Wait while the studio learns the style. This usually takes a few minutes.</li>
     <li>Play a station that has the style attached. New songs will follow it.</li>
   </ol>
+  <p class="bench-note">Good training songs are full tracks in one style, with a clear recording. Intros, outros, and short clips under 20 seconds do not teach much, so the studio will not take them. Lossless FLAC or WAV is best. A 320 kbps MP3 is fine. You can add more songs later, and you can remove any song before you start.</p>
   <p id="lora-studio-status" class="studio" role="status"></p>
   <p id="lora-done-banner" class="lora-banner" hidden></p>
 
   <form id="lora-form" class="bench-card">
     <div class="group">
-      <h2><label for="lora-file">Music archive</label></h2>
-      <p class="bench-note">Pack your songs into one file ending in .zip, .tar, or .tgz. Inside, use .wav, .mp3, .flac, or .ogg. About 20 to 50 tracks works well. Lossless files are best, and 320 kbps MP3 is fine. Large albums upload in small pieces, so you can use a full CD rip.</p>
-      <div class="field lora-file"><input id="lora-file" type="file" accept=".zip,.tar,.tgz,.tar.gz,application/zip,application/x-tar,application/gzip" required></div>
+      <h2><label for="lora-file">Songs to learn from</label></h2>
+      <p class="bench-note">Drop several songs at once, or choose them from your device. Accepted files: FLAC, WAV, MP3, M4A, OGG, and AAC. The page checks each song here in the browser before anything is uploaded. Tracks shorter than 20 seconds cannot train a style, so they stay marked until you remove them.</p>
+      <div id="lora-drop" class="lora-drop" tabindex="0" role="button" aria-controls="lora-file" aria-describedby="lora-drop-help">
+        <p class="lora-drop-title">Drop songs here</p>
+        <p id="lora-drop-help" class="bench-note">Or choose files. You can add more after the first batch.</p>
+        <button type="button" class="btn" id="lora-pick">Choose songs</button>
+      </div>
+      <div class="field lora-file"><input id="lora-file" type="file" accept=".flac,.wav,.mp3,.m4a,.ogg,.aac,audio/flac,audio/wav,audio/x-wav,audio/mpeg,audio/mp3,audio/mp4,audio/x-m4a,audio/ogg,audio/aac" multiple></div>
+      <p id="lora-track-summary" class="lora-summary" role="status">No songs yet. Add at least 5 tracks, each 20 seconds or longer.</p>
+      <ul id="lora-track-list" class="lora-tracks" aria-live="polite"></ul>
     </div>
     <div class="group">
       <h2><label for="lora-name">Name</label></h2>
@@ -114,7 +122,7 @@
     </div>
     <p id="lora-form-error" class="lora-error" hidden></p>
     <div class="bench-actions">
-      <button type="submit" id="lora-go" class="sheet-go">Teach the radio this style</button>
+      <button type="submit" id="lora-go" class="sheet-go" disabled>Teach the radio this style</button>
     </div>
   </form>
 

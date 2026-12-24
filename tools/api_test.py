@@ -318,7 +318,7 @@ with TestClient(app) as client:
     assert client.get("/").text.find('id="play"') > 0
     ada_dev = client.get("/dev")
     assert ada_dev.status_code == 200 and "LoRA Studio" in ada_dev.text and "lora-form" in ada_dev.text
-    assert "teaches the radio your musical style from example tracks" in ada_dev.text
+    assert "teaches the radio how your music feels" in ada_dev.text
     assert client.post("/api/dev/compose", json={"user": "ada", "n": 1}).status_code == 404
     page = client.get("/dev", headers={"Remote-User": "helvio"})
     assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text and "LoRA Studio" in page.text

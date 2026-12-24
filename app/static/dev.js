@@ -797,8 +797,14 @@ async function init() {
 init();
 
 // LoRA Studio: teach the radio a style from example songs. Any signed-in listener can use this.
+const LORA_LIMITS = {
+  minTracks: 5, maxTracks: 60, minSeconds: 20, maxSeconds: 600,
+  maxBytes: 1024 * 1024 * 1024, multipartMax: 32 * 1024 * 1024,
+};
+const AUDIO_EXT = /\.(flac|wav|mp3|m4a|ogg|aac)$/i;
 const L = {
   target: "lm", apply: "all", stations: [], owner: false, poll: null, busy: false, seenDone: {},
+  tracks: [], nextTrack: 1, checking: false,
 };
 
 function friendlyLoraError(msg) {
@@ -807,19 +813,22 @@ function friendlyLoraError(msg) {
   if (!raw || low.includes("traceback") || low.includes("exception") || low.includes("file \"")) {
     return "Something went wrong. Try again in a minute.";
   }
-  if (low.includes("not an audio") || low.includes("zip") && low.includes("tar") || low.includes("archive")) {
+  if (low.includes("not an audio") || (low.includes("zip") && low.includes("tar")) || low.includes("archive") || low.includes("not supported")) {
     if (low.includes("not") || low.includes("invalid") || low.includes("unsupported")) {
-      return "That file is not an audio archive. Use a .zip, .tar, or .tgz of songs.";
+      return "Those files are not songs the studio can read. Use FLAC, WAV, MP3, M4A, OGG, or AAC.";
     }
   }
-  if (low.includes("too few") || low.includes("not enough") || low.includes("few tracks")) {
-    return "Too few tracks. Aim for about 20 to 50 songs.";
+  if (low.includes("too few") || low.includes("not enough") || low.includes("few tracks") || low.includes("at least 5")) {
+    return "Need at least 5 tracks. Add more songs before training.";
   }
-  if (low.includes("too many track") || low.includes("too many song")) {
-    return "Too many tracks. Aim for about 20 to 50 songs.";
+  if (low.includes("too many track") || low.includes("too many song") || low.includes("at most 60")) {
+    return "Too many tracks. Use at most 60 songs.";
+  }
+  if (low.includes("too short") || low.includes("at least 20")) {
+    return "Too short, tracks must be at least 20 seconds";
   }
   if (low.includes("no audio") || low.includes("no songs")) {
-    return "That archive has no songs the studio can read. Use .wav, .mp3, .flac, or .ogg files.";
+    return "Those files are not songs the studio can read. Use FLAC, WAV, MP3, M4A, OGG, or AAC.";
   }
   return raw;
 }
@@ -1078,31 +1087,255 @@ function selectedStationIds() {
   return $$("#lora-stations input[type=checkbox]:checked").map(cb => cb.value);
 }
 
-function archiveOk(name) {
-  return /\.(zip|tar|tgz|tar\.gz)$/i.test(name || "");
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return v + " B";
+  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+  return (v / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-async function uploadArchive(file, initBody) {
-  const started = await api("/api/dev/loras/upload/init", initBody);
-  const chunk = started.chunk_size || (8 * 1024 * 1024);
-  const total = Math.max(1, Math.ceil(file.size / chunk));
-  for (let i = 0; i < total; i++) {
-    const blob = file.slice(i * chunk, Math.min(file.size, (i + 1) * chunk));
-    const r = await fetch("/api/dev/loras/upload/" + encodeURIComponent(started.upload_id) + "/chunk/" + i, {
-      method: "PUT", credentials: "same-origin",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: blob,
-    });
-    if (r.status === 401) { location.reload(); throw new Error("signed out"); }
-    if (!r.ok) {
-      let msg = "Upload failed. Try the archive again.";
-      try { const d = await r.json(); msg = d.detail || d.error || msg; } catch (e) {}
-      throw new Error(friendlyLoraError(typeof msg === "string" ? msg : "Upload failed. Try the archive again."));
+function formatDuration(sec) {
+  if (!Number.isFinite(sec)) return "—";
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m + ":" + String(r).padStart(2, "0");
+}
+
+function typeOk(file) {
+  return AUDIO_EXT.test(file && file.name || "");
+}
+
+function durationFromAudioElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    let done = false;
+    const finish = (err, value) => {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      if (err) reject(err);
+      else resolve(value);
+    };
+    audio.preload = "metadata";
+    audio.onloadedmetadata = () => {
+      const d = audio.duration;
+      if (!Number.isFinite(d) || d === Infinity) finish(new Error("Could not read how long this song is."));
+      else finish(null, d);
+    };
+    audio.onerror = () => finish(new Error("This file could not be read as a song."));
+    audio.src = url;
+  });
+}
+
+async function readDuration(file) {
+  const buf = await file.arrayBuffer();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (Ctx) {
+    const ctx = new Ctx();
+    try {
+      const decoded = await ctx.decodeAudioData(buf.slice(0));
+      if (decoded && Number.isFinite(decoded.duration)) return decoded.duration;
+    } catch (e) {
+      /* Some M4A and AAC files decode more reliably in an audio element. */
+    } finally {
+      try { await ctx.close(); } catch (e) {}
     }
-    const pct = Math.round(((i + 1) / total) * 100);
-    setProgress("Uploading (" + pct + "%)", pct, true);
   }
-  setProgress("Upload finished. Starting training.", 100, true);
+  return durationFromAudioElement(file);
+}
+
+function trackProblem(track) {
+  if (track.error) return track.error;
+  if (!track.ok) return "Checking this song…";
+  return "";
+}
+
+function setSummary() {
+  const valid = L.tracks.filter(t => t.ok).length;
+  const total = L.tracks.length;
+  const bytes = L.tracks.reduce((n, t) => n + (t.file.size || 0), 0);
+  const el = $("#lora-track-summary");
+  const go = $("#lora-go");
+  let msg = "No songs yet. Add at least 5 tracks, each 20 seconds or longer.";
+  let bad = true;
+  if (L.checking) {
+    msg = "Checking songs in the browser…";
+  } else if (!total) {
+    msg = "No songs yet. Add at least 5 tracks, each 20 seconds or longer.";
+  } else if (total < LORA_LIMITS.minTracks) {
+    msg = valid + " of " + total + " tracks valid. Need at least 5 tracks.";
+  } else if (total > LORA_LIMITS.maxTracks) {
+    msg = valid + " of " + total + " tracks valid. Use at most 60 songs.";
+  } else if (bytes > LORA_LIMITS.maxBytes) {
+    msg = valid + " of " + total + " tracks valid. These songs add up to more than 1024 MB.";
+  } else if (valid !== total) {
+    msg = valid + " of " + total + " tracks valid. Remove or replace the songs that did not pass.";
+  } else {
+    msg = valid + " of " + total + " tracks valid. Ready to train.";
+    bad = false;
+  }
+  if (el) {
+    el.textContent = msg;
+    el.classList.toggle("bad", bad);
+  }
+  const name = ($("#lora-name") && $("#lora-name").value.trim()) || "";
+  const style = ($("#lora-style") && $("#lora-style").value.trim()) || "";
+  const rights = $("#lora-rights") && $("#lora-rights").checked;
+  const stationsOk = L.apply !== "selected" || selectedStationIds().length;
+  if (go && !L.busy) go.disabled = bad || L.checking || !name || !style || !rights || !stationsOk;
+}
+
+function paintTracks() {
+  const list = $("#lora-track-list");
+  if (!list) return;
+  list.replaceChildren();
+  for (const track of L.tracks) {
+    const li = document.createElement("li");
+    li.className = "lora-track";
+    const name = document.createElement("div");
+    name.className = "lora-track-name";
+    name.textContent = track.file.name;
+    name.title = track.file.name;
+    const meta = document.createElement("div");
+    meta.className = "lora-track-meta";
+    meta.textContent = formatDuration(track.duration) + " · " + formatBytes(track.file.size);
+    const badge = document.createElement("span");
+    badge.className = "lora-badge " + (track.pending ? "wait" : track.ok ? "ok" : "bad");
+    badge.textContent = track.pending ? "Checking" : track.ok ? "Pass" : "Fail";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn";
+    remove.textContent = "Remove";
+    remove.onclick = () => {
+      L.tracks = L.tracks.filter(t => t.id !== track.id);
+      paintTracks();
+    };
+    li.append(name, meta, badge, remove);
+    const problem = trackProblem(track);
+    if (problem && !track.ok) {
+      const err = document.createElement("p");
+      err.className = "lora-track-error";
+      err.textContent = problem;
+      li.append(err);
+    }
+    list.append(li);
+  }
+  setSummary();
+}
+
+async function inspectTrack(track) {
+  track.pending = true;
+  track.ok = false;
+  track.error = "";
+  paintTracks();
+  if (!typeOk(track.file)) {
+    track.pending = false;
+    track.error = "This file type is not supported. Use FLAC, WAV, MP3, M4A, OGG, or AAC.";
+    paintTracks();
+    return;
+  }
+  try {
+    const duration = await readDuration(track.file);
+    track.duration = duration;
+    if (duration < LORA_LIMITS.minSeconds) track.error = "Too short, tracks must be at least 20 seconds";
+    else if (duration > LORA_LIMITS.maxSeconds) track.error = "Too long, tracks must be at most 10 minutes (600 seconds)";
+    else track.ok = true;
+  } catch (e) {
+    track.error = e.message || "This file could not be read as a song.";
+  }
+  track.pending = false;
+  paintTracks();
+}
+
+async function addFiles(fileList) {
+  const incoming = [...(fileList || [])];
+  if (!incoming.length) return;
+  const room = LORA_LIMITS.maxTracks - L.tracks.length;
+  if (room <= 0) {
+    showFormError("Too many tracks. Use at most 60 songs.");
+    return;
+  }
+  const take = incoming.slice(0, room);
+  if (incoming.length > room) showFormError("Only 60 songs can train one style. Extra files were left out.");
+  else showFormError("");
+  L.checking = true;
+  setSummary();
+  const added = take.map(file => {
+    const track = { id: L.nextTrack++, file, duration: null, ok: false, pending: true, error: "" };
+    L.tracks.push(track);
+    return track;
+  });
+  paintTracks();
+  for (const track of added) await inspectTrack(track);
+  L.checking = false;
+  paintTracks();
+}
+
+function resetTracks() {
+  L.tracks = [];
+  L.checking = false;
+  const input = $("#lora-file");
+  if (input) input.value = "";
+  paintTracks();
+}
+
+async function readError(r, fallback) {
+  if (r.status === 401) { location.reload(); throw new Error("signed out"); }
+  let msg = fallback;
+  try { const d = await r.json(); msg = d.detail || d.error || msg; } catch (e) {}
+  throw new Error(friendlyLoraError(typeof msg === "string" ? msg : fallback));
+}
+
+async function uploadOneTrack(uploadId, track, chunkSize, onBytes) {
+  const file = track.file;
+  if (file.size <= LORA_LIMITS.multipartMax) {
+    const body = new FormData();
+    body.append("files", file, file.name);
+    const r = await fetch("/api/dev/loras/upload/" + encodeURIComponent(uploadId) + "/tracks", {
+      method: "POST", credentials: "same-origin", body,
+    });
+    if (!r.ok) await readError(r, "Upload failed. Try that song again.");
+    onBytes(file.size);
+    return;
+  }
+  const declared = await api("/api/dev/loras/upload/" + encodeURIComponent(uploadId) + "/file", {
+    filename: file.name, size: file.size,
+  });
+  const total = Math.max(1, Math.ceil(file.size / chunkSize));
+  for (let i = 0; i < total; i++) {
+    const blob = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize));
+    const r = await fetch(
+      "/api/dev/loras/upload/" + encodeURIComponent(uploadId) + "/file/" + declared.index + "/chunk/" + i,
+      { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: blob },
+    );
+    if (!r.ok) await readError(r, "Upload failed. Try that song again.");
+    onBytes(blob.size);
+  }
+  await api("/api/dev/loras/upload/" + encodeURIComponent(uploadId) + "/file/" + declared.index + "/finish", {});
+}
+
+async function uploadSongs(initBody) {
+  const started = await api("/api/dev/loras/upload/init", initBody);
+  if (started.min_seconds) LORA_LIMITS.minSeconds = Number(started.min_seconds);
+  if (started.max_seconds) LORA_LIMITS.maxSeconds = Number(started.max_seconds);
+  if (started.min_tracks) LORA_LIMITS.minTracks = Number(started.min_tracks);
+  if (started.max_tracks) LORA_LIMITS.maxTracks = Number(started.max_tracks);
+  if (started.max_upload) LORA_LIMITS.maxBytes = Number(started.max_upload);
+  if (started.multipart_max) LORA_LIMITS.multipartMax = Number(started.multipart_max);
+  const chunk = started.chunk_size || (8 * 1024 * 1024);
+  const totalBytes = Math.max(1, L.tracks.reduce((n, t) => n + t.file.size, 0));
+  let sent = 0;
+  for (let i = 0; i < L.tracks.length; i++) {
+    const track = L.tracks[i];
+    setProgress("Uploading song " + (i + 1) + " of " + L.tracks.length + " (" + track.file.name + ")", Math.round((sent / totalBytes) * 100), true);
+    await uploadOneTrack(started.upload_id, track, chunk, n => {
+      sent += n;
+      setProgress("Uploading song " + (i + 1) + " of " + L.tracks.length + " (" + Math.round((sent / totalBytes) * 100) + "%)", Math.round((sent / totalBytes) * 100), true);
+    });
+  }
+  setProgress("Checking the songs on the server, then starting training.", 100, true);
   return api("/api/dev/loras/upload/" + encodeURIComponent(started.upload_id) + "/commit", {
     apply: L.apply,
     station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
@@ -1114,11 +1347,14 @@ async function onTrain(e) {
   e.preventDefault();
   if (L.busy) return;
   showFormError("");
-  const file = $("#lora-file").files && $("#lora-file").files[0];
   const name = $("#lora-name").value.trim();
   const style = $("#lora-style").value.trim();
-  if (!file) { showFormError("Pick a .zip, .tar, or .tgz of songs first."); return; }
-  if (!archiveOk(file.name)) { showFormError("That file is not an audio archive. Use a .zip, .tar, or .tgz of songs."); return; }
+  if (!L.tracks.length) { showFormError("Add songs first. Drop audio files here, or choose them from your device."); return; }
+  if (L.tracks.some(t => t.pending) || L.checking) { showFormError("Wait until every song has been checked."); return; }
+  if (L.tracks.some(t => !t.ok) || L.tracks.length < LORA_LIMITS.minTracks || L.tracks.length > LORA_LIMITS.maxTracks) {
+    showFormError($("#lora-track-summary").textContent || "Fix the songs that did not pass, then try again.");
+    return;
+  }
   if (!name) { showFormError("Give this style a short name."); return; }
   if (!style) { showFormError("Add a short style description, like Warm 70s soul with live drums."); return; }
   if (!$("#lora-rights").checked) { showFormError("Confirm you have the right to train on these songs."); return; }
@@ -1130,8 +1366,8 @@ async function onTrain(e) {
   $("#lora-go").disabled = true;
   setProgress("Uploading (0%)", 0, true);
   try {
-    const started = await uploadArchive(file, {
-      filename: file.name, size: file.size, name, style_hint: style,
+    const started = await uploadSongs({
+      name, style_hint: style,
       target: L.target, strength: Number($("#lora-strength").value),
       rights: true, apply: L.apply,
       station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
@@ -1139,6 +1375,7 @@ async function onTrain(e) {
     });
     if (started && started.lora && started.lora.id) L.seenDone[started.lora.id] = false;
     $("#lora-form").reset();
+    resetTracks();
     $("#lora-strength").value = "1";
     $("#lora-strength-read").textContent = "1.0, usual";
     const studio = (window.LORA_STUDIO && window.LORA_STUDIO.studio) || {};
@@ -1146,18 +1383,49 @@ async function onTrain(e) {
     await refreshLoras();
     loraToast(studio.training ? "Queued (another job is training)." : "Training, this takes a few minutes.");
   } catch (err) {
-    showFormError(friendlyLoraError(err.message) || "Could not start training. Check the archive and try again.");
+    showFormError(friendlyLoraError(err.message) || "Could not start training. Check the songs and try again.");
     setProgress("", 0, false);
   } finally {
     L.busy = false;
-    $("#lora-go").disabled = false;
+    setSummary();
   }
+}
+
+function wireDrop() {
+  const drop = $("#lora-drop");
+  const input = $("#lora-file");
+  const pick = $("#lora-pick");
+  if (!drop || !input) return;
+  const openPicker = () => input.click();
+  if (pick) pick.onclick = e => { e.preventDefault(); e.stopPropagation(); openPicker(); };
+  drop.onclick = e => { if (e.target === pick) return; openPicker(); };
+  drop.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); }
+  });
+  input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault();
+    drop.classList.add("drag");
+  }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault();
+    drop.classList.remove("drag");
+  }));
+  drop.addEventListener("drop", e => addFiles(e.dataTransfer && e.dataTransfer.files));
 }
 
 function wireStudio() {
   const form = $("#lora-form");
   if (!form) return;
   form.addEventListener("submit", onTrain);
+  wireDrop();
+  ["lora-name", "lora-style"].forEach(id => {
+    const el = $("#" + id);
+    if (el) el.addEventListener("input", setSummary);
+  });
+  const rights = $("#lora-rights");
+  if (rights) rights.addEventListener("change", setSummary);
+  paintTracks();
   $$("#lora-target [data-target]").forEach(b => {
     b.onclick = () => {
       L.target = b.dataset.target;
@@ -1170,8 +1438,11 @@ function wireStudio() {
       $$("#lora-apply [data-apply]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
       const box = $("#lora-stations");
       if (box) box.hidden = L.apply !== "selected";
+      setSummary();
     };
   });
+  const stationBox = $("#lora-stations");
+  if (stationBox) stationBox.addEventListener("change", setSummary);
   const strength = $("#lora-strength");
   if (strength) {
     const paint = () => {

@@ -562,8 +562,28 @@ a.signout{text-decoration:none;color:inherit}
 #guest .h-dur{flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 #guest .h-meta{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* LoRA Studio on /dev */
-.lora-file{padding-right:18px}
+.lora-file{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .lora-file input[type=file]{padding:10px 0;font-size:15px}
+.lora-drop{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 18px;border:1.5px dashed var(--hover-line);border-radius:22px;background:var(--soft);cursor:pointer}
+.lora-drop:hover,.lora-drop:focus-visible,.lora-drop.drag{border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft);outline:0}
+.lora-drop-title{margin:0;font-family:"Fraunces",serif;font-size:22px;font-weight:600;color:var(--ink)}
+.lora-drop .bench-note{margin:0}
+.lora-summary{margin:14px 0 8px;font-size:15px;color:var(--ink);font-weight:600}
+.lora-summary.bad{color:var(--coral-ink)}
+.lora-tracks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.lora-track{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px 12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:16px;background:var(--field)}
+.lora-track-name{min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lora-track-meta{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lora-badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px}
+.lora-badge.ok{background:var(--soft);color:var(--ink)}
+.lora-badge.bad{background:var(--coral-soft);color:var(--coral-ink)}
+.lora-badge.wait{background:var(--soft);color:var(--muted)}
+.lora-track-error{grid-column:1 / -1;margin:0;font-size:13px;color:var(--coral-ink)}
+.lora-track .btn{padding:6px 12px}
+@media (max-width:620px){
+  .lora-track{grid-template-columns:minmax(0,1fr) auto}
+  .lora-track-meta{grid-column:1}
+}
 .lora-rights{display:flex;gap:10px;align-items:flex-start;margin:16px 0 8px;font-size:14px;color:var(--ink)}
 .lora-rights input{margin-top:3px}
 .lora-progress{margin-top:12px}

@@ -1,7 +1,9 @@
-"""LoRA Studio: chunked upload to a GPU worker, training poll, and per-user quotas.
+"""LoRA Studio: multi-file song upload, training poll, and per-user quotas.
 
 The app names a LoRA only by (user, lora_id). Worker filesystem paths never leave the worker.
-Uploads stay under Cloudflare's 100 MB request cap by sending 8 MB chunks.
+The browser sends songs as multipart files (or 8 MB chunks when a file is large). The radio
+app re-validates every song, packs one tar, then talks to the worker with the existing
+/lora/upload init, chunk, and commit contract.
 """
 from __future__ import annotations
 
@@ -9,21 +11,22 @@ import logging
 import re
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, UploadFile
 
-from . import db
+from . import db, lora_tracks
 from .config import settings
 
 log = logging.getLogger("radio.lora")
 
 CHUNK_SIZE = 8 * 1024 * 1024          # 8 MB: well under Cloudflare's 100 MB per request
-MAX_UPLOAD = 640 * 1024 * 1024        # generous enough for a ~500 MB lossless CD rip
-ARCHIVE_OK = re.compile(r"\.(zip|tar|tgz|tar\.gz)$", re.I)
+MAX_UPLOAD = lora_tracks.MAX_UPLOAD   # 1024 MiB worker cap
+MULTIPART_MAX = 32 * 1024 * 1024      # larger songs arrive as chunks so each request stays small
 UPLOAD_TTL = 6 * 3600
 
-# In-flight chunked uploads, keyed by the worker upload_id. Bound to the listener who started them.
+# In-flight song uploads, keyed by a local upload_id. Bound to the listener who started them.
 _uploads: dict[str, dict[str, Any]] = {}
 
 
@@ -31,7 +34,9 @@ def sweep_uploads(now: float | None = None) -> None:
     now = time.time() if now is None else now
     dead = [k for k, v in _uploads.items() if now - v.get("created", 0) > UPLOAD_TTL]
     for k in dead:
-        _uploads.pop(k, None)
+        rec = _uploads.pop(k, None)
+        if rec:
+            lora_tracks.wipe_dir(rec.get("dir"))
 
 
 def upload_session(upload_id: str, user: str) -> dict[str, Any]:
@@ -42,11 +47,31 @@ def upload_session(upload_id: str, user: str) -> dict[str, Any]:
     return rec
 
 
-def archive_name(filename: str) -> str:
-    name = (filename or "").strip().replace("\\", "/").split("/")[-1]
-    if not name or not ARCHIVE_OK.search(name):
-        raise HTTPException(400, "That file is not an audio archive. Use a .zip, .tar, or .tgz of songs.")
-    return name[:180]
+def _session_dir(user: str, upload_id: str) -> Path:
+    safe_user = re.sub(r"[^A-Za-z0-9._-]+", "_", user)[:80] or "user"
+    path = Path(settings.data) / "lora-uploads" / safe_user / upload_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _public_file(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": item.get("name"),
+        "size": int(item.get("size") or 0),
+        "duration": item.get("duration"),
+        "ok": bool(item.get("ok")),
+        "error": item.get("error"),
+        "index": item.get("index"),
+    }
+
+
+def _session_bytes(rec: dict[str, Any]) -> int:
+    total = 0
+    for item in rec.get("files") or []:
+        total += int(item.get("size") or item.get("received") or 0)
+    pending = rec.get("pending") or {}
+    total += int(pending.get("received") or 0)
+    return total
 
 
 def train_worker():
@@ -88,6 +113,11 @@ def studio_status() -> dict[str, Any]:
         "max_loras": db.MAX_LORAS,
         "max_upload": MAX_UPLOAD,
         "chunk_size": CHUNK_SIZE,
+        "multipart_max": MULTIPART_MAX,
+        "min_tracks": lora_tracks.MIN_TRACKS,
+        "max_tracks": lora_tracks.MAX_TRACKS,
+        "min_seconds": lora_tracks.MIN_SECONDS,
+        "max_seconds": lora_tracks.MAX_SECONDS,
         "online": bool(c and c.registry.online("render_audio")),
     }
 
@@ -116,21 +146,12 @@ async def worker_json(w, method: str, path: str, **kw):
     return r
 
 
-async def start_upload(user: str, body: dict) -> dict:
+def _train_fields(user: str, body: dict) -> dict[str, Any]:
     if db.lora_count(user) >= db.MAX_LORAS:
         raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} LoRAs")
-    filename = archive_name(str(body.get("filename") or ""))
-    try:
-        size = int(body.get("size") or 0)
-    except (TypeError, ValueError):
-        size = 0
-    if size <= 0:
-        raise HTTPException(400, "That archive is empty. Pack about 20 to 50 songs into a .zip or .tar.")
-    if size > MAX_UPLOAD:
-        raise HTTPException(400, "That archive is larger than 640 MB. Split it, or use 320 kbps MP3.")
     name = db.clip_text(body.get("name") or "", db.MAX_LORA_NAME)
     if not name:
-        raise HTTPException(400, "Name the LoRA first")
+        raise HTTPException(400, "Give this style a short name.")
     style = db.clip_text(body.get("style_hint") or body.get("style") or "", db.MAX_STYLE_HINT)
     if not style:
         raise HTTPException(400, "Add a short style description, like Warm 70s soul with live drums.")
@@ -152,31 +173,35 @@ async def start_upload(user: str, body: dict) -> dict:
         dit_scale = max(0.0, min(2.0, float(body["dit_scale"])))
     trigger = db.clip_text(body.get("trigger") or name, db.MAX_TRIGGER)
     apply = _apply_intent(user, body)
+    return {
+        "name": name, "target": target, "style_hint": style, "trigger": trigger,
+        "lm_scale": lm_scale, "dit_scale": dit_scale, "apply": apply,
+    }
+
+
+async def start_upload(user: str, body: dict) -> dict:
+    fields = _train_fields(user, body)
     w = train_worker()
     if not w:
         raise HTTPException(503, "No GPU worker is online to train a LoRA")
-    payload = {
-        "user": user, "filename": filename, "size": size, "name": name,
-        "target": target, "style_hint": style, "trigger": trigger,
-        "lm_scale": lm_scale, "dit_scale": dit_scale,
-    }
-    r = await worker_json(w, "POST", "/lora/upload/init", json=payload, timeout=30)
-    if r.status_code >= 400:
-        raise HTTPException(r.status_code if r.status_code in (400, 409, 413, 429) else 502,
-                            _worker_detail(r, "The worker refused the upload"))
-    data = r.json() if r.content else {}
-    upload_id = str(data.get("upload_id") or data.get("id") or "").strip()
-    if not upload_id:
-        raise HTTPException(502, "The worker did not start the upload")
+    upload_id = uuid.uuid4().hex
+    directory = _session_dir(user, upload_id)
     _uploads[upload_id] = {
-        "user": user, "worker": w.name, "filename": filename, "size": size,
-        "name": name, "target": target, "style_hint": style, "trigger": trigger,
-        "lm_scale": lm_scale, "dit_scale": dit_scale, "apply": apply,
-        "created": time.time(), "received": 0,
+        "user": user, "worker": w.name, "dir": directory,
+        "files": [], "pending": None,
+        "created": time.time(),
+        **fields,
     }
-    chunk = int(data.get("chunk_size") or CHUNK_SIZE)
-    chunk = max(256 * 1024, min(chunk, 32 * 1024 * 1024))
-    return {"upload_id": upload_id, "chunk_size": chunk, "max_upload": MAX_UPLOAD}
+    return {
+        "upload_id": upload_id,
+        "chunk_size": CHUNK_SIZE,
+        "max_upload": MAX_UPLOAD,
+        "multipart_max": MULTIPART_MAX,
+        "min_tracks": lora_tracks.MIN_TRACKS,
+        "max_tracks": lora_tracks.MAX_TRACKS,
+        "min_seconds": lora_tracks.MIN_SECONDS,
+        "max_seconds": lora_tracks.MAX_SECONDS,
+    }
 
 
 def _apply_intent(user: str, body: dict) -> dict:
@@ -209,13 +234,15 @@ def friendly_error(msg: str, fallback: str = "Something went wrong. Try again in
     if not raw or "traceback" in low or "exception" in low or "file \"" in low:
         return fallback
     if any(k in low for k in ("not an audio", "not a zip", "not a tar", "unsupported archive", "bad archive", "invalid archive")):
-        return "That file is not an audio archive. Use a .zip, .tar, or .tgz of .wav, .mp3, .flac, or .ogg songs."
+        return "Those files are not songs the studio can read. Use FLAC, WAV, MP3, M4A, OGG, or AAC."
     if any(k in low for k in ("too few", "not enough track", "few tracks", "need more")):
-        return "Too few tracks. Aim for about 20 to 50 songs."
+        return lora_tracks.MSG_FEW
     if any(k in low for k in ("too many track", "too many song")):
-        return "Too many tracks. Aim for about 20 to 50 songs."
+        return lora_tracks.MSG_MANY
+    if "too short" in low or "at least 20" in low:
+        return lora_tracks.MSG_SHORT
     if "no audio" in low or "no songs" in low:
-        return "That archive has no songs the studio can read. Use .wav, .mp3, .flac, or .ogg files."
+        return "Those files are not songs the studio can read. Use FLAC, WAV, MP3, M4A, OGG, or AAC."
     return raw[:240]
 
 
@@ -231,61 +258,193 @@ def _worker_detail(r, fallback: str) -> str:
     return friendly_error(text, fallback) if text else fallback
 
 
-async def put_chunk(user: str, upload_id: str, index: int, request: Request) -> dict:
-    rec = upload_session(upload_id, user)
-    from . import scheduler
-    c = scheduler.cluster
-    w = c.registry.by_name(rec["worker"]) if c else None
-    if not w:
-        raise HTTPException(503, "The studio is offline")
-    total = 0
+def _ensure_room(rec: dict[str, Any], extra: int) -> None:
+    if extra < 0:
+        raise HTTPException(400, "That song is empty.")
+    if _session_bytes(rec) + extra > MAX_UPLOAD:
+        raise HTTPException(400, lora_tracks.MSG_SIZE)
+    if len(rec.get("files") or []) >= lora_tracks.MAX_TRACKS:
+        raise HTTPException(400, lora_tracks.MSG_MANY)
 
-    async def stream():
-        nonlocal total
+
+async def add_tracks(user: str, upload_id: str, files: list[UploadFile]) -> dict:
+    rec = upload_session(upload_id, user)
+    if rec.get("pending"):
+        raise HTTPException(400, "Finish the song that is still uploading, then add more.")
+    if not files:
+        raise HTTPException(400, lora_tracks.MSG_EMPTY)
+    saved = []
+    directory: Path = rec["dir"]
+    for upload in files:
+        if len(rec.get("files") or []) >= lora_tracks.MAX_TRACKS:
+            raise HTTPException(400, lora_tracks.MSG_MANY)
+        name = lora_tracks.unique_name(directory, lora_tracks.safe_track_name(upload.filename or ""))
+        dest = directory / name
+        size = 0
+        try:
+            with dest.open("wb") as out:
+                while True:
+                    chunk = await upload.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if _session_bytes(rec) + size > MAX_UPLOAD:
+                        raise HTTPException(400, lora_tracks.MSG_SIZE)
+                    out.write(chunk)
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise
+        if size <= 0:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, "That song is empty.")
+        item = {"name": name, "path": dest, "size": size, "index": len(rec["files"])}
+        checked = lora_tracks.inspect_saved_track(dest, name)
+        item.update(checked)
+        rec["files"].append(item)
+        saved.append(_public_file(item))
+        if not checked["ok"]:
+            raise HTTPException(400, f"{name}: {checked['error']}")
+    return {"ok": True, "files": saved, "count": len(rec["files"]), "bytes": _session_bytes(rec)}
+
+
+def declare_file(user: str, upload_id: str, body: dict) -> dict:
+    rec = upload_session(upload_id, user)
+    if rec.get("pending"):
+        raise HTTPException(400, "Finish the song that is still uploading, then add more.")
+    name = lora_tracks.unique_name(rec["dir"], lora_tracks.safe_track_name(str(body.get("filename") or "")))
+    try:
+        size = int(body.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size <= 0:
+        raise HTTPException(400, "That song is empty.")
+    _ensure_room(rec, size)
+    index = len(rec["files"])
+    dest = rec["dir"] / name
+    rec["pending"] = {
+        "name": name, "path": dest, "size": size, "index": index,
+        "received": 0, "next_chunk": 0,
+    }
+    dest.write_bytes(b"")
+    return {"ok": True, "index": index, "name": name, "chunk_size": CHUNK_SIZE}
+
+
+async def put_file_chunk(user: str, upload_id: str, index: int, chunk_index: int, request: Request) -> dict:
+    rec = upload_session(upload_id, user)
+    pending = rec.get("pending")
+    if not pending or int(pending.get("index")) != int(index):
+        raise HTTPException(404, "No such song upload")
+    if int(chunk_index) != int(pending.get("next_chunk") or 0):
+        raise HTTPException(400, "That piece of the song arrived out of order. Try the upload again.")
+    dest: Path = pending["path"]
+    total = 0
+    with dest.open("ab") as out:
         async for part in request.stream():
             if not part:
                 continue
-            total += len(part)
-            if rec["received"] + total > rec["size"] + CHUNK_SIZE:
-                raise HTTPException(400, "That upload is larger than declared")
             if len(part) > 32 * 1024 * 1024:
                 raise HTTPException(413, "Each chunk must stay under 32 MB")
-            yield part
+            total += len(part)
+            if pending["received"] + total > pending["size"]:
+                raise HTTPException(400, "That upload is larger than declared")
+            if _session_bytes(rec) + total > MAX_UPLOAD:
+                raise HTTPException(400, lora_tracks.MSG_SIZE)
+            out.write(part)
+    pending["received"] = pending.get("received", 0) + total
+    pending["next_chunk"] = int(chunk_index) + 1
+    return {"ok": True, "index": int(index), "chunk": int(chunk_index), "received": pending["received"]}
 
-    r = await worker_json(w, "PUT", f"/lora/upload/{upload_id}/chunk/{int(index)}",
-                          content=stream(), timeout=120)
+
+def finish_file(user: str, upload_id: str, index: int) -> dict:
+    rec = upload_session(upload_id, user)
+    pending = rec.get("pending")
+    if not pending or int(pending.get("index")) != int(index):
+        raise HTTPException(404, "No such song upload")
+    if int(pending.get("received") or 0) != int(pending.get("size") or 0):
+        raise HTTPException(400, "That song did not finish uploading. Try again.")
+    dest: Path = pending["path"]
+    item = {
+        "name": pending["name"], "path": dest, "size": pending["size"], "index": pending["index"],
+    }
+    checked = lora_tracks.inspect_saved_track(dest, pending["name"])
+    item.update(checked)
+    rec["files"].append(item)
+    rec["pending"] = None
+    if not checked["ok"]:
+        raise HTTPException(400, f"{item['name']}: {checked['error']}")
+    return {"ok": True, "file": _public_file(item), "count": len(rec["files"]), "bytes": _session_bytes(rec)}
+
+
+async def put_chunk(user: str, upload_id: str, index: int, request: Request) -> dict:
+    """Old archive-chunk route. Song uploads now use multipart files or per-song chunks."""
+    raise HTTPException(400, "Send songs as audio files, not as one archive.")
+
+
+async def _forward_archive(w, user: str, rec: dict[str, Any], tar_path: Path) -> tuple[str, str]:
+    size = tar_path.stat().st_size
+    payload = {
+        "user": user, "filename": "tracks.tar", "size": size, "name": rec["name"],
+        "target": rec["target"], "style_hint": rec["style_hint"], "trigger": rec["trigger"],
+        "lm_scale": rec["lm_scale"], "dit_scale": rec["dit_scale"],
+    }
+    r = await worker_json(w, "POST", "/lora/upload/init", json=payload, timeout=30)
     if r.status_code >= 400:
-        raise HTTPException(r.status_code if r.status_code in (400, 404, 409, 413) else 502,
-                            _worker_detail(r, "The worker refused a chunk"))
-    rec["received"] = rec.get("received", 0) + total
-    return {"ok": True, "index": int(index), "received": rec["received"]}
+        raise HTTPException(r.status_code if r.status_code in (400, 409, 413, 429) else 502,
+                            _worker_detail(r, "The worker refused the upload"))
+    data = r.json() if r.content else {}
+    worker_upload = str(data.get("upload_id") or data.get("id") or "").strip()
+    if not worker_upload:
+        raise HTTPException(502, "The worker did not start the upload")
+    with tar_path.open("rb") as fh:
+        index = 0
+        while True:
+            chunk = fh.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            put = await worker_json(w, "PUT", f"/lora/upload/{worker_upload}/chunk/{index}",
+                                    content=chunk, timeout=120)
+            if put.status_code >= 400:
+                raise HTTPException(put.status_code if put.status_code in (400, 404, 409, 413) else 502,
+                                    _worker_detail(put, "The worker refused a chunk"))
+            index += 1
+    commit = await worker_json(w, "POST", f"/lora/upload/{worker_upload}/commit", json=payload, timeout=60)
+    if commit.status_code >= 400:
+        raise HTTPException(commit.status_code if commit.status_code in (400, 404, 409, 413, 429) else 502,
+                            _worker_detail(commit, "The worker refused to start training"))
+    done = commit.json() if commit.content else {}
+    job_id = str(done.get("job_id") or done.get("job") or "").strip()
+    lora_id = str(done.get("lora_id") or done.get("id") or "").strip()
+    if not job_id or not lora_id:
+        raise HTTPException(502, "The worker did not start training")
+    return job_id, lora_id
 
 
 async def commit_upload(user: str, upload_id: str, body: dict | None = None) -> dict:
     rec = upload_session(upload_id, user)
     if db.lora_count(user) >= db.MAX_LORAS:
         raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} LoRAs")
+    if rec.get("pending"):
+        raise HTTPException(400, "A song is still uploading. Wait for it to finish.")
     if body:
         rec["apply"] = _apply_intent(user, {**rec.get("apply", {}), **body})
+    files = list(rec.get("files") or [])
+    lora_tracks.validate_track_set(files)
     from . import scheduler
     c = scheduler.cluster
     w = c.registry.by_name(rec["worker"]) if c else None
     if not w:
+        w = train_worker()
+    if not w:
         raise HTTPException(503, "The studio is offline")
-    payload = {
-        "user": user, "filename": rec["filename"], "size": rec["size"], "name": rec["name"],
-        "target": rec["target"], "style_hint": rec["style_hint"], "trigger": rec["trigger"],
-        "lm_scale": rec["lm_scale"], "dit_scale": rec["dit_scale"],
-    }
-    r = await worker_json(w, "POST", f"/lora/upload/{upload_id}/commit", json=payload, timeout=60)
-    if r.status_code >= 400:
-        raise HTTPException(r.status_code if r.status_code in (400, 404, 409, 413, 429) else 502,
-                            _worker_detail(r, "The worker refused to start training"))
-    data = r.json() if r.content else {}
-    job_id = str(data.get("job_id") or data.get("job") or "").strip()
-    lora_id = str(data.get("lora_id") or data.get("id") or "").strip()
-    if not job_id or not lora_id:
-        raise HTTPException(502, "The worker did not start training")
+    tar_path = rec["dir"] / "tracks.tar"
+    try:
+        lora_tracks.bundle_tar(files, tar_path)
+        job_id, lora_id = await _forward_archive(w, user, rec, tar_path)
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.warning("lora bundle/forward %s: %s", upload_id, e)
+        raise HTTPException(500, "Could not pack these songs for the studio. Try again.")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", lora_id):
         lora_id = uuid.uuid4().hex[:16]
     try:
@@ -298,6 +457,7 @@ async def commit_upload(user: str, upload_id: str, body: dict | None = None) -> 
     except ValueError as e:
         raise HTTPException(400, str(e))
     _uploads.pop(upload_id, None)
+    lora_tracks.wipe_dir(rec.get("dir"))
     if c:
         c.kick()
     return {"ok": True, "lora": db.lora_public(row), "job_id": job_id}
