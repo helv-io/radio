@@ -23,7 +23,7 @@ No cloud music API. No per-song bill. No content filter sitting between you and 
 - **Zero-orphan generation.** A song is written atomically. If a render is aborted, deleted, or crashes mid-way, leftover audio, art, and lyrics files are swept so the library never fills with ghosts.
 - **Living-room apps.** Android TV and LG webOS wrappers with a 10-foot remote layout. See [tv/README.md](tv/README.md).
 - **Multi-worker routing.** The orchestrator sends each stage to a healthy worker that advertises it: compose, render audio, paint the cover, align lyrics, embed taste. One GPU box or a split GPU + CPU pair both work.
-- **LoRA Studio.** Any signed-in listener can open `/dev`, upload a zip or tar of music, and train a LoRA on the GPU worker. The finished LoRA attaches only to that listener's stations. Personal LoRAs keep those stations private, so public station pages and song share links stay closed. Maestro's control panel on the same page stays owner-only.
+- **LoRA Studio.** Any signed-in listener can open `/dev`, drop or choose several songs, and train a LoRA on the GPU worker. The page checks each song in the browser before upload. The finished LoRA attaches only to that listener's stations. Personal LoRAs keep those stations private, so public station pages and song share links stay closed. Maestro's control panel on the same page stays owner-only.
 
 ## Hardware requirements
 
@@ -80,7 +80,7 @@ When Lyrics is set, Maestro writes the title and lyrics in that language, and al
 
 ## LoRA Studio
 
-Open `/dev` while signed in. Pick a `.zip`, `.tar`, `.tgz`, or `.tar.gz` of music, give the LoRA a name and a short style description, and confirm personal use. The app sends the archive to the GPU worker in small chunks, then polls training until it finishes. A finished LoRA can attach to every station you own, a subset, or a new private station.
+Open `/dev` while signed in. Drop or choose 5 to 60 songs (FLAC, WAV, MP3, M4A, OGG, or AAC). Each track must be at least 20 seconds and at most 10 minutes, and the whole set must stay under 1024 MB. The page checks type and duration in the browser, lists every song with a pass or fail badge, and keeps Train disabled until the set is valid. Give the style a name and a short description, then confirm personal use. The radio app checks the songs again with ffprobe, packs them into the single archive the GPU worker already expects, and sends that archive in small chunks. Training is polled until it finishes. A finished LoRA can attach to every station you own, a subset, or a new private station.
 
 The player never sees worker disk paths. Generation sends `{id, user, lm_scale, dit_scale, use_dit}` with the song. The scheduler prefers a worker that already has that LoRA loaded, so it does not swap adapters on every song, and still serves a station that has nothing ready. While a worker reports `phase=training`, it is treated as busy.
 

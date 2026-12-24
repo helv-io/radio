@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -1265,8 +1265,8 @@ def _own_lora(user: str, lid: str) -> dict:
 
 
 class LoraUploadInit(BaseModel):
-    filename: str
-    size: int
+    filename: str = ""
+    size: int = 0
     name: str
     style_hint: str = ""
     style: str = ""
@@ -1313,6 +1313,35 @@ def list_loras(request: Request):
 async def lora_upload_init(b: LoraUploadInit, request: Request):
     user = user_of(request)
     return await lora.start_upload(user, b.model_dump())
+
+
+@app.post("/api/dev/loras/upload/{upload_id}/tracks")
+async def lora_upload_tracks(upload_id: str, request: Request, files: list[UploadFile] = File(...)):
+    user = user_of(request)
+    return await lora.add_tracks(user, upload_id, files)
+
+
+class LoraFileDeclare(BaseModel):
+    filename: str
+    size: int
+
+
+@app.post("/api/dev/loras/upload/{upload_id}/file")
+def lora_upload_file(upload_id: str, b: LoraFileDeclare, request: Request):
+    user = user_of(request)
+    return lora.declare_file(user, upload_id, b.model_dump())
+
+
+@app.put("/api/dev/loras/upload/{upload_id}/file/{index}/chunk/{chunk}")
+async def lora_upload_file_chunk(upload_id: str, index: int, chunk: int, request: Request):
+    user = user_of(request)
+    return await lora.put_file_chunk(user, upload_id, index, chunk, request)
+
+
+@app.post("/api/dev/loras/upload/{upload_id}/file/{index}/finish")
+def lora_upload_file_finish(upload_id: str, index: int, request: Request):
+    user = user_of(request)
+    return lora.finish_file(user, upload_id, index)
 
 
 @app.put("/api/dev/loras/upload/{upload_id}/chunk/{index}")

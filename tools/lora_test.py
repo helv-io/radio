@@ -1,9 +1,10 @@
-"""LoRA Studio: per-user isolation, chunked upload, personal-station privacy, and scheduler attach."""
+"""LoRA Studio: per-user isolation, multi-file upload, personal-station privacy, and scheduler attach."""
 import asyncio
 import io
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -38,6 +39,7 @@ S = {
     "phase": "idle",
     "active_lora": None,
     "train_done": False,
+    "archive": b"",
 }
 
 
@@ -59,13 +61,15 @@ async def handler(req: httpx.Request) -> httpx.Response:
     if path.startswith("/lora/upload/") and "/chunk/" in path and method == "PUT":
         parts = path.split("/")
         uid, idx = parts[3], parts[5]
-        S["chunks"].setdefault(uid, {})[idx] = len(req.content or b"")
+        S["chunks"].setdefault(uid, {})[idx] = req.content or b""
         return httpx.Response(200, json={"ok": True})
     if path.startswith("/lora/upload/") and path.endswith("/commit") and method == "POST":
         uid = path.split("/")[3]
         user = (S["uploads"].get(uid) or {}).get("user") or "ada"
         job, lid = "job-" + user, "lora-" + user
-        S["jobs"][job] = {"status": "queued", "user": user, "lora_id": lid, "track_count": 3}
+        blob = b"".join(S["chunks"].get(uid, {}).get(k, b"") for k in sorted(S["chunks"].get(uid, {}), key=lambda x: int(x)))
+        S["archive"] = blob
+        S["jobs"][job] = {"status": "queued", "user": user, "lora_id": lid, "track_count": 5}
         return httpx.Response(200, json={"job_id": job, "lora_id": lid})
     if path.startswith("/lora/jobs/") and method == "GET":
         job = path.rsplit("/", 1)[-1]
@@ -88,14 +92,21 @@ async def handler(req: httpx.Request) -> httpx.Response:
     return httpx.Response(404, json={"error": path})
 
 
-def archive_bytes() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
-        data = b"RIFF" + b"\x00" * 64
-        info = tarfile.TarInfo("song.wav")
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
+def make_tone(path: pathlib.Path, seconds: float, freq: int = 440) -> pathlib.Path:
+    subprocess.check_call(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={seconds}",
+         "-ar", "8000", "-ac", "1", str(path)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    return path
+
+
+def song_files(folder: pathlib.Path, n: int = 5, seconds: float = 21) -> list[tuple[str, bytes, str]]:
+    out = []
+    for i in range(n):
+        path = make_tone(folder / f"song-{i + 1}.wav", seconds, 330 + i * 20)
+        out.append((path.name, path.read_bytes(), "audio/wav"))
+    return out
 
 
 # Registry parses active_lora and treats training as busy.
@@ -128,16 +139,16 @@ with TestClient(app) as client:
     assert client.get("/dev").status_code == 401
     page = client.get("/dev", headers=ADA)
     assert page.status_code == 200 and "LoRA Studio" in page.text and "lora-form" in page.text
-    assert "teaches the radio your musical style from example tracks" in page.text
-    assert "About 20 to 50 tracks works well" in page.text
+    assert "teaches the radio how your music feels" in page.text
+    assert "Each song must be at least 20 seconds long" in page.text
+    assert "Drop several songs at once" in page.text
     assert "Warm 70s soul with live drums" in page.text
     assert "Only upload music you have the right to train on" in page.text
     assert "Maestro's control panel" in page.text
-    bad = client.post("/api/dev/loras/upload/init", headers=ADA, json={
-        "filename": "notes.txt", "size": 12, "name": "Nope",
-        "style_hint": "Warm 70s soul", "rights": True,
+    missing_name = client.post("/api/dev/loras/upload/init", headers=ADA, json={
+        "name": "", "style_hint": "Warm 70s soul", "rights": True,
     })
-    assert bad.status_code == 400 and "not an audio archive" in bad.json()["detail"]
+    assert missing_name.status_code == 400
     assert client.get("/api/dev/bench", headers=ADA).status_code == 404
     assert client.get("/api/dev/tuning", headers=ADA).status_code == 404
     studio = client.get("/api/dev/loras", headers=ADA).json()
@@ -146,24 +157,70 @@ with TestClient(app) as client:
     owner = client.get("/api/dev/loras", headers=HV).json()
     assert owner["owner"] is True
 
-    blob = archive_bytes()
+    songs_dir = pathlib.Path(tempfile.mkdtemp())
+    songs = song_files(songs_dir, 5, 21)
+    short = make_tone(songs_dir / "short.wav", 5)
     ready()
     init = client.post("/api/dev/loras/upload/init", headers=ADA, json={
-        "filename": "records.tar", "size": len(blob), "name": "Sunday soul",
+        "name": "Sunday soul",
         "style_hint": "Warm 70s soul with live drums", "target": "lm",
         "strength": 0.8, "rights": True, "apply": "selected",
         "station_ids": [ada_st["id"]],
     })
     assert init.status_code == 200, init.text
     uid = init.json()["upload_id"]
-    # Bob cannot push chunks into Ada's upload.
-    assert client.put(f"/api/dev/loras/upload/{uid}/chunk/0", headers=BOB, content=blob).status_code == 404
-    put = client.put(f"/api/dev/loras/upload/{uid}/chunk/0", headers=ADA, content=blob)
-    assert put.status_code == 200, put.text
+    # Too few tracks cannot start training.
+    empty = client.post(f"/api/dev/loras/upload/{uid}/commit", headers=ADA, json={
+        "apply": "selected", "station_ids": [ada_st["id"]],
+    })
+    assert empty.status_code == 400 and "Add songs first" in empty.json()["detail"]
+    four = client.post(
+        f"/api/dev/loras/upload/{uid}/tracks", headers=ADA,
+        files=[("files", song) for song in songs[:4]],
+    )
+    assert four.status_code == 200, four.text
+    few = client.post(f"/api/dev/loras/upload/{uid}/commit", headers=ADA, json={
+        "apply": "selected", "station_ids": [ada_st["id"]],
+    })
+    assert few.status_code == 400 and "at least 5" in few.json()["detail"]
+    bad_type = client.post(
+        f"/api/dev/loras/upload/{uid}/tracks", headers=ADA,
+        files=[("files", ("notes.txt", b"not audio", "text/plain"))],
+    )
+    assert bad_type.status_code == 400 and "not supported" in bad_type.json()["detail"]
+    too_short = client.post(
+        f"/api/dev/loras/upload/{uid}/tracks", headers=ADA,
+        files=[("files", ("short.wav", short.read_bytes(), "audio/wav"))],
+    )
+    assert too_short.status_code == 400 and "at least 20 seconds" in too_short.json()["detail"]
+    # Start a clean session after the rejected short file.
+    init = client.post("/api/dev/loras/upload/init", headers=ADA, json={
+        "name": "Sunday soul",
+        "style_hint": "Warm 70s soul with live drums", "target": "lm",
+        "strength": 0.8, "rights": True, "apply": "selected",
+        "station_ids": [ada_st["id"]],
+    })
+    uid = init.json()["upload_id"]
+    # Bob cannot add songs to Ada's upload.
+    assert client.post(
+        f"/api/dev/loras/upload/{uid}/tracks", headers=BOB,
+        files=[("files", songs[0])],
+    ).status_code == 404
+    added = client.post(
+        f"/api/dev/loras/upload/{uid}/tracks", headers=ADA,
+        files=[("files", song) for song in songs],
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["count"] == 5
     commit = client.post(f"/api/dev/loras/upload/{uid}/commit", headers=ADA, json={
         "apply": "selected", "station_ids": [ada_st["id"]],
     })
     assert commit.status_code == 200, commit.text
+    packed = tarfile.open(fileobj=io.BytesIO(S["archive"]), mode="r:")
+    names = packed.getnames()
+    packed.close()
+    assert len(names) == 5 and all(n.endswith(".wav") for n in names)
+    assert any((v or {}).get("filename") == "tracks.tar" for v in S["uploads"].values())
     lid = commit.json()["lora"]["id"]
     assert lid == "lora-ada"
     assert db.lora("ada", lid)["status"] == "queued"
@@ -220,7 +277,7 @@ with TestClient(app) as client:
                        trigger="x", style_hint="style", job_id=f"j{i}", worker="gpu")
     assert db.lora_count("ada") == 5
     over = client.post("/api/dev/loras/upload/init", headers=ADA, json={
-        "filename": "more.tar", "size": 12, "name": "Nope", "style_hint": "x", "rights": True,
+        "name": "Nope", "style_hint": "x", "rights": True,
     })
     assert over.status_code == 400
 
