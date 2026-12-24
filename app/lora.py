@@ -588,13 +588,22 @@ def render_lora(user: str, spec: dict) -> dict | None:
     if not row:
         return None
     target = row.get("target") or "lm"
-    return {
+    out = {
         "id": row["id"],
         "user": user,
-        "lm_scale": float(row["lm_scale"]),
-        "dit_scale": float(row["dit_scale"]),
         "use_dit": target in ("dit", "both"),
     }
+    # Worker clamp_scale accepts only (0, 2]. Radio stores 0 for the unused adapter
+    # (dit_scale on an lm style, lm_scale on a dit style), so omit those and let the
+    # worker apply its defaults, the same way the upload init payload does.
+    for key in ("lm_scale", "dit_scale"):
+        try:
+            scale = float(row[key])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if 0.0 < scale <= 2.0:
+            out[key] = scale
+    return out
 
 
 def station_lora_key(user: str, station_id: str | None) -> tuple[str, str] | None:
