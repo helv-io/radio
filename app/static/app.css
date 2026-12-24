@@ -863,6 +863,12 @@ html[data-ui=tv] .lang-hint{font-size:15px}
 .station-tracks{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .station-empty-row{padding:6px 4px;font-size:13px;color:var(--muted);cursor:default}
 
+.style-field{display:flex;flex-direction:column;gap:8px}
+.style-pick{display:flex;flex-wrap:wrap;gap:8px}
+.style-pick button{border:1.5px solid var(--line);background:var(--field);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;color:var(--ink);min-height:40px}
+.style-pick button[aria-checked=true]{border-color:var(--coral);background:var(--coral-soft);color:var(--coral-ink)}
+.style-pick button:focus-visible{outline:0;border-color:var(--coral);box-shadow:0 0 0 4px var(--coral-soft)}
+.station-style{margin:0;font-size:13px;color:var(--muted)}
 .station-del-choices{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .danger-btn{border-color:var(--coral);color:var(--coral-ink)}
 

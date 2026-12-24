@@ -317,11 +317,11 @@ with TestClient(app) as client:
     epoch, prompts = st.epoch, list(st.prompts)
     assert client.get("/").text.find('id="play"') > 0
     ada_dev = client.get("/dev")
-    assert ada_dev.status_code == 200 and "LoRA Studio" in ada_dev.text and "lora-form" in ada_dev.text
+    assert ada_dev.status_code == 200 and "Style Studio" in ada_dev.text and "lora-form" in ada_dev.text
     assert "teaches the radio how your music feels" in ada_dev.text
     assert client.post("/api/dev/compose", json={"user": "ada", "n": 1}).status_code == 404
     page = client.get("/dev", headers={"Remote-User": "helvio"})
-    assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text and "LoRA Studio" in page.text
+    assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text and "Style Studio" in page.text
     bench = client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()
     assert bench["you"] == "helvio" and bench["batch"] == 3 and bench["composer"] is None
     assert "Jazz" in bench["genres"] and "Cozy" in bench["moods"]

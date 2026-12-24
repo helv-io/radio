@@ -131,15 +131,12 @@ with TestClient(app) as client:
     }).json()["station"]
     assert inst["vocals"] is False
     assert inst.get("language") in (None, "") and inst.get("subtitle") in (None, "")
-    flipped = client.patch(f"/api/stations/{st['id']}", json={
+    locked_voice = client.patch(f"/api/stations/{st['id']}", json={
         "vocals": False, "language": "pt", "subtitle": "en",
-    }).json()["station"]
-    assert flipped["vocals"] is False
-    assert flipped.get("language") in (None, "") and flipped.get("subtitle") in (None, "")
-    restored = client.patch(f"/api/stations/{st['id']}", json={
-        "vocals": True, "language": "it", "subtitle": "en",
-    }).json()["station"]
-    assert restored["vocals"] is True and restored["language"] == "it" and restored["subtitle"] == "en"
+    })
+    assert locked_voice.status_code == 400, locked_voice.text
+    still_voice = client.get(f"/api/stations/{st['id']}").json()["station"]
+    assert still_voice["vocals"] is True and still_voice["language"] == "it" and still_voice["subtitle"] == "en"
 
     # track record returns subtitles wherever lyrics are returned
     db.ex("""INSERT INTO tracks(id,user,title,filename,genre,mood,caption,lyrics,subtitles,language,subtitle_language,
@@ -203,7 +200,8 @@ assert "FLAG_SVG" in js and "mountLangDrop" in js
 assert "exclude: () => lyrics.getValue()" in js
 assert "subs.getValue() === lang" in js
 assert 'id="station-lang-pair"' in html and 'id="station-edit-lang-pair"' in html
-assert "data-station-vocals" in html and "data-station-edit-vocals" in html
+assert "data-station-vocals" in html
+assert "station-edit-style-read" in html and "station-style-pick" in html
 assert "syncStationLangs" in js and "syncStationEditLangs" in js
 assert "setLangPairVisible" in js
 assert "S.stationVocals ? stationLangPayload(createLangs)" in js

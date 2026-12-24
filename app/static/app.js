@@ -9,7 +9,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const audio = new Audio();
 audio.preload = "auto";
-const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, waitFresh: false, started: false, tab: "lyrics", activeStation: null, singleVocals: true, stationVocals: true, stationEditVocals: true, stations: [], singles: [], singlesMaking: [],
+const S = { state: null, track: null, back: [], settings: { format: "mp3", vocals: true, genre: "", genres: [] }, waiting: false, waitFresh: false, started: false, tab: "lyrics", activeStation: null, singleVocals: true, stationVocals: true, stationEditVocals: true, stationStyle: "", styles: [], stations: [], singles: [], singlesMaking: [],
   libFilters: { genres: [], moods: [], bpm: null, dur: null, voice: "all", rating: "all" }, libSort: "newest",
   libMore: { genres: null, moods: null } };
 
@@ -834,7 +834,7 @@ function mountRanges() {
   bindRange($("#lib-bpm"), {
     min: bpm && bpm.min, max: bpm && bpm.max, step: 1, value: S.libFilters.bpm, aria: "BPM",
     any: "Any tempo in your library",
-    pair: (lo, hi) => lo === hi ? lo + " BPM" : lo + " – " + hi + " BPM",
+    pair: (lo, hi) => lo === hi ? lo + " BPM" : lo + " to " + hi + " BPM",
     same: v => "Everything sits around " + v + " BPM",
     voice: v => v + " BPM",
     get: () => S.libFilters.bpm, set: v => { S.libFilters.bpm = v; },
@@ -842,7 +842,7 @@ function mountRanges() {
   bindRange($("#lib-dur"), {
     min: sec && sec.min, max: sec && sec.max, step: 5, value: S.libFilters.dur, aria: "duration",
     any: "Any length",
-    pair: (lo, hi) => lo === hi ? fmt(lo) : fmt(lo) + " – " + fmt(hi),
+    pair: (lo, hi) => lo === hi ? fmt(lo) : fmt(lo) + " to " + fmt(hi),
     same: v => "Everything is about " + fmt(v),
     voice: v => fmt(v),
     get: () => S.libFilters.dur, set: v => { S.libFilters.dur = v; },
@@ -2478,6 +2478,57 @@ function paintStationVoice(attr, vocals) {
   $$("[" + attr + "]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset[attr === "data-station-vocals" ? "stationVocals" : "stationEditVocals"] === "1") === !!vocals)));
 }
 
+function apiErrorText(err, fallback) {
+  const raw = String((err && err.message) || "");
+  try {
+    const data = JSON.parse(raw);
+    if (data && typeof data.detail === "string" && data.detail.trim()) return data.detail;
+  } catch (e) { /* plain text error */ }
+  return raw || fallback;
+}
+
+function styleById(id) {
+  if (!id) return null;
+  return (S.styles || []).find(x => x.id === id) || null;
+}
+
+function styleLabel(st) {
+  const row = styleById(st && st.lora_id);
+  if (row) return row.name;
+  return st && st.lora_id ? "Saved style" : "None";
+}
+
+function paintCreateStyles() {
+  const box = $("#station-style-pick");
+  if (!box) return;
+  const styles = S.styles || [];
+  if (S.stationStyle && !styleById(S.stationStyle)) S.stationStyle = "";
+  box.replaceChildren();
+  const none = document.createElement("button");
+  none.type = "button";
+  none.setAttribute("role", "radio");
+  none.dataset.style = "";
+  none.textContent = "None";
+  none.setAttribute("aria-checked", String(!S.stationStyle));
+  none.onclick = () => { S.stationStyle = ""; paintCreateStyles(); };
+  box.append(none);
+  for (const row of styles) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.style = row.id;
+    b.textContent = row.name;
+    b.setAttribute("aria-checked", String(S.stationStyle === row.id));
+    b.onclick = () => { S.stationStyle = row.id; paintCreateStyles(); };
+    box.append(b);
+  }
+  const empty = $("#station-style-empty");
+  if (empty) empty.hidden = styles.length > 0;
+  const personal = $("#station-style-personal");
+  const picked = styleById(S.stationStyle);
+  if (personal) personal.hidden = !(picked && picked.is_personal);
+}
+
 function stationLangBadges(st) {
   if (!st || (!st.language && !st.subtitle)) return null;
   const wrap = document.createElement("div");
@@ -2527,6 +2578,8 @@ async function loadStations() {
   try {
     const { data } = await api("/api/stations");
     S.stations = data.items || [];
+    S.styles = data.styles || [];
+    paintCreateStyles();
     if (data.active) {
       S.activeStation = S.stations.find(x => x.id === data.active) || S.activeStation;
     } else {
@@ -2597,6 +2650,10 @@ function renderStations() {
       const voice = document.createElement("p"); voice.className = "station-desc"; voice.textContent = "Instrumental";
       li.append(voice);
     }
+    const styleLine = document.createElement("p");
+    styleLine.className = "station-style";
+    styleLine.textContent = "Style: " + styleLabel(st);
+    li.append(styleLine);
     li.append(acts, tracksBox);
     list.append(li);
   }
@@ -2659,18 +2716,24 @@ async function createStation() {
   if (langs.subtitle && !langs.language) { toast("Choose Lyrics before adding Subtitles."); return; }
   if (langs.subtitle && langs.subtitle === langs.language) { toast("Subtitles language must differ from Lyrics language."); return; }
   try {
-    await api("/api/stations", { description, title: title || undefined, vocals: !!S.stationVocals, language: langs.language, subtitle: langs.subtitle });
+    await api("/api/stations", {
+      description, title: title || undefined, vocals: !!S.stationVocals,
+      language: langs.language, subtitle: langs.subtitle,
+      lora_id: S.stationStyle || undefined,
+    });
     descEl.value = "";
     titleEl.value = "";
     $("#station-chars").textContent = "0 / 500";
     S.stationVocals = true;
+    S.stationStyle = "";
     paintStationVoice("data-station-vocals", true);
+    paintCreateStyles();
     if (createLangs) { createLangs.lyrics.setValue(""); createLangs.subs.setValue(""); createLangs.sync(); }
     syncStationLangs();
     toast("Station created.");
     loadStations();
   } catch (e) {
-    toast("Couldn't create station.");
+    toast(apiErrorText(e, "Couldn't create station."));
   }
 }
 
@@ -2723,7 +2786,10 @@ function openRenameStation(st) {
   const inp = $("#station-rename-input");
   inp.value = st.title || "";
   S.stationEditVocals = st.vocals !== false && st.vocals !== 0;
-  paintStationVoice("data-station-edit-vocals", S.stationEditVocals);
+  const voiceRead = $("#station-edit-voice-read");
+  if (voiceRead) voiceRead.textContent = S.stationEditVocals ? "Voice: Vocals. Locked after the station is created." : "Voice: Instrumental. Locked after the station is created.";
+  const styleRead = $("#station-edit-style-read");
+  if (styleRead) styleRead.textContent = "Style: " + styleLabel(st) + ". Locked after the station is created.";
   editLangs = bindStationLangPair($("#station-edit-lyrics"), $("#station-edit-subs"), $("#station-edit-subs-hint"), st);
   syncStationEditLangs();
   openModal("station-rename", {
@@ -2739,14 +2805,17 @@ function openRenameStation(st) {
         return;
       }
       try {
-        const { data } = await api("/api/stations/" + encodeURIComponent(st.id), {
-          title: nextTitle, vocals: !!S.stationEditVocals, language: langs.language, subtitle: langs.subtitle,
-        }, "PATCH");
+        const body = { title: nextTitle };
+        if (S.stationEditVocals) {
+          body.language = langs.language;
+          body.subtitle = langs.subtitle;
+        }
+        const { data } = await api("/api/stations/" + encodeURIComponent(st.id), body, "PATCH");
         if (S.activeStation && S.activeStation.id === st.id) S.activeStation = data.station;
         toast("Station saved.");
         loadStations();
         render();
-      } catch { toast("Couldn't save station."); }
+      } catch (e) { toast(apiErrorText(e, "Couldn't save station.")); }
     },
   });
   setTimeout(() => { inp.focus(); inp.select(); }, 30);
@@ -3021,11 +3090,7 @@ function init() {
     paintStationVoice("data-station-vocals", S.stationVocals);
     syncStationLangs();
   });
-  $$("[data-station-edit-vocals]").forEach(b => b.onclick = () => {
-    S.stationEditVocals = b.dataset.stationEditVocals === "1";
-    paintStationVoice("data-station-edit-vocals", S.stationEditVocals);
-    syncStationEditLangs();
-  });
+  paintCreateStyles();
   if ($("#station-desc")) $("#station-desc").addEventListener("input", () => {
     $("#station-chars").textContent = $("#station-desc").value.length + " / 500";
   });

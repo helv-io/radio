@@ -58,7 +58,7 @@
 <meta name="apple-mobile-web-app-title" content="Radio">
 <link rel="preload" href="/static/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/app.css?v=0.40.0">
+<link rel="stylesheet" href="/static/app.css?v=0.41.0">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -266,7 +266,14 @@
           <p class="lang-hint" id="station-subs-hint">Choose Lyrics first to add Subtitles.</p>
         </div>
       </div>
-      <p class="field-note">Locked once created. You can edit the title, voice, Lyrics, and Subtitles anytime. Doesn't affect your Vibe.</p>
+      <div class="style-field">
+        <span class="lang-label" id="station-style-label">Style</span>
+        <div id="station-style-pick" class="style-pick" role="radiogroup" aria-labelledby="station-style-label"></div>
+        <p class="field-note">The style is used for new songs on this station. It is locked once the station is created.</p>
+        <p class="field-note" id="station-style-personal" hidden>A personal style keeps this station private. Public station pages and song share links stay closed.</p>
+        <p class="field-note" id="station-style-empty">None uses the usual radio sound. Train a style in Style Studio, then pick it here.</p>
+      </div>
+      <p class="field-note">Locked once created. You can edit the title, Lyrics, and Subtitles anytime. Doesn't affect your Vibe.</p>
     </form>
     <ul id="stations-list" class="station-list"></ul>
     <p id="stations-empty" class="empty" hidden>No sub-stations yet.</p>
@@ -325,7 +332,7 @@
           <option value="plays">Most played</option>
           <option value="longest">Longest</option>
           <option value="shortest">Shortest</option>
-          <option value="az">A–Z</option>
+          <option value="az">A to Z</option>
           <option value="bpm">BPM</option>
         </select>
       </label>
@@ -418,9 +425,9 @@
         <ul id="invites" class="tickets" aria-label="Invites"></ul>
       </div>
       <div class="ask">
-        <h3>LoRA Studio</h3>
-        <p>Train a LoRA from music you upload, then play it on your own stations.</p>
-        <a class="pill share-pill ticket-new" href="/dev">Open LoRA Studio</a>
+        <h3>Style Studio</h3>
+        <p>Train a style from music you upload, then pick it when you create a station.</p>
+        <a class="pill share-pill ticket-new" href="/dev">Open Style Studio</a>
       </div>
       <div class="ask privacy-note">
         <h3>Private by design</h3>
@@ -441,10 +448,8 @@
     </div>
     <div id="sheet-station-rename" hidden>
       <div class="field"><input id="station-rename-input" maxlength="60" autocomplete="off" aria-label="Station title"></div>
-      <div class="seg station-voice" role="group" aria-label="Station voice">
-        <button type="button" data-station-edit-vocals="1" aria-pressed="true">Vocals</button>
-        <button type="button" data-station-edit-vocals="0" aria-pressed="false">Instrumental</button>
-      </div>
+      <p class="field-note" id="station-edit-voice-read"></p>
+      <p class="field-note" id="station-edit-style-read"></p>
       <div class="lang-pair" id="station-edit-lang-pair">
         <div class="lang-field">
           <span class="lang-label" id="station-edit-lyrics-label">Lyrics</span>
@@ -465,8 +470,8 @@
     </div>
   </div>
 </dialog>
-<script src="/static/app.js?v=0.40.0" defer></script>
-<script src="/static/tv.js?v=0.40.0" defer></script>
+<script src="/static/app.js?v=0.41.0" defer></script>
+<script src="/static/tv.js?v=0.41.0" defer></script>
 <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 </body>
 </html>

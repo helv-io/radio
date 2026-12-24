@@ -790,20 +790,20 @@ async function init() {
     }
   } catch (e) {
     const lead = document.querySelector(".bench-lead");
-    if (lead) lead.textContent = e.message || "Sign in to open LoRA Studio.";
+    if (lead) lead.textContent = e.message || "Sign in to open Style Studio.";
   }
   wireStudio();
 }
 init();
 
-// LoRA Studio: teach the radio a style from example songs. Any signed-in listener can use this.
+// Style Studio: teach the radio a style from example songs. Any signed-in listener can use this.
 const LORA_LIMITS = {
   minTracks: 5, maxTracks: 60, minSeconds: 20, maxSeconds: 600,
   maxBytes: 1024 * 1024 * 1024, multipartMax: 32 * 1024 * 1024,
 };
 const AUDIO_EXT = /\.(flac|wav|mp3|m4a|ogg|aac)$/i;
 const L = {
-  target: "lm", apply: "all", stations: [], owner: false, poll: null, busy: false, seenDone: {},
+  target: "lm", apply: "none", stations: [], owner: false, poll: null, busy: false, seenDone: {},
   tracks: [], nextTrack: 1, checking: false,
 };
 
@@ -932,7 +932,7 @@ function statusLabel(row) {
   if (row.status === "running") return "Training, this takes a few minutes";
   if (row.status === "done") {
     const names = attachedNames(row);
-    return names ? "Done, attached to " + names : "Done";
+    return names ? "Done, used on " + names : "Done. Pick it when you create a station.";
   }
   if (row.status === "error") return "Could not train";
   return row.status;
@@ -947,8 +947,8 @@ function maybeDoneBanner(items) {
     const names = attachedNames(row);
     banner.hidden = false;
     banner.textContent = names
-      ? "Done, attached to " + names + ". Play that station to hear new songs in this style."
-      : "Done. Attach this style to a station when you want to hear it.";
+      ? "Done. " + names + " already uses this style. New songs on that station will follow it."
+      : "Done. Create a station and pick this style when you want to hear it.";
     setProgress("", 0, false);
   }
 }
@@ -997,19 +997,6 @@ function paintList(data) {
     }
     const actions = document.createElement("div");
     actions.className = "bench-actions";
-    if (row.status === "done") {
-      const apply = document.createElement("button");
-      apply.type = "button";
-      apply.className = "btn";
-      apply.textContent = "Attach to all my stations";
-      apply.onclick = () => applyLora(row.id, { apply: "all" });
-      const detach = document.createElement("button");
-      detach.type = "button";
-      detach.className = "btn";
-      detach.textContent = "Detach";
-      detach.onclick = () => applyLora(row.id, { detach: true });
-      actions.append(apply, detach);
-    }
     if (L.owner && row.is_personal) {
       const clean = document.createElement("button");
       clean.type = "button";
@@ -1049,18 +1036,6 @@ function stopPoll() {
   L.poll = null;
 }
 
-async function applyLora(id, body) {
-  try {
-    const data = await api("/api/dev/loras/" + encodeURIComponent(id) + "/apply", body);
-    await refreshLoras();
-    if (body.detach) loraToast("Detached. Those stations will use the usual radio sound again.");
-    else {
-      const names = ((data.stations || []).map(stationTitle)).join(", ");
-      loraToast(names ? "Done, attached to " + names + "." : "Attached to your stations.");
-    }
-  } catch (e) { showFormError(friendlyLoraError(e.message)); }
-}
-
 async function markClean(id) {
   try {
     await api("/api/dev/loras/" + encodeURIComponent(id) + "/rights", { is_personal: false });
@@ -1095,7 +1070,7 @@ function formatBytes(n) {
 }
 
 function formatDuration(sec) {
-  if (!Number.isFinite(sec)) return "—";
+  if (!Number.isFinite(sec)) return "";
   const s = Math.max(0, Math.round(sec));
   const m = Math.floor(s / 60);
   const r = s % 60;
@@ -1183,8 +1158,7 @@ function setSummary() {
   const name = ($("#lora-name") && $("#lora-name").value.trim()) || "";
   const style = ($("#lora-style") && $("#lora-style").value.trim()) || "";
   const rights = $("#lora-rights") && $("#lora-rights").checked;
-  const stationsOk = L.apply !== "selected" || selectedStationIds().length;
-  if (go && !L.busy) go.disabled = bad || L.checking || !name || !style || !rights || !stationsOk;
+  if (go && !L.busy) go.disabled = bad || L.checking || !name || !style || !rights;
 }
 
 function paintTracks() {
@@ -1337,9 +1311,7 @@ async function uploadSongs(initBody) {
   }
   setProgress("Checking the songs on the server, then starting training.", 100, true);
   return api("/api/dev/loras/upload/" + encodeURIComponent(started.upload_id) + "/commit", {
-    apply: L.apply,
-    station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
-    station_title: $("#lora-name").value.trim(),
+    apply: "none",
   });
 }
 
@@ -1358,10 +1330,6 @@ async function onTrain(e) {
   if (!name) { showFormError("Give this style a short name."); return; }
   if (!style) { showFormError("Add a short style description, like Warm 70s soul with live drums."); return; }
   if (!$("#lora-rights").checked) { showFormError("Confirm you have the right to train on these songs."); return; }
-  if (L.apply === "selected" && !selectedStationIds().length) {
-    showFormError("Pick at least one station, or make a new private station.");
-    return;
-  }
   L.busy = true;
   $("#lora-go").disabled = true;
   setProgress("Uploading (0%)", 0, true);
@@ -1369,9 +1337,7 @@ async function onTrain(e) {
     const started = await uploadSongs({
       name, style_hint: style,
       target: L.target, strength: Number($("#lora-strength").value),
-      rights: true, apply: L.apply,
-      station_ids: L.apply === "selected" ? selectedStationIds() : undefined,
-      station_title: name,
+      rights: true, apply: "none",
     });
     if (started && started.lora && started.lora.id) L.seenDone[started.lora.id] = false;
     $("#lora-form").reset();
@@ -1432,17 +1398,6 @@ function wireStudio() {
       $$("#lora-target [data-target]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
     };
   });
-  $$("#lora-apply [data-apply]").forEach(b => {
-    b.onclick = () => {
-      L.apply = b.dataset.apply;
-      $$("#lora-apply [data-apply]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-      const box = $("#lora-stations");
-      if (box) box.hidden = L.apply !== "selected";
-      setSummary();
-    };
-  });
-  const stationBox = $("#lora-stations");
-  if (stationBox) stationBox.addEventListener("change", setSummary);
   const strength = $("#lora-strength");
   if (strength) {
     const paint = () => {
@@ -1456,7 +1411,7 @@ function wireStudio() {
   }
   refreshLoras().catch(e => {
     const st = $("#lora-studio-status");
-    if (st) st.textContent = friendlyLoraError(e.message) || "LoRA Studio didn't load.";
+    if (st) st.textContent = friendlyLoraError(e.message) || "Style Studio didn't load.";
   });
 }
 

@@ -148,7 +148,7 @@ async def worker_json(w, method: str, path: str, **kw):
 
 def _train_fields(user: str, body: dict) -> dict[str, Any]:
     if db.lora_count(user) >= db.MAX_LORAS:
-        raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} LoRAs")
+        raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} styles")
     name = db.clip_text(body.get("name") or "", db.MAX_LORA_NAME)
     if not name:
         raise HTTPException(400, "Give this style a short name.")
@@ -183,7 +183,7 @@ async def start_upload(user: str, body: dict) -> dict:
     fields = _train_fields(user, body)
     w = train_worker()
     if not w:
-        raise HTTPException(503, "No GPU worker is online to train a LoRA")
+        raise HTTPException(503, "No GPU worker is online to train a style")
     upload_id = uuid.uuid4().hex
     directory = _session_dir(user, upload_id)
     _uploads[upload_id] = {
@@ -205,10 +205,10 @@ async def start_upload(user: str, body: dict) -> dict:
 
 
 def _apply_intent(user: str, body: dict) -> dict:
-    mode = str(body.get("apply") or body.get("apply_mode") or "all").strip().lower()
+    mode = str(body.get("apply") or body.get("apply_mode") or "none").strip().lower()
     if mode in ("new", "dedicated"):
-        title = db.clip_text(body.get("station_title") or body.get("name") or "My LoRA", db.MAX_STATION_TITLE)
-        return {"mode": "new", "title": title or "My LoRA"}
+        title = db.clip_text(body.get("station_title") or body.get("name") or "My style", db.MAX_STATION_TITLE)
+        return {"mode": "new", "title": title or "My style"}
     if mode in ("selected", "subset", "some"):
         ids = body.get("station_ids") or []
         if not isinstance(ids, list):
@@ -434,7 +434,7 @@ async def _forward_archive(w, user: str, rec: dict[str, Any], tar_path: Path) ->
 async def commit_upload(user: str, upload_id: str, body: dict | None = None) -> dict:
     rec = upload_session(upload_id, user)
     if db.lora_count(user) >= db.MAX_LORAS:
-        raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} LoRAs")
+        raise HTTPException(400, f"You can keep at most {db.MAX_LORAS} styles")
     if rec.get("pending"):
         raise HTTPException(400, "A song is still uploading. Wait for it to finish.")
     if body:
@@ -517,26 +517,10 @@ async def poll_jobs(cluster) -> None:
 
 
 def apply_finished(user: str, lora_id: str) -> None:
+    """Training no longer attaches a style. The listener picks it when creating a station."""
     row = db.lora(user, lora_id)
     if not row or row["status"] != "done":
         return
-    intent = row.get("apply") or {}
-    mode = intent.get("mode") or "all"
-    if mode == "none":
-        return
-    if mode == "new":
-        title = intent.get("title") or row["name"]
-        desc = row["style_hint"] or row["name"]
-        st = db.create_sub_station(user, desc, title=title, private=True, lora_id=lora_id)
-        hide_station_shares(user, [st["id"]])
-        db.ex("UPDATE loras SET apply_json=? WHERE user=? AND id=?",
-              '{"mode":"none"}', user, lora_id)
-        log.info("lora %s attached to new station %s for %s", lora_id, st["id"], user)
-        return
-    ids = None if mode == "all" else list(intent.get("station_ids") or [])
-    attached = db.attach_lora_to_user_stations(user, lora_id, ids)
-    if row.get("is_personal"):
-        hide_station_shares(user, attached)
     db.ex("UPDATE loras SET apply_json=? WHERE user=? AND id=?", '{"mode":"none"}', user, lora_id)
 
 
@@ -569,6 +553,33 @@ def hide_station_shares(user: str, station_ids: list[str]) -> None:
     for sid in station_ids:
         for t in db.q("SELECT id FROM tracks WHERE user=? AND station_id=? AND is_single=0", user, sid):
             share.drop_track(t["id"])
+
+
+def finished_styles(user: str) -> list[dict[str, Any]]:
+    """Finished styles this listener can pick on a station. One style per station."""
+    out = []
+    for row in db.loras(user):
+        if row.get("status") != "done":
+            continue
+        out.append({
+            "id": row["id"],
+            "name": row["name"],
+            "style_hint": row.get("style_hint") or "",
+            "is_personal": bool(row.get("is_personal")),
+        })
+    return out
+
+
+def resolve_style(user: str, lora_id: str | None) -> dict[str, Any] | None:
+    lid = (lora_id or "").strip() or None
+    if not lid:
+        return None
+    row = db.lora(user, lid)
+    if not row:
+        raise HTTPException(404, "Style not found")
+    if row["status"] != "done":
+        raise HTTPException(400, "That style is not ready yet")
+    return row
 
 
 def render_lora(user: str, spec: dict) -> dict | None:
