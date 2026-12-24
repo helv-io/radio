@@ -1,7 +1,11 @@
 """Server-side LoRA song validation: type, duration, count, and size."""
 import pathlib
 import subprocess
+import sys
 import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
 from fastapi import HTTPException
 
