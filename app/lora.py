@@ -382,11 +382,23 @@ async def put_chunk(user: str, upload_id: str, index: int, request: Request) -> 
 
 async def _forward_archive(w, user: str, rec: dict[str, Any], tar_path: Path) -> tuple[str, str]:
     size = tar_path.stat().st_size
+    # Worker /lora/upload/init requires expected_size (int, >0, <= RADIO_LORA_MAX_UPLOAD_MIB).
+    # Keep size as well so older workers that still read that key keep working.
     payload = {
-        "user": user, "filename": "tracks.tar", "size": size, "name": rec["name"],
-        "target": rec["target"], "style_hint": rec["style_hint"], "trigger": rec["trigger"],
-        "lm_scale": rec["lm_scale"], "dit_scale": rec["dit_scale"],
+        "user": user, "filename": "tracks.tar", "size": size, "expected_size": size,
+        "name": rec["name"], "target": rec["target"], "style_hint": rec["style_hint"],
+        "trigger": rec["trigger"],
     }
+    # Worker clamp_scale accepts only (0, 2]. Radio stores 0 for the unused adapter
+    # (dit_scale on an lm LoRA, lm_scale on a dit LoRA). Omit those so init can apply
+    # the worker defaults instead of rejecting the upload.
+    for key in ("lm_scale", "dit_scale"):
+        try:
+            scale = float(rec[key])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if 0.0 < scale <= 2.0:
+            payload[key] = scale
     r = await worker_json(w, "POST", "/lora/upload/init", json=payload, timeout=30)
     if r.status_code >= 400:
         raise HTTPException(r.status_code if r.status_code in (400, 409, 413, 429) else 502,
