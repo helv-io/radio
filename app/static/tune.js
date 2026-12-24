@@ -518,4 +518,11 @@ async function bootTune() {
   try { T.data = await api("/api/dev/tuning"); } catch (e) { $("#tune-count").textContent = e.message || "The dials didn't load."; return; }
   render();
 }
-bootTune();
+(async function () {
+  try {
+    const r = await fetch("/api/dev/loras", { credentials: "same-origin" });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data.owner) bootTune();
+  } catch (e) { /* LoRA Studio still works without the Maestro dials */ }
+})();

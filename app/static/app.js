@@ -1757,7 +1757,7 @@ function render() {
     const name = sub ? String(sub.title || sub.description || "").trim() : "";
     const tuned = !!name;
     backBtn.hidden = !tuned;
-    shareBtn.hidden = !tuned;
+    shareBtn.hidden = !tuned || !!(sub && sub.private);
     top.classList.toggle("is-tuned", tuned);
     const brand = $("#brand-name");
     if (brand) { brand.textContent = name || "helv.io Radio"; brand.title = name || ""; }

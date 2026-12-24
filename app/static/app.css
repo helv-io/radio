@@ -561,6 +561,27 @@ a.signout{text-decoration:none;color:inherit}
 #guest .h-title b{flex:1 1 auto;min-width:0}
 #guest .h-dur{flex:none;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 #guest .h-meta{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* LoRA Studio on /dev */
+.lora-file{padding-right:18px}
+.lora-file input[type=file]{padding:10px 0;font-size:15px}
+.lora-rights{display:flex;gap:10px;align-items:flex-start;margin:16px 0 8px;font-size:14px;color:var(--ink)}
+.lora-rights input{margin-top:3px}
+.lora-progress{margin-top:12px}
+.lora-bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+.lora-bar span{display:block;height:100%;width:0;background:var(--coral);transition:width .2s}
+.lora-stations{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.lora-pick{display:flex;gap:8px;align-items:center;font-size:15px}
+.lora-item{padding:14px 0;border-top:1px solid var(--line)}
+.lora-item:first-child{border-top:0;padding-top:0}
+.lora-item h3{margin:0;font-size:18px;font-family:"Fraunces",serif}
+.lora-error{color:var(--coral-ink);font-size:14px;margin:6px 0 0}
+.lora-steps{margin:0 0 16px;padding:0 0 0 1.2em;color:var(--muted);font-size:15px;max-width:62ch}
+.lora-steps li{margin:0 0 6px}
+.lora-rights-box{margin-top:8px;padding:14px 16px;background:var(--soft);border-radius:18px}
+.lora-rights-box .bench-note{margin-bottom:10px}
+.lora-banner{margin:0 0 12px;padding:12px 16px;background:var(--soft);border-radius:16px;color:var(--ink);font-size:15px}
+#maestro{margin-top:36px}
+
 /* /dev listener dropdown */
 .pick{position:relative}
 .pick-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--field);color:var(--ink);border:1.5px solid var(--line);border-radius:999px;padding:12px 16px 12px 18px;font:inherit;font-size:16px;cursor:pointer;text-align:left;transition:border-color .2s,box-shadow .2s}
@@ -1038,3 +1059,6 @@ html[data-ui=tv] .nav-icon{display:none!important}
   .who-now-artist{margin-top:1px;font-size:12.5px;font-weight:500;color:var(--muted)}
   .who-now-artist[hidden]{display:none}
 }
+
+/* /dev is a long document, not the locked player shell. Restore page scrolling on every width. */
+html:has(.bench),html:has(.bench) body{height:auto;overflow-x:hidden;overflow-y:auto}

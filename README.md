@@ -23,6 +23,7 @@ No cloud music API. No per-song bill. No content filter sitting between you and 
 - **Zero-orphan generation.** A song is written atomically. If a render is aborted, deleted, or crashes mid-way, leftover audio, art, and lyrics files are swept so the library never fills with ghosts.
 - **Living-room apps.** Android TV and LG webOS wrappers with a 10-foot remote layout. See [tv/README.md](tv/README.md).
 - **Multi-worker routing.** The orchestrator sends each stage to a healthy worker that advertises it: compose, render audio, paint the cover, align lyrics, embed taste. One GPU box or a split GPU + CPU pair both work.
+- **LoRA Studio.** Any signed-in listener can open `/dev`, upload a zip or tar of music, and train a LoRA on the GPU worker. The finished LoRA attaches only to that listener's stations. Personal LoRAs keep those stations private, so public station pages and song share links stay closed. Maestro's control panel on the same page stays owner-only.
 
 ## Hardware requirements
 
@@ -76,6 +77,14 @@ Playback stays continuous: one song playing, the next ready, another being made.
 Each Station, each Single, and each 1-song ticket can pin **Lyrics** to English, Portuguese, Spanish, Italian, or Chinese, and once Lyrics is set, add **Subtitles** in a different language. Both are optional. Instrumental Stations, Singles, and tickets hide those pickers and never send a language.
 
 When Lyrics is set, Maestro writes the title and lyrics in that language, and alignment receives the ISO-639-1 code so timestamps follow the sung language.
+
+## LoRA Studio
+
+Open `/dev` while signed in. Pick a `.zip`, `.tar`, `.tgz`, or `.tar.gz` of music, give the LoRA a name and a short style description, and confirm personal use. The app sends the archive to the GPU worker in small chunks, then polls training until it finishes. A finished LoRA can attach to every station you own, a subset, or a new private station.
+
+The player never sees worker disk paths. Generation sends `{id, user, lm_scale, dit_scale, use_dit}` with the song. The scheduler prefers a worker that already has that LoRA loaded, so it does not swap adapters on every song, and still serves a station that has nothing ready. While a worker reports `phase=training`, it is treated as busy.
+
+Each listener may keep a few LoRAs (five by default). Uploaded LoRAs start as personal use. Only the station owner can mark one rights-clean so its stations may be public again.
 
 ## TV
 

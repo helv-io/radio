@@ -49,6 +49,20 @@ def token_for(name: str, default: str, env=os.environ) -> str:
     return env.get(key) or default
 
 
+def parse_active_lora(raw) -> dict | None:
+    """Worker /health active_lora: {id, user} or a bare id string. Never a filesystem path."""
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        lid = raw.strip()
+        return {"id": lid, "user": ""} if lid else None
+    if isinstance(raw, dict):
+        lid = str(raw.get("id") or raw.get("lora_id") or "").strip()
+        user = str(raw.get("user") or "").strip()
+        return {"id": lid, "user": user} if lid else None
+    return None
+
+
 def caps_from_health(health: dict) -> set[str]:
     """The capability set a worker advertises; for a pre-capability worker, what its v1.6 health implies
     (it has no /align: its LRC rides along in the render result, see Worker.legacy)."""
@@ -78,6 +92,7 @@ class Worker:
     fails: int = 0
     last_job: dict = field(default_factory=dict)
     reported: str = ""                                   # the node name the worker last reported (its RADIO_NODE)
+    active_lora: dict | None = None                      # {id, user} the worker currently has loaded, or None
 
     @property
     def label(self) -> str:
@@ -104,11 +119,18 @@ class Worker:
         """Its GPU is lent to someone else (a game, another LLM client)."""
         return bool(self.health.get("contended") or (self.health.get("llm") or {}).get("external_client"))
 
+    def training(self) -> bool:
+        """The worker is training a LoRA and cannot take compose or render work."""
+        phase = str(self.health.get("phase") or self.phase or "").lower()
+        return phase == "training"
+
     def available(self, cap: str = "render_audio") -> bool:
         """Free to take a new job of this capability right now."""
         if not self.advertises(cap) or self.inflight.get(cap, 0) or time.time() < self.cooldown.get(cap, 0):
             return False
-        return not (cap in GPU_SWAP and self.lent())
+        if cap in GPU_SWAP and (self.lent() or self.training()):
+            return False
+        return True
 
     def begin(self, cap: str, phase: str = ""):
         self.inflight[cap] = self.inflight.get(cap, 0) + 1
@@ -129,14 +151,21 @@ class Worker:
             node = health.get("node")
             if isinstance(node, str) and node.strip():
                 self.reported = node.strip()
+            self.active_lora = parse_active_lora(health.get("active_lora"))
+            reported_phase = health.get("phase")
+            if isinstance(reported_phase, str) and reported_phase.strip() and not self.busy:
+                self.phase = reported_phase.strip()
         else:
             self.healthy = False
             self.health = health if isinstance(health, dict) else {}
+            self.active_lora = None
 
     def public(self) -> dict:
+        phase = "training" if self.training() else (self.phase if self.busy else (self.health.get("phase") or "idle"))
         return {"name": self.label, "online": self.healthy, "capabilities": sorted(self.caps) if self.healthy else [],
-                "phase": self.phase if self.busy else "idle", "gpu": (self.health.get("gpu") or {}).get("name"),
-                "host": self.health.get("host") or "", "jobs": self.jobs, "lent": self.lent()}
+                "phase": phase, "gpu": (self.health.get("gpu") or {}).get("name"),
+                "host": self.health.get("host") or "", "jobs": self.jobs, "lent": self.lent(),
+                "active_lora": self.active_lora}
 
 
 class Registry:

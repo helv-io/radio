@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import art, audio, db, filenames, lyricfix, maestro, taste, tuning
+from . import art, audio, db, filenames, lora, lyricfix, maestro, taste, tuning
 from .config import settings
 from .workers import Registry, Worker, composer_credit
 
@@ -132,6 +132,7 @@ class Cluster:
         self.guest_jobs: dict[str, dict] = {}      # token -> {status, prompt, vocals, language, subtitle_language, queued, error, track_id}
         self.shutting_down = False
         self.health_task: asyncio.Task | None = None
+        self.lora_task: asyncio.Task | None = None
         self.commit_lock = asyncio.Lock()
 
     @property
@@ -295,6 +296,10 @@ class Cluster:
                 log.info("worker %s now provides [%s]", w.name, ",".join(sorted(w.caps)))
             if adopt and w.advertises("render_audio"):
                 await self.adopt(w)
+        try:
+            await lora.poll_jobs(self)
+        except Exception:
+            log.exception("lora poll")
 
     async def adopt(self, node: Worker):
         """Pick up songs a render worker finished for us while nobody was waiting (e.g. across a redeploy)."""
@@ -371,6 +376,23 @@ class Cluster:
     def pick_node(self) -> Worker | None:
         return self.registry.pick("render_audio")
 
+    def pick_node_for(self, user: str, station_id: str | None) -> Worker | None:
+        """A free render worker, preferring one that already has this station's LoRA loaded."""
+        free = [w for w in self.registry.advertising("render_audio") if w.available("render_audio")]
+        if not free:
+            return None
+        key = lora.station_lora_key(user, station_id)
+        if key:
+            for w in free:
+                wk = lora.worker_lora_key(w)
+                if wk == key or (wk and wk[1] == key[1] and (not wk[0] or wk[0] == key[0])):
+                    return w
+        else:
+            for w in free:
+                if lora.worker_lora_key(w) is None:
+                    return w
+        return free[0]
+
     # ---------- the loop ----------
     async def run(self):
         self.health_task = asyncio.create_task(self.poll_health())
@@ -388,7 +410,7 @@ class Cluster:
     async def shutdown(self):
         """Stop generation, drop in-flight work, and sweep staging leftovers. Safe to call more than once."""
         self.shutting_down = True
-        pending = [t for t in [self.health_task, *self.tasks] if t and not t.done()]
+        pending = [t for t in [self.health_task, self.lora_task, *self.tasks] if t and not t.done()]
         for t in pending:
             t.cancel()
         if pending:
@@ -412,9 +434,22 @@ class Cluster:
                 if st.active() and db.user_exists(st.user)
                 and (not st.active_station_id or db.sub_station(st.user, st.active_station_id))
                 and st.ahead() < tuning.get("buffer") + 1 and time.time() > st.backoff_until]
-        want.sort(key=lambda s: (s.ahead(), s.last_seen))
+        free = [w for w in self.registry.advertising("render_audio") if w.available("render_audio")]
+
+        def _rank(st: Station) -> tuple:
+            # Starving stations (ahead == 0) stay first so LoRA batching never stalls a silent station.
+            starving = 0 if st.ahead() == 0 else 1
+            key = lora.station_lora_key(st.user, st.active_station_id)
+            match = 0 if key and any(
+                (lora.worker_lora_key(w) == key) or
+                (lora.worker_lora_key(w) and lora.worker_lora_key(w)[1] == key[1]
+                 and (not lora.worker_lora_key(w)[0] or lora.worker_lora_key(w)[0] == key[0]))
+                for w in free) else 1
+            return (starving, match, st.ahead(), st.last_seen)
+
+        want.sort(key=_rank)
         for st in want:
-            node = self.pick_node()
+            node = self.pick_node_for(st.user, st.active_station_id)
             if not node:
                 return
             lease = Lease(node, "render_audio", "waiting")
@@ -649,6 +684,9 @@ class Cluster:
             body["art"] = {"prompt": art.prompt(spec, spec.get("art", "")), "seed": tuning.pick_seed()}
         if int(tuning.get("song_seconds")) > 0:   # the length dial; 0 lets the music model choose
             body["duration"] = int(tuning.get("song_seconds"))
+        attached = lora.render_lora(user, spec)
+        if attached:
+            body["lora"] = attached
         return body
 
     async def collect(self, node: Worker, spec: dict, res: dict) -> tuple[bytes, dict | None, str | None]:

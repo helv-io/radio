@@ -123,6 +123,27 @@ CREATE TABLE IF NOT EXISTS maestro_settings (
   value TEXT NOT NULL,
   updated REAL NOT NULL
 );
+-- Per-listener LoRAs trained from an uploaded music archive. The app names a LoRA by (user, id) only.
+CREATE TABLE IF NOT EXISTS loras (
+  id TEXT PRIMARY KEY,
+  user TEXT NOT NULL,
+  name TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT 'lm',
+  lm_scale REAL NOT NULL DEFAULT 1.0,
+  dit_scale REAL NOT NULL DEFAULT 1.0,
+  trigger TEXT NOT NULL DEFAULT '',
+  style_hint TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued',
+  error TEXT,
+  track_count INTEGER NOT NULL DEFAULT 0,
+  is_personal INTEGER NOT NULL DEFAULT 1,
+  created REAL NOT NULL,
+  finished_at REAL,
+  job_id TEXT,
+  worker TEXT,
+  apply_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS loras_user ON loras(user, created);
 """
 
 MAX_GENRES = 4
@@ -163,6 +184,18 @@ def conn() -> sqlite3.Connection:
             _conn.execute("ALTER TABLE sub_stations ADD COLUMN subtitle TEXT DEFAULT NULL")
         if "vocals" not in scols:
             _conn.execute("ALTER TABLE sub_stations ADD COLUMN vocals INTEGER NOT NULL DEFAULT 1")
+        if "lora_id" not in scols:
+            _conn.execute("ALTER TABLE sub_stations ADD COLUMN lora_id TEXT DEFAULT NULL")
+        if "private" not in scols:
+            _conn.execute("ALTER TABLE sub_stations ADD COLUMN private INTEGER NOT NULL DEFAULT 0")
+        lcols = {r["name"] for r in _conn.execute("PRAGMA table_info(loras)").fetchall()}
+        if lcols:
+            if "job_id" not in lcols:
+                _conn.execute("ALTER TABLE loras ADD COLUMN job_id TEXT")
+            if "worker" not in lcols:
+                _conn.execute("ALTER TABLE loras ADD COLUMN worker TEXT")
+            if "apply_json" not in lcols:
+                _conn.execute("ALTER TABLE loras ADD COLUMN apply_json TEXT NOT NULL DEFAULT '{}'")
         ucols = {r["name"] for r in _conn.execute("PRAGMA table_info(users)").fetchall()}
         if "active_station_id" not in ucols:
             _conn.execute("ALTER TABLE users ADD COLUMN active_station_id TEXT DEFAULT NULL")
@@ -201,7 +234,7 @@ def purge_user(name: str) -> int:
     tids = [r["id"] for r in q("SELECT id FROM tracks WHERE user=?", name)]
     for tid in tids:
         ex("DELETE FROM share_links WHERE track_id=?", tid)
-    for tab in ("plays", "events", "embeddings", "sub_stations", "tracks"):
+    for tab in ("plays", "events", "embeddings", "sub_stations", "tracks", "loras"):
         cols = [c["name"] for c in q(f"PRAGMA table_info({tab})")]
         if "user" in cols:
             ex(f"DELETE FROM {tab} WHERE user=?", name)
@@ -390,11 +423,14 @@ def _station_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
     row["language"] = row.get("language") or None
     row["subtitle"] = row.get("subtitle") or None
     row["vocals"] = bool(row["vocals"]) if row.get("vocals") is not None else True
+    row["lora_id"] = row.get("lora_id") or None
+    row["private"] = bool(row.get("private"))
     return row
 
 
 def sub_stations(user: str) -> list[dict[str, Any]]:
     rows = q("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.vocals, s.created,
+                       s.lora_id, s.private,
                        (SELECT COUNT(*) FROM tracks t
                         WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
                 FROM sub_stations s WHERE s.user=? ORDER BY s.created DESC""", user)
@@ -403,14 +439,29 @@ def sub_stations(user: str) -> list[dict[str, Any]]:
 
 def sub_station(user: str, sid: str) -> dict[str, Any] | None:
     return _station_row(one("""SELECT s.id, s.user, s.title, s.description, s.language, s.subtitle, s.vocals, s.created,
+                         s.lora_id, s.private,
                          (SELECT COUNT(*) FROM tracks t
                           WHERE t.user=s.user AND t.station_id=s.id AND t.is_single=0) AS track_count
                   FROM sub_stations s WHERE s.user=? AND s.id=?""", user, sid))
 
 
+def station_is_private(sid: str | None) -> bool:
+    if not sid:
+        return False
+    row = one("SELECT private FROM sub_stations WHERE id=?", sid)
+    return bool(row and row.get("private"))
+
+
+def track_on_private_station(t: dict | None) -> bool:
+    if not t or t.get("is_single") or not t.get("station_id"):
+        return False
+    return station_is_private(t.get("station_id"))
+
+
 def create_sub_station(user: str, description: str, title: str | None = None,
                        language: str | None = None, subtitle: str | None = None,
-                       vocals: bool = True) -> dict[str, Any]:
+                       vocals: bool = True, private: bool = False,
+                       lora_id: str | None = None) -> dict[str, Any]:
     import uuid
     desc = " ".join((description or "").split())
     if not desc:
@@ -421,8 +472,17 @@ def create_sub_station(user: str, description: str, title: str | None = None,
     lang, sub = (None, None) if not want_vocals else station_langs(language, subtitle)
     t = " ".join((title or "").split())[:MAX_STATION_TITLE] or auto_station_title(desc)
     sid = uuid.uuid4().hex[:12]
-    ex("INSERT INTO sub_stations(id, user, title, description, language, subtitle, vocals, created) VALUES(?,?,?,?,?,?,?,?)",
-       sid, user, t, desc, lang, sub, int(want_vocals), time.time())
+    lid = (lora_id or "").strip() or None
+    priv = int(bool(private))
+    if lid:
+        row = lora(user, lid)
+        if not row or row["status"] != "done":
+            raise ValueError("That LoRA is not ready")
+        if row["is_personal"]:
+            priv = 1
+    ex("""INSERT INTO sub_stations(id, user, title, description, language, subtitle, vocals, created, lora_id, private)
+          VALUES(?,?,?,?,?,?,?,?,?,?)""",
+       sid, user, t, desc, lang, sub, int(want_vocals), time.time(), lid, priv)
     return sub_station(user, sid)  # type: ignore[return-value]
 
 
@@ -442,10 +502,12 @@ def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None
 
 
 def update_sub_station(user: str, sid: str, *, title: str | None = None,
-                       language=..., subtitle=..., vocals=...) -> dict[str, Any] | None:
+                       language=..., subtitle=..., vocals=...,
+                       lora_id=..., private=...) -> dict[str, Any] | None:
     """Edit a station's title, voice, and/or Lyrics / Subtitles languages. Description stays immutable.
     Pass language/subtitle/vocals as Ellipsis to leave them unchanged. Clearing language also clears subtitle.
-    Instrumental stations never keep Lyrics or Subtitles languages. Subtitles must use a different language from Lyrics."""
+    Instrumental stations never keep Lyrics or Subtitles languages. Subtitles must use a different language from Lyrics.
+    lora_id and private may also be set; a personal LoRA always forces private=1."""
     row = sub_station(user, sid)
     if not row:
         return None
@@ -467,6 +529,192 @@ def update_sub_station(user: str, sid: str, *, title: str | None = None,
         lang, sub = None, None
     else:
         lang, sub = station_langs(lang, sub)
-    ex("UPDATE sub_stations SET title=?, language=?, subtitle=?, vocals=? WHERE user=? AND id=?",
-       t, lang, sub, int(want_vocals), user, sid)
+    lid = row.get("lora_id")
+    if lora_id is not ...:
+        if lora_id in (None, "", False):
+            lid = None
+        else:
+            found = lora(user, str(lora_id))
+            if not found:
+                raise ValueError("LoRA not found")
+            if found["status"] != "done":
+                raise ValueError("That LoRA is not ready")
+            lid = found["id"]
+    priv = bool(row.get("private")) if private is ... else bool(private)
+    attached = lora(user, lid) if lid else None
+    if attached and attached.get("is_personal"):
+        priv = True
+    if private is not ... and not bool(private) and attached and attached.get("is_personal"):
+        raise ValueError("A personal LoRA keeps this station private")
+    ex("UPDATE sub_stations SET title=?, language=?, subtitle=?, vocals=?, lora_id=?, private=? WHERE user=? AND id=?",
+       t, lang, sub, int(want_vocals), lid, int(priv), user, sid)
     return sub_station(user, sid)
+
+
+# ---------- LoRAs ----------
+
+MAX_LORAS = 5
+LORA_TARGETS = ("lm", "dit", "both")
+LORA_STATUSES = ("queued", "running", "done", "error")
+MAX_LORA_NAME = 60
+MAX_STYLE_HINT = 200
+MAX_TRIGGER = 40
+
+
+def _lora_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not row:
+        return row
+    row["is_personal"] = bool(row.get("is_personal", 1))
+    row["lm_scale"] = float(row.get("lm_scale") if row.get("lm_scale") is not None else 1.0)
+    row["dit_scale"] = float(row.get("dit_scale") if row.get("dit_scale") is not None else 1.0)
+    row["track_count"] = int(row.get("track_count") or 0)
+    row["error"] = row.get("error") or ""
+    row["trigger"] = row.get("trigger") or ""
+    row["style_hint"] = row.get("style_hint") or ""
+    try:
+        row["apply"] = json.loads(row.get("apply_json") or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        row["apply"] = {}
+    if not isinstance(row["apply"], dict):
+        row["apply"] = {}
+    return row
+
+
+def loras(user: str) -> list[dict[str, Any]]:
+    return [_lora_row(r) for r in q("SELECT * FROM loras WHERE user=? ORDER BY created DESC", user)]  # type: ignore[misc]
+
+
+def lora(user: str, lid: str) -> dict[str, Any] | None:
+    return _lora_row(one("SELECT * FROM loras WHERE user=? AND id=?", user, lid))
+
+
+def lora_by_id(lid: str) -> dict[str, Any] | None:
+    return _lora_row(one("SELECT * FROM loras WHERE id=?", lid))
+
+
+def lora_count(user: str) -> int:
+    row = one("SELECT COUNT(*) AS n FROM loras WHERE user=?", user)
+    return int((row or {}).get("n") or 0)
+
+
+def pending_loras() -> list[dict[str, Any]]:
+    return [_lora_row(r) for r in q(
+        "SELECT * FROM loras WHERE status IN ('queued', 'running') AND job_id IS NOT NULL AND job_id <> ''")]  # type: ignore[misc]
+
+
+def insert_lora(user: str, lid: str, *, name: str, target: str, lm_scale: float, dit_scale: float,
+                trigger: str, style_hint: str, job_id: str, worker: str, apply: dict | None = None) -> dict[str, Any]:
+    if lora_count(user) >= MAX_LORAS:
+        raise ValueError(f"You can keep at most {MAX_LORAS} LoRAs")
+    if target not in LORA_TARGETS:
+        raise ValueError("Target must be lm, dit, or both")
+    name = clip_text(name, MAX_LORA_NAME)
+    if not name:
+        raise ValueError("Name the LoRA first")
+    style_hint = clip_text(style_hint, MAX_STYLE_HINT)
+    if not style_hint:
+        raise ValueError("Add a short style description")
+    trigger = clip_text(trigger or name, MAX_TRIGGER)
+    lm_scale = max(0.0, min(2.0, float(lm_scale)))
+    dit_scale = max(0.0, min(2.0, float(dit_scale)))
+    ex("""INSERT INTO loras(id, user, name, target, lm_scale, dit_scale, trigger, style_hint, status, error,
+                            track_count, is_personal, created, finished_at, job_id, worker, apply_json)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+       lid, user, name, target, lm_scale, dit_scale, trigger, style_hint, "queued", None,
+       0, 1, time.time(), None, job_id, worker, json.dumps(apply or {}))
+    return lora(user, lid)  # type: ignore[return-value]
+
+
+def set_lora_status(user: str, lid: str, status: str, *, error: str | None = None,
+                    track_count: int | None = None) -> dict[str, Any] | None:
+    if status not in LORA_STATUSES:
+        raise ValueError("Unknown LoRA status")
+    row = lora(user, lid)
+    if not row:
+        return None
+    finished = time.time() if status in ("done", "error") else row.get("finished_at")
+    err = error if error is not None else (row.get("error") or None)
+    n = row["track_count"] if track_count is None else int(track_count)
+    ex("UPDATE loras SET status=?, error=?, track_count=?, finished_at=? WHERE user=? AND id=?",
+       status, err, n, finished, user, lid)
+    return lora(user, lid)
+
+
+def set_lora_personal(lid: str, personal: bool) -> dict[str, Any] | None:
+    row = lora_by_id(lid)
+    if not row:
+        return None
+    ex("UPDATE loras SET is_personal=? WHERE id=?", int(bool(personal)), lid)
+    if personal:
+        ex("UPDATE sub_stations SET private=1 WHERE user=? AND lora_id=?", row["user"], lid)
+    return lora_by_id(lid)
+
+
+def detach_lora(user: str, lid: str) -> int:
+    rows = q("SELECT id FROM sub_stations WHERE user=? AND lora_id=?", user, lid)
+    ex("UPDATE sub_stations SET lora_id=NULL WHERE user=? AND lora_id=?", user, lid)
+    return len(rows)
+
+
+def delete_lora_row(user: str, lid: str) -> bool:
+    if not lora(user, lid):
+        return False
+    detach_lora(user, lid)
+    ex("DELETE FROM loras WHERE user=? AND id=?", user, lid)
+    return True
+
+
+def attach_lora_to_user_stations(user: str, lora_id: str, station_ids: list[str] | None = None) -> list[str]:
+    """Attach a finished LoRA to this user's stations. station_ids=None means every station they own.
+    A personal LoRA forces those stations private. Never touches another user's stations."""
+    row = lora(user, lora_id)
+    if not row:
+        raise ValueError("LoRA not found")
+    if row["status"] != "done":
+        raise ValueError("That LoRA is not ready")
+    if station_ids is None:
+        ids = [r["id"] for r in q("SELECT id FROM sub_stations WHERE user=?", user)]
+    else:
+        ids = []
+        seen: set[str] = set()
+        for sid in station_ids:
+            sid = str(sid or "").strip()
+            if not sid or sid in seen:
+                continue
+            if not sub_station(user, sid):
+                raise ValueError("Station not found")
+            seen.add(sid)
+            ids.append(sid)
+    personal = bool(row["is_personal"])
+    for sid in ids:
+        if personal:
+            ex("UPDATE sub_stations SET lora_id=?, private=1 WHERE user=? AND id=?", lora_id, user, sid)
+        else:
+            ex("UPDATE sub_stations SET lora_id=? WHERE user=? AND id=?", lora_id, user, sid)
+    return ids
+
+
+def station_lora(user: str, station_id: str | None) -> dict[str, Any] | None:
+    """The finished LoRA attached to this user's station, or None for the base model."""
+    if not station_id:
+        return None
+    st = sub_station(user, station_id)
+    if not st or not st.get("lora_id"):
+        return None
+    row = lora(user, st["lora_id"])
+    if not row or row["status"] != "done":
+        return None
+    return row
+
+
+def lora_public(row: dict[str, Any]) -> dict[str, Any]:
+    stations = [r["id"] for r in q("SELECT id FROM sub_stations WHERE user=? AND lora_id=?", row["user"], row["id"])]
+    return {
+        "id": row["id"], "name": row["name"], "target": row["target"],
+        "lm_scale": row["lm_scale"], "dit_scale": row["dit_scale"],
+        "trigger": row["trigger"], "style_hint": row["style_hint"],
+        "status": row["status"], "error": row.get("error") or "",
+        "track_count": row["track_count"], "is_personal": bool(row["is_personal"]),
+        "created": row["created"], "finished_at": row.get("finished_at"),
+        "stations": stations,
+    }

@@ -316,10 +316,12 @@ with TestClient(app) as client:
     n_events = db.one("SELECT COUNT(*) n FROM events")["n"]
     epoch, prompts = st.epoch, list(st.prompts)
     assert client.get("/").text.find('id="play"') > 0
-    assert client.get("/dev").status_code == 404
+    ada_dev = client.get("/dev")
+    assert ada_dev.status_code == 200 and "LoRA Studio" in ada_dev.text and "lora-form" in ada_dev.text
+    assert "teaches the radio your musical style from example tracks" in ada_dev.text
     assert client.post("/api/dev/compose", json={"user": "ada", "n": 1}).status_code == 404
     page = client.get("/dev", headers={"Remote-User": "helvio"})
-    assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text
+    assert page.status_code == 200 and "bench-form" in page.text and "Maestro" in page.text and "LoRA Studio" in page.text
     bench = client.get("/api/dev/bench", headers={"Remote-User": "helvio"}).json()
     assert bench["you"] == "helvio" and bench["batch"] == 3 and bench["composer"] is None
     assert "Jazz" in bench["genres"] and "Cozy" in bench["moods"]
@@ -777,6 +779,7 @@ for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'd
 
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()
 assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
+assert "html:has(.bench),html:has(.bench) body{height:auto;overflow-x:hidden;overflow-y:auto}" in css_text
 assert "Back to Vibe" not in home_html
 # ---------- Slash routing: every app path serves the SPA, unknown paths stay 404 ----------
 for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:
