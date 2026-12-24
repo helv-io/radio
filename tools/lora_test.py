@@ -277,7 +277,7 @@ with TestClient(app) as client:
 
     # render_body attaches the LoRA by (user, id), never a path.
     body = c.render_body("ada", {"caption": "c", "lyrics": "l", "station_id": ada_st["id"]}, 1)
-    assert body["lora"] == {"id": lid, "user": "ada", "lm_scale": 0.8, "dit_scale": 0.0, "use_dit": False}
+    assert body["lora"] == {"id": lid, "user": "ada", "lm_scale": 0.8, "use_dit": False}  # dit_scale 0 (unused) is omitted: the worker rejects 0
     vibe = c.render_body("ada", {"caption": "c", "lyrics": "l"}, 1)
     assert "lora" not in vibe
 
