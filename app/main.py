@@ -391,6 +391,7 @@ class StationCreate(BaseModel):
     language: str | None = None
     subtitle: str | None = None
     vocals: bool | None = None
+    lora_id: str | None = None
 
 
 class StationRename(BaseModel):
@@ -410,7 +411,17 @@ class StationPlay(BaseModel):
 def list_stations(request: Request):
     user = user_of(request)
     st = cl().station(user)
-    return {"items": db.sub_stations(user), "active": st.active_station_id}
+    return {
+        "items": db.sub_stations(user),
+        "active": st.active_station_id,
+        "styles": lora.finished_styles(user),
+    }
+
+
+@app.get("/api/styles")
+def list_styles(request: Request):
+    user = user_of(request)
+    return {"items": lora.finished_styles(user)}
 
 
 @app.post("/api/stations")
@@ -420,29 +431,38 @@ def create_station(b: StationCreate, request: Request):
         vocals = True if b.vocals is None else bool(b.vocals)
         language = None if not vocals else b.language
         subtitle = None if not vocals else b.subtitle
-        row = db.create_sub_station(user, b.description, b.title, language, subtitle, vocals)
+        style = lora.resolve_style(user, b.lora_id)
+        private = bool(style and style.get("is_personal"))
+        row = db.create_sub_station(
+            user, b.description, b.title, language, subtitle, vocals,
+            private=private, lora_id=(style["id"] if style else None),
+        )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if row.get("private"):
+        lora.hide_station_shares(user, [row["id"]])
     return {"ok": True, "station": row}
 
 
 @app.patch("/api/stations/{sid}")
 def rename_station(sid: str, b: StationRename, request: Request):
     user = user_of(request)
+    if not db.sub_station(user, sid):
+        raise HTTPException(404, "Station not found")
     fields = b.model_fields_set
-    if not fields.intersection({"title", "language", "subtitle", "vocals", "lora_id", "private"}):
+    locked = fields.intersection({"vocals", "lora_id", "private"})
+    if locked:
+        raise HTTPException(400, "After a station is created, only the title and language can change.")
+    if not fields.intersection({"title", "language", "subtitle"}):
         raise HTTPException(400, "Nothing to update")
     try:
-        vocals = b.vocals if "vocals" in fields else ...
-        instrumental = vocals is False
         row = db.update_sub_station(
             user, sid,
             title=b.title if "title" in fields else None,
-            language=None if instrumental else (b.language if "language" in fields else ...),
-            subtitle=None if instrumental else (b.subtitle if "subtitle" in fields else ...),
-            vocals=vocals,
-            lora_id=b.lora_id if "lora_id" in fields else ...,
-            private=b.private if "private" in fields else ...,
+            language=b.language if "language" in fields else ...,
+            subtitle=b.subtitle if "subtitle" in fields else ...,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -1260,7 +1280,7 @@ def dev_page(request: Request):
 def _own_lora(user: str, lid: str) -> dict:
     row = db.lora(user, lid)
     if not row:
-        raise HTTPException(404, "LoRA not found")
+        raise HTTPException(404, "Style not found")
     return row
 
 
@@ -1276,7 +1296,7 @@ class LoraUploadInit(BaseModel):
     dit_scale: float | None = None
     trigger: str = ""
     rights: bool = False
-    apply: str = "all"
+    apply: str = "none"
     apply_mode: str | None = None
     station_ids: list[str] | None = None
     station_title: str | None = None
@@ -1366,35 +1386,8 @@ def lora_status(lid: str, request: Request):
 @app.post("/api/dev/loras/{lid}/apply")
 def lora_apply(lid: str, b: LoraApply, request: Request):
     user = user_of(request)
-    row = _own_lora(user, lid)
-    if b.detach:
-        n = db.detach_lora(user, lid)
-        return {"ok": True, "detached": n, "lora": db.lora_public(db.lora(user, lid))}
-    if row["status"] != "done":
-        raise HTTPException(400, "That LoRA is not ready")
-    body = b.model_dump()
-    if b.all:
-        body["apply"] = "all"
-    if b.new_station:
-        body["apply"] = "new"
-    try:
-        intent = lora._apply_intent(user, body)
-        if intent["mode"] == "none":
-            raise HTTPException(400, "Pick stations, or make a new private station")
-        if intent["mode"] == "new":
-            st = db.create_sub_station(user, row["style_hint"] or row["name"],
-                                       title=intent.get("title") or row["name"],
-                                       private=True, lora_id=lid)
-            lora.hide_station_shares(user, [st["id"]])
-            attached = [st["id"]]
-        else:
-            ids = None if intent["mode"] == "all" else intent.get("station_ids")
-            attached = db.attach_lora_to_user_stations(user, lid, ids)
-            if row.get("is_personal"):
-                lora.hide_station_shares(user, attached)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ok": True, "stations": attached, "lora": db.lora_public(db.lora(user, lid))}
+    _own_lora(user, lid)
+    raise HTTPException(400, "Pick a style when you create a station. A station keeps that style after it is made.")
 
 
 @app.post("/api/dev/loras/{lid}/rights")
@@ -1403,7 +1396,7 @@ def lora_rights(lid: str, b: LoraRights, request: Request):
     owner_only(request)
     row = db.lora_by_id(lid)
     if not row:
-        raise HTTPException(404, "LoRA not found")
+        raise HTTPException(404, "Style not found")
     updated = db.set_lora_personal(lid, bool(b.is_personal))
     return {"ok": True, "lora": db.lora_public(updated)}
 

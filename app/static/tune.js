@@ -27,7 +27,7 @@ function num(v) { return String(Math.round(v * 1000) / 1000); }
 function show(k, v) {
   if (k.kind === "toggle") return v ? "On" : "Off";
   if (k.kind === "key") return v || "Any key";
-  if (k.kind === "range") return v[0] === k.min && v[1] === k.max ? "Any tempo" : v[0] + " – " + v[1] + " BPM";
+  if (k.kind === "range") return v[0] === k.min && v[1] === k.max ? "Any tempo" : v[0] + " to " + v[1] + " BPM";
   if (k.kind === "affinity") {
     const bits = Object.entries(v || {}).map(([c, n]) => (jobLabel(k, c)) + ": " + n.join(", "));
     return bits.length ? bits.join("; ") : "No preference";
@@ -524,5 +524,5 @@ async function bootTune() {
     if (!r.ok) return;
     const data = await r.json();
     if (data.owner) bootTune();
-  } catch (e) { /* LoRA Studio still works without the Maestro dials */ }
+  } catch (e) { /* Style Studio still works without the Maestro dials */ }
 })();

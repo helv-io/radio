@@ -1,4 +1,4 @@
-"""LoRA Studio: per-user isolation, multi-file upload, personal-station privacy, and scheduler attach."""
+"""Style Studio: per-user isolation, multi-file upload, personal-station privacy, and scheduler attach."""
 import asyncio
 import io
 import json
@@ -138,7 +138,9 @@ with TestClient(app) as client:
     # /dev is for any signed-in listener; Maestro APIs stay owner-only.
     assert client.get("/dev").status_code == 401
     page = client.get("/dev", headers=ADA)
-    assert page.status_code == 200 and "LoRA Studio" in page.text and "lora-form" in page.text
+    assert page.status_code == 200 and "Style Studio" in page.text and "lora-form" in page.text
+    assert "Attach to all my stations" not in page.text
+    assert "Pick this style" in page.text or "pick this style" in page.text.lower()
     assert "teaches the radio how your music feels" in page.text
     assert "Each song must be at least 20 seconds long" in page.text
     assert "Drop several songs at once" in page.text
@@ -235,9 +237,20 @@ with TestClient(app) as client:
     row = db.lora("ada", lid)
     assert row["status"] == "done" and row["is_personal"] is True
     st = db.sub_station("ada", ada_st["id"])
-    assert st["lora_id"] == lid and st["private"] is True
+    assert st["lora_id"] is None
 
-    # Personal LoRA stations are not public and cannot be shared.
+    # Style is chosen only when creating a station. Training and /apply cannot attach or detach.
+    assert client.post(f"/api/dev/loras/{lid}/apply", headers=ADA, json={"all": True}).status_code == 400
+    assert client.post(f"/api/dev/loras/{lid}/apply", headers=ADA, json={"detach": True}).status_code == 400
+    created = client.post("/api/stations", headers=ADA, json={
+        "description": "Sunday soul station", "title": "Sunday soul", "lora_id": lid,
+    })
+    assert created.status_code == 200, created.text
+    styled = created.json()["station"]
+    assert styled["lora_id"] == lid and styled["private"] is True
+    ada_st = styled
+
+    # Personal style stations are not public and cannot be shared.
     guest = TestClient(app)
     assert guest.get(f"/stations/{ada_st['id']}", follow_redirects=False).status_code in (302, 404)
     signed_bob = client.get(f"/stations/{ada_st['id']}", headers=BOB, follow_redirects=False)
@@ -251,12 +264,16 @@ with TestClient(app) as client:
     share = client.post("/api/tracks/adasoul/share", headers=ADA, json={})
     assert share.status_code == 403, share.text
 
-    # Ada cannot attach her LoRA to Bob's station, or patch Bob's station.
+    # Ada cannot attach her style to Bob's station, or change a locked style after create.
     assert client.post(f"/api/dev/loras/{lid}/apply", headers=ADA,
-                       json={"apply": "selected", "station_ids": [bob_st["id"]]}).status_code == 404
+                       json={"apply": "selected", "station_ids": [bob_st["id"]]}).status_code == 400
+    assert client.post(f"/api/dev/loras/{lid}/apply", headers=BOB, json={"all": True}).status_code == 404
     assert client.patch(f"/api/stations/{bob_st['id']}", headers=ADA, json={"lora_id": lid}).status_code == 404
+    assert client.patch(f"/api/stations/{ada_st['id']}", headers=ADA, json={"lora_id": None}).status_code == 400
     patched = client.patch(f"/api/stations/{ada_st['id']}", headers=ADA, json={"private": False})
     assert patched.status_code == 400
+    kept = db.sub_station("ada", ada_st["id"])
+    assert kept["lora_id"] == lid and kept["private"] is True
 
     # render_body attaches the LoRA by (user, id), never a path.
     body = c.render_body("ada", {"caption": "c", "lyrics": "l", "station_id": ada_st["id"]}, 1)
@@ -264,12 +281,13 @@ with TestClient(app) as client:
     vibe = c.render_body("ada", {"caption": "c", "lyrics": "l"}, 1)
     assert "lora" not in vibe
 
-    # Owner can mark rights-clean; Ada cannot.
+    # Owner can mark rights-clean; Ada cannot. Privacy stays locked after create.
     assert client.post(f"/api/dev/loras/{lid}/rights", headers=ADA, json={"is_personal": False}).status_code == 404
     cleaned = client.post(f"/api/dev/loras/{lid}/rights", headers=HV, json={"is_personal": False})
     assert cleaned.status_code == 200 and cleaned.json()["lora"]["is_personal"] is False
     opened = client.patch(f"/api/stations/{ada_st['id']}", headers=ADA, json={"private": False})
-    assert opened.status_code == 200 and opened.json()["station"]["private"] is False
+    assert opened.status_code == 400
+    assert db.sub_station("ada", ada_st["id"])["private"] is True
 
     # Quota: five LoRAs max.
     for i in range(4):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>LoRA Studio · helv.io Radio</title>
+<title>Style Studio · helv.io Radio</title>
 <meta name="theme-color" content="#f7efe6">
 <script>
 (function () {
@@ -50,12 +50,12 @@
     </div>
   </header>
 
-  <h1>LoRA Studio</h1>
-  <p class="bench-lead">A station style, also called a LoRA, is a small pack that teaches the radio how your music feels. You add example songs, the studio listens for a few minutes on the GPU, then new songs on your stations can follow that style. You do not need to pack a zip. Drop the songs themselves.</p>
+  <h1>Style Studio</h1>
+  <p class="bench-lead">A style is a small pack that teaches the radio how your music feels. In the code this pack is called a LoRA. You add example songs, the studio listens for a few minutes on the GPU, then you pick that style when you create a station. You do not need to pack a zip. Drop the songs themselves.</p>
   <ol class="lora-steps">
     <li>Add 5 to 60 songs. Each song must be at least 20 seconds long, and no longer than 10 minutes.</li>
     <li>Wait while the studio learns the style. This usually takes a few minutes.</li>
-    <li>Play a station that has the style attached. New songs will follow it.</li>
+    <li>Create a station and pick this style. New songs on that station will follow it. The style stays locked after the station is made.</li>
   </ol>
   <p class="bench-note">Good training songs are full tracks in one style, with a clear recording. Intros, outros, and short clips under 20 seconds do not teach much, so the studio will not take them. Lossless FLAC or WAV is best. A 320 kbps MP3 is fine. You can add more songs later, and you can remove any song before you start.</p>
   <p id="lora-studio-status" class="studio" role="status"></p>
@@ -104,13 +104,7 @@
     </div>
     <div class="group">
       <h2>Where it plays</h2>
-      <p class="bench-note">Attach means new songs on those stations will use this style. All my stations puts it on every station you already have. Selected lets you pick. New private station makes a fresh station just for this style. Personal styles stay private, so only you can open those stations.</p>
-      <div class="seg" role="group" aria-label="Where the style plays" id="lora-apply">
-        <button type="button" data-apply="all" aria-pressed="true">All my stations</button>
-        <button type="button" data-apply="selected" aria-pressed="false">Selected</button>
-        <button type="button" data-apply="new" aria-pressed="false">New private station</button>
-      </div>
-      <div id="lora-stations" class="lora-stations" hidden></div>
+      <p class="bench-note">Training does not put the style on a station. When it is ready, open Stations, create a station, and pick the style there. A station keeps one style. Personal styles keep that station private, so only you can open it.</p>
     </div>
     <div class="lora-rights-box">
       <p class="bench-note">Only upload music you have the right to train on. Your uploaded style stays private to your own stations, and it will not appear on the public radio unless the owner marks it rights-clean.</p>
@@ -128,7 +122,7 @@
 
   <section class="bench-card" id="lora-list-card">
     <h2>Your styles</h2>
-    <p class="bench-note">Each style you train is listed here. You can attach it, detach it, or delete it. You can keep a few at a time.</p>
+    <p class="bench-note">Each style you train is listed here. Pick it when you create a station. You can delete a style you no longer want. You can keep a few at a time.</p>
     <p class="bench-note" id="lora-quota"></p>
     <div id="lora-list"></div>
   </section>

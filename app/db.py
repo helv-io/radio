@@ -477,7 +477,7 @@ def create_sub_station(user: str, description: str, title: str | None = None,
     if lid:
         row = lora(user, lid)
         if not row or row["status"] != "done":
-            raise ValueError("That LoRA is not ready")
+            raise ValueError("That style is not ready yet")
         if row["is_personal"]:
             priv = 1
     ex("""INSERT INTO sub_stations(id, user, title, description, language, subtitle, vocals, created, lora_id, private)
@@ -504,10 +504,10 @@ def rename_sub_station(user: str, sid: str, title: str) -> dict[str, Any] | None
 def update_sub_station(user: str, sid: str, *, title: str | None = None,
                        language=..., subtitle=..., vocals=...,
                        lora_id=..., private=...) -> dict[str, Any] | None:
-    """Edit a station's title, voice, and/or Lyrics / Subtitles languages. Description stays immutable.
+    """Edit a station's title and/or Lyrics / Subtitles languages. Description, voice, style, and privacy stay locked.
     Pass language/subtitle/vocals as Ellipsis to leave them unchanged. Clearing language also clears subtitle.
     Instrumental stations never keep Lyrics or Subtitles languages. Subtitles must use a different language from Lyrics.
-    lora_id and private may also be set; a personal LoRA always forces private=1."""
+    lora_id and private may still be written by internal callers; a personal style always forces private=1."""
     row = sub_station(user, sid)
     if not row:
         return None
@@ -536,16 +536,16 @@ def update_sub_station(user: str, sid: str, *, title: str | None = None,
         else:
             found = lora(user, str(lora_id))
             if not found:
-                raise ValueError("LoRA not found")
+                raise ValueError("Style not found")
             if found["status"] != "done":
-                raise ValueError("That LoRA is not ready")
+                raise ValueError("That style is not ready yet")
             lid = found["id"]
     priv = bool(row.get("private")) if private is ... else bool(private)
     attached = lora(user, lid) if lid else None
     if attached and attached.get("is_personal"):
         priv = True
     if private is not ... and not bool(private) and attached and attached.get("is_personal"):
-        raise ValueError("A personal LoRA keeps this station private")
+        raise ValueError("A personal style keeps this station private")
     ex("UPDATE sub_stations SET title=?, language=?, subtitle=?, vocals=?, lora_id=?, private=? WHERE user=? AND id=?",
        t, lang, sub, int(want_vocals), lid, int(priv), user, sid)
     return sub_station(user, sid)
@@ -605,12 +605,12 @@ def pending_loras() -> list[dict[str, Any]]:
 def insert_lora(user: str, lid: str, *, name: str, target: str, lm_scale: float, dit_scale: float,
                 trigger: str, style_hint: str, job_id: str, worker: str, apply: dict | None = None) -> dict[str, Any]:
     if lora_count(user) >= MAX_LORAS:
-        raise ValueError(f"You can keep at most {MAX_LORAS} LoRAs")
+        raise ValueError(f"You can keep at most {MAX_LORAS} styles")
     if target not in LORA_TARGETS:
         raise ValueError("Target must be lm, dit, or both")
     name = clip_text(name, MAX_LORA_NAME)
     if not name:
-        raise ValueError("Name the LoRA first")
+        raise ValueError("Name the style first")
     style_hint = clip_text(style_hint, MAX_STYLE_HINT)
     if not style_hint:
         raise ValueError("Add a short style description")
@@ -669,9 +669,9 @@ def attach_lora_to_user_stations(user: str, lora_id: str, station_ids: list[str]
     A personal LoRA forces those stations private. Never touches another user's stations."""
     row = lora(user, lora_id)
     if not row:
-        raise ValueError("LoRA not found")
+        raise ValueError("Style not found")
     if row["status"] != "done":
-        raise ValueError("That LoRA is not ready")
+        raise ValueError("That style is not ready yet")
     if station_ids is None:
         ids = [r["id"] for r in q("SELECT id FROM sub_stations WHERE user=?", user)]
     else:

@@ -61,8 +61,10 @@ jobs:
         run: python tools/align_lang_test.py
       - name: Atomic song generation (abort, delete, crash leftovers leave no traces)
         run: python tools/atomic_generation_test.py
-      - name: LoRA Studio (upload, attach, privacy, scheduler affinity)
+      - name: Style Studio (upload, privacy, scheduler affinity)
         run: python tools/lora_test.py
+      - name: Station style at create (owner, ready, personal stays private, locked after)
+        run: python tools/station_style_test.py
       - name: LoRA song validation (type, duration, count, size)
         run: pytest -q tests/test_lora_tracks.py
       - name: LoRA worker upload contract (init payload expected_size)
