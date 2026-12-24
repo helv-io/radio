@@ -779,6 +779,7 @@ for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'd
 
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()
 assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
+assert "html:has(.bench),html:has(.bench) body{height:auto;overflow-x:hidden;overflow-y:auto}" in css_text
 assert "Back to Vibe" not in home_html
 # ---------- Slash routing: every app path serves the SPA, unknown paths stay 404 ----------
 for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:

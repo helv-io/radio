@@ -1059,3 +1059,6 @@ html[data-ui=tv] .nav-icon{display:none!important}
   .who-now-artist{margin-top:1px;font-size:12.5px;font-weight:500;color:var(--muted)}
   .who-now-artist[hidden]{display:none}
 }
+
+/* /dev is a long document, not the locked player shell. Restore page scrolling on every width. */
+html:has(.bench),html:has(.bench) body{height:auto;overflow-x:hidden;overflow-y:auto}
