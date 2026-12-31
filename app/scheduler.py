@@ -1171,7 +1171,7 @@ class Cluster:
             "subtitles": spec.get("subtitles") or "", "language": spec.get("language") or None,
             "subtitle_language": spec.get("subtitle_language") or None,
             "composer": spec["composer"], "listener_brief": spec.get("messages_user", ""),
-            "ace": {"engine": "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
+            "ace": {"engine": res.get("engine") or "ACE Music V1 Flash", "node": node.name, "seed": res.get("seed"),
                     "plan": plan, "ace_title": res.get("title"), "gen_seconds": res.get("gen_seconds")},
         }
         engine = (cover or {}).get("engine") or art.ENGINE
@@ -1192,6 +1192,7 @@ class Cluster:
             "gen_seconds": res.get("gen_seconds"), "bpm": plan.get("bpm"), "keyscale": plan.get("keyscale"),
             "seed": res.get("seed"), "hue": spec["hue"], "created": time.time(),
             "cover_prompt": (cover or {}).get("prompt") or "", "cover_engine": engine if cover else "",
+            "audio_engine": res.get("engine") or "ACE Music V1 Flash",
         }
         if pipeline is not None:   # which worker did which stage, and the wall clock from render dispatch to tagging
             pipeline["wall_seconds"] = round(time.time() - t0, 1) if t0 else None
