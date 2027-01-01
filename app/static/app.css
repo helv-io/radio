@@ -47,9 +47,6 @@ svg{width:22px;height:22px;fill:currentColor}
 .now-id-title,.now-id-station{margin:0;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:default}
 .now-id-title{font-family:"Fraunces",serif;font-weight:600;font-size:20px;line-height:1.15;letter-spacing:-.01em;color:var(--ink)}
 .now-id-station{font-family:"Jakarta",system-ui,sans-serif;font-weight:500;font-size:13px;line-height:1.2;letter-spacing:0;color:var(--muted)}
-.ace-credit{margin:10px 0 0;text-align:center;font-size:11px;letter-spacing:.04em;color:var(--muted)}
-.ace-credit a{color:inherit;text-decoration:none}
-.ace-credit a:hover,.ace-credit a:focus-visible{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
 .station-voice{align-self:flex-start}
 .lang-pair[hidden]{display:none!important}
 #brand-name{white-space:nowrap}
@@ -1014,7 +1011,7 @@ html[data-ui=tv] .tv-brand > span{flex:1 1 0}
     grid-template-columns:48px minmax(0,1fr) 44px 44px;grid-template-rows:48px;align-items:center;
     column-gap:8px;row-gap:0;padding:4px;border-radius:16px;gap:0 8px}
   html:not([data-ui=tv]) .now-head,html:not([data-ui=tv]) .meta,html:not([data-ui=tv]) .times,
-  html:not([data-ui=tv]) .track-actions,html:not([data-ui=tv]) .status,html:not([data-ui=tv]) .ace-credit,
+  html:not([data-ui=tv]) .track-actions,html:not([data-ui=tv]) .status,
   html:not([data-ui=tv]) .song-details{display:none}
   html:not([data-ui=tv]) .art-wrap{grid-column:1;grid-row:1;width:48px;height:48px;max-width:48px;min-height:0;
     aspect-ratio:auto;border-radius:10px;margin:0}

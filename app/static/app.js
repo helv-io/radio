@@ -1434,7 +1434,18 @@ async function loadSongDetails(t) {
     row("Plan", prompt.ace?.plan && [prompt.ace.plan.bpm && prompt.ace.plan.bpm + " BPM", prompt.ace.plan.keyscale, prompt.ace.plan.timesignature && prompt.ace.plan.timesignature + "/4"].filter(Boolean).join(" · "));
     row("Brief", prompt.listener_brief);
     if (data.prompt) {
-      const raw = document.createElement("pre"); raw.textContent = data.prompt;
+      let rawText = data.prompt;
+      try {
+        const clean = JSON.parse(data.prompt);
+        if (clean && typeof clean === "object") {
+          if (clean.ace && typeof clean.ace === "object") delete clean.ace.engine;
+          if (clean.art && typeof clean.art === "object") delete clean.art.engine;
+          delete clean.audio_engine;
+          delete clean.cover_engine;
+          rawText = JSON.stringify(clean, null, 2);
+        }
+      } catch {}
+      const raw = document.createElement("pre"); raw.textContent = rawText;
       const rawd = document.createElement("details");
       const rs = document.createElement("summary"); rs.textContent = "Raw, as stored in the " + data.source;
       rawd.append(rs, raw);

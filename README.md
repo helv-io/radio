@@ -124,7 +124,7 @@ There are never enough GPUs. If Radio made you a song, a kids' station, or a lan
 
 Third-party notices:
 
-- Music generation: **[ACE Music](https://acemusic.ai)** (ACE Music v1 Flash Community License). The player credits ACE Music on the now-playing card.
+- Music generation: **[ACE Music](https://acemusic.ai)** (ACE Music v1 Flash Community License).
 - Default covers: **Powered by Stability AI** (SDXL-Turbo).
 - `mutagen` — GPL-2.0-or-later
 - `ldap3` — LGPL-3.0

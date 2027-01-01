@@ -774,13 +774,14 @@ assert client.delete("/api/singles").json()["deleted"] == 0
 home_html = (pathlib.Path(__file__).resolve().parent.parent / "app/static/index.html").read_text()
 assert 'maximum-scale=1' in home_html and 'user-scalable=no' in home_html and 'viewport-fit=cover' in home_html
 for needle in ('data-tab="lyrics"', 'data-tab="vibe"', 'data-tab="stations"', 'data-tab="singles"',
-               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="brand-name"', 'id="station"', 'class="now-id"', 'id="singles-clear"', 'ACE Music', 'https://acemusic.ai'):
+               'id="song-details"', 'id="vibe-play-btn"', 'Private by design', "One-off songs. Doesn't affect your Vibe.", 'id="brand-name"', 'id="station"', 'class="now-id"', 'id="singles-clear"'):
     assert needle in home_html, needle
 
 css_text = (pathlib.Path(__file__).resolve().parent.parent / "app/static/app.css").read_text()
 assert "[hidden]{display:none!important}" in css_text          # hidden always wins over class display rules
 assert "html:has(.bench),html:has(.bench) body{height:auto;overflow-x:hidden;overflow-y:auto}" in css_text
 assert "Back to Vibe" not in home_html
+assert "ACE Music" not in home_html and "acemusic.ai" not in home_html and "ace-credit" not in home_html
 assert 'id="station-exit"' not in home_html and "station-back" not in home_html
 # ---------- Slash routing: every app path serves the SPA, unknown paths stay 404 ----------
 for path in ["/", "/lyrics", "/vibe", "/tune", "/stations", "/singles", "/library", "/library?q=alexa&sort=newest", "/history"]:
